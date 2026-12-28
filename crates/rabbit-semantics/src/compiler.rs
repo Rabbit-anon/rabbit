@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rabbit_syntax::{parse, Expr, ParseError, Program as ParsedProgram, Statement};
+use rabbit_syntax::{parse, CompareOp, Expr, ParseError, Program as ParsedProgram, Statement, TypeName};
 pub use rabbit_syntax::BinaryOp;
 
 use crate::cfg::{BasicBlock, ControlFlowDiagnostic, ControlFlowGraph, Terminator};
@@ -21,11 +21,13 @@ pub struct SemanticNodeId(pub u32);
 pub struct ValueId(pub u32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SemanticType { Int }
+pub enum SemanticType { Int, Bool }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypedValueKind {
     Integer(i64),
+    Boolean(bool),
+    Compare { op: CompareOp, left: ValueId, right: ValueId },
     ReadBinding { name: String, source: ValueId },
     Binary { op: BinaryOp, left: ValueId, right: ValueId },
     /// Explicit control-flow merge. Each predecessor contributes exactly one value.
@@ -123,7 +125,7 @@ impl TypedSemanticGraph {
                 return Err(ValueGraphError::InvalidUnreachablePhi(value.id));
             }
             match &value.kind {
-                TypedValueKind::Integer(_) => {}
+                TypedValueKind::Integer(_) | TypedValueKind::Boolean(_) => {}
                 TypedValueKind::ReadBinding { source, .. } => {
                     check_use(value.id, *source, value.defining_block, index)?;
                     if self.values[definitions[source]].ty != value.ty {
@@ -136,6 +138,17 @@ impl TypedSemanticGraph {
                         if self.values[definitions[&operand]].ty != value.ty {
                             return Err(ValueGraphError::TypeMismatch { value: value.id, operand });
                         }
+                    }
+                }
+                TypedValueKind::Compare { left, right, .. } => {
+                    for operand in [*left, *right] {
+                        check_use(value.id, operand, value.defining_block, index)?;
+                        if self.values[definitions[&operand]].ty != SemanticType::Int {
+                            return Err(ValueGraphError::TypeMismatch { value: value.id, operand });
+                        }
+                    }
+                    if value.ty != SemanticType::Bool {
+                        return Err(ValueGraphError::InvalidComparisonType(value.id));
                     }
                 }
                 TypedValueKind::Phi { incoming } => {
@@ -197,7 +210,7 @@ impl TypedSemanticGraph {
                         return Err(ValueGraphError::UnknownBranchCondition { block: block.id, condition });
                     };
                     let value = &self.values[index];
-                    if value.ty != SemanticType::Int || value.defining_block != block.id && !dominance.dominates(value.defining_block, block.id) {
+                    if value.ty != SemanticType::Bool || value.defining_block != block.id && !dominance.dominates(value.defining_block, block.id) {
                         return Err(ValueGraphError::InvalidBranchCondition { block: block.id, condition });
                     }
                 }
@@ -262,6 +275,7 @@ pub enum ValueGraphError {
     NonDominatingOperationInput { operation: SemanticNodeId, value: ValueId },
     InvalidControlFlow(DominanceError),
     InvalidUnreachablePhi(ValueId),
+    InvalidComparisonType(ValueId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -269,14 +283,19 @@ pub enum CompileError {
     Parse(ParseError),
     UndefinedName(String),
     TypeMismatch { expected: SemanticType, actual: SemanticType },
+    DuplicateName(String),
+    InvalidGraph(ValueGraphError),
 }
 
 struct Compiler {
     next_node: u32,
     next_value: u32,
+    next_block: u32,
+    next_scope: u32,
+    current_block: u32,
     value_types: BTreeMap<String, SemanticType>,
     binding_values: BTreeMap<String, ValueId>,
-    operations: Vec<TypedOperation>,
+    blocks: Vec<TypedBasicBlock>,
     values: Vec<TypedValue>,
     statements: Vec<TypedStatement>,
 }
@@ -285,19 +304,44 @@ impl Compiler {
     fn emit(&mut self, operation: Instruction, inputs: Vec<ValueId>, output: Option<ValueId>) {
         let id = SemanticNodeId(self.next_node);
         self.next_node += 1;
-        self.operations.push(TypedOperation { id, operation, input_values: inputs, output_value: output });
+        let block = self.blocks.iter_mut().find(|block| block.id == self.current_block).expect("current block exists");
+        block.operations.push(TypedOperation { id, operation, input_values: inputs, output_value: output });
     }
 
     fn define_value(&mut self, ty: SemanticType, kind: TypedValueKind) -> ValueId {
         let id = ValueId(self.next_value);
         self.next_value += 1;
-        self.values.push(TypedValue { id, ty, defining_block: 0, kind });
+        self.values.push(TypedValue { id, ty, defining_block: self.current_block, kind });
         id
+    }
+
+    fn define_phi(&mut self, ty: SemanticType, incoming: Vec<(u32, ValueId)>) -> ValueId {
+        self.define_value(ty, TypedValueKind::Phi { incoming })
+    }
+
+    fn new_block(&mut self) -> u32 {
+        let id = self.next_block;
+        self.next_block += 1;
+        self.blocks.push(TypedBasicBlock { id, operations: Vec::new(), branch_condition: None, terminator: Terminator::Return });
+        id
+    }
+
+    fn switch_to(&mut self, block: u32) { self.current_block = block; }
+
+    fn terminate(&mut self, terminator: Terminator, condition: Option<ValueId>) {
+        let block = self.blocks.iter_mut().find(|block| block.id == self.current_block).expect("current block exists");
+        block.terminator = terminator;
+        block.branch_condition = condition;
+    }
+
+    fn type_of(&self, id: ValueId) -> SemanticType {
+        self.values.iter().find(|value| value.id == id).expect("defined value").ty
     }
 
     fn expression(&mut self, expression: &Expr) -> Result<ValueId, CompileError> {
         match expression {
             Expr::Integer(value) => Ok(self.define_value(SemanticType::Int, TypedValueKind::Integer(*value))),
+            Expr::Boolean(value) => Ok(self.define_value(SemanticType::Bool, TypedValueKind::Boolean(*value))),
             Expr::Name(name) => {
                 let ty = self.value_types.get(name).copied()
                     .ok_or_else(|| CompileError::UndefinedName(name.clone()))?;
@@ -310,20 +354,164 @@ impl Compiler {
             Expr::Binary { op, left, right } => {
                 let left_id = self.expression(left)?;
                 let right_id = self.expression(right)?;
-                let ty = self.values.iter().find(|v| v.id == left_id).expect("defined value").ty;
-                let right_ty = self.values.iter().find(|v| v.id == right_id).expect("defined value").ty;
-                if ty != SemanticType::Int || right_ty != SemanticType::Int {
+                let left_ty = self.type_of(left_id);
+                let right_ty = self.type_of(right_id);
+                if left_ty != SemanticType::Int {
+                    return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual: left_ty });
+                }
+                if right_ty != SemanticType::Int {
                     return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual: right_ty });
                 }
                 Ok(self.define_value(SemanticType::Int, TypedValueKind::Binary {
                     op: *op, left: left_id, right: right_id,
                 }))
             }
+            Expr::Compare { op, left, right } => {
+                let left_id = self.expression(left)?;
+                let right_id = self.expression(right)?;
+                for ty in [self.type_of(left_id), self.type_of(right_id)] {
+                    if ty != SemanticType::Int {
+                        return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual: ty });
+                    }
+                }
+                Ok(self.define_value(SemanticType::Bool, TypedValueKind::Compare {
+                    op: *op, left: left_id, right: right_id,
+                }))
+            }
         }
+    }
+
+    fn compile_statements(&mut self, statements: &[Statement]) -> Result<(), CompileError> {
+        for statement in statements {
+            match statement {
+                Statement::Binding { name, ty, value } => {
+                    if self.binding_values.contains_key(name) {
+                        return Err(CompileError::DuplicateName(name.clone()));
+                    }
+                    let value_id = self.expression(value)?;
+                    let actual = self.type_of(value_id);
+                    let expected = match ty { TypeName::Int => SemanticType::Int, TypeName::Bool => SemanticType::Bool };
+                    if actual != expected {
+                        return Err(CompileError::TypeMismatch { expected, actual });
+                    }
+                    self.emit(Instruction::Declare { name: name.clone(), kind: ValueKind::Copy, region: None },
+                        vec![value_id], None);
+                    self.value_types.insert(name.clone(), actual);
+                    self.binding_values.insert(name.clone(), value_id);
+                    self.statements.push(TypedStatement::Binding { block: self.current_block, name: name.clone(), value: value_id });
+                }
+                Statement::Output(value) => {
+                    let value_id = self.expression(value)?;
+                    let actual = self.type_of(value_id);
+                    if actual != SemanticType::Int {
+                        return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual });
+                    }
+                    self.statements.push(TypedStatement::Output { block: self.current_block, value: value_id });
+                }
+                Statement::If { condition, then_body, else_body } => {
+                    let condition_id = self.expression(condition)?;
+                    let actual = self.type_of(condition_id);
+                    if actual != SemanticType::Bool {
+                        return Err(CompileError::TypeMismatch { expected: SemanticType::Bool, actual });
+                    }
+                    let then_block = self.new_block();
+                    let else_block = self.new_block();
+                    let join_block = self.new_block();
+                    self.terminate(Terminator::Branch { then_target: then_block, else_target: else_block }, Some(condition_id));
+
+                    let outer_types = self.value_types.clone();
+                    let outer_bindings = self.binding_values.clone();
+                    self.switch_to(then_block);
+                    self.compile_scoped_body(then_body, "if.then")?;
+                    self.terminate(Terminator::Jump { target: join_block }, None);
+
+                    self.value_types = outer_types.clone();
+                    self.binding_values = outer_bindings.clone();
+                    self.switch_to(else_block);
+                    self.compile_scoped_body(else_body, "if.else")?;
+                    self.terminate(Terminator::Jump { target: join_block }, None);
+
+                    self.value_types = outer_types;
+                    self.binding_values = outer_bindings;
+                    self.switch_to(join_block);
+                }
+                Statement::ForRange { name, start, end, body } => {
+                    if self.binding_values.contains_key(name) {
+                        return Err(CompileError::DuplicateName(name.clone()));
+                    }
+                    let start_id = self.expression(start)?;
+                    let end_id = self.expression(end)?;
+                    for ty in [self.type_of(start_id), self.type_of(end_id)] {
+                        if ty != SemanticType::Int {
+                            return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual: ty });
+                        }
+                    }
+
+                    let preheader = self.current_block;
+                    let loop_scope = self.next_scope;
+                    self.next_scope += 1;
+                    self.emit(Instruction::EnterScope { name: format!("for.{name}.{loop_scope}") }, Vec::new(), None);
+                    self.emit(Instruction::Declare { name: name.clone(), kind: ValueKind::Copy, region: None },
+                        vec![start_id], None);
+
+                    let header = self.new_block();
+                    let body_block = self.new_block();
+                    let latch = self.new_block();
+                    let exit = self.new_block();
+                    self.terminate(Terminator::Jump { target: header }, None);
+
+                    self.switch_to(header);
+                    let index_id = self.define_phi(SemanticType::Int, vec![(preheader, start_id)]);
+                    let condition_id = self.define_value(SemanticType::Bool, TypedValueKind::Compare {
+                        op: CompareOp::Less, left: index_id, right: end_id,
+                    });
+                    self.terminate(Terminator::Branch { then_target: body_block, else_target: exit }, Some(condition_id));
+
+                    let outer_types = self.value_types.clone();
+                    let outer_bindings = self.binding_values.clone();
+                    self.value_types.insert(name.clone(), SemanticType::Int);
+                    self.binding_values.insert(name.clone(), index_id);
+                    self.statements.push(TypedStatement::Binding { block: header, name: name.clone(), value: index_id });
+
+                    self.switch_to(body_block);
+                    self.compile_scoped_body(body, &format!("for.body.{name}.{loop_scope}"))?;
+                    self.terminate(Terminator::Jump { target: latch }, None);
+
+                    self.switch_to(latch);
+                    let one = self.define_value(SemanticType::Int, TypedValueKind::Integer(1));
+                    let next = self.define_value(SemanticType::Int, TypedValueKind::Binary {
+                        op: BinaryOp::Add, left: index_id, right: one,
+                    });
+                    self.terminate(Terminator::Jump { target: header }, None);
+                    if let Some(phi) = self.values.iter_mut().find(|value| value.id == index_id) {
+                        if let TypedValueKind::Phi { incoming } = &mut phi.kind { incoming.push((latch, next)); }
+                    }
+
+                    self.value_types = outer_types;
+                    self.binding_values = outer_bindings;
+                    self.switch_to(exit);
+                    self.emit(Instruction::ExitScope { name: format!("for.{name}.{loop_scope}") }, Vec::new(), None);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn compile_scoped_body(&mut self, statements: &[Statement], label: &str) -> Result<(), CompileError> {
+        let saved_types = self.value_types.clone();
+        let saved_bindings = self.binding_values.clone();
+        let scope = self.next_scope;
+        self.next_scope += 1;
+        let scope_name = format!("{label}.{scope}");
+        self.emit(Instruction::EnterScope { name: scope_name.clone() }, Vec::new(), None);
+        self.compile_statements(statements)?;
+        self.emit(Instruction::ExitScope { name: scope_name }, Vec::new(), None);
+        self.value_types = saved_types;
+        self.binding_values = saved_bindings;
+        Ok(())
     }
 }
 
-/// Compile the existing RABBIT source grammar into a typed SSA graph.
 pub fn compile_source(source: &str) -> Result<TypedSemanticGraph, CompileError> {
     let parsed = parse(source).map_err(CompileError::Parse)?;
     lower_parsed(&parsed)
@@ -331,39 +519,20 @@ pub fn compile_source(source: &str) -> Result<TypedSemanticGraph, CompileError> 
 
 fn lower_parsed(program: &ParsedProgram) -> Result<TypedSemanticGraph, CompileError> {
     let mut compiler = Compiler {
-        next_node: 0, next_value: 0, value_types: BTreeMap::new(),
-        binding_values: BTreeMap::new(), operations: Vec::new(), values: Vec::new(), statements: Vec::new(),
+        next_node: 0, next_value: 0, next_block: 1, next_scope: 0, current_block: 0,
+        value_types: BTreeMap::new(), binding_values: BTreeMap::new(),
+        blocks: vec![TypedBasicBlock { id: 0, operations: Vec::new(), branch_condition: None, terminator: Terminator::Return }],
+        values: Vec::new(), statements: Vec::new(),
     };
-
     compiler.emit(Instruction::EnterScope { name: program.name.clone() }, Vec::new(), None);
-
-    for statement in &program.statements {
-        match statement {
-            Statement::Binding { name, value } => {
-                let value_id = compiler.expression(value)?;
-                let ty = compiler.values.iter().find(|v| v.id == value_id).expect("defined value").ty;
-                compiler.emit(Instruction::Declare {
-                    name: name.clone(), kind: ValueKind::Copy, region: None,
-                }, vec![value_id], None);
-                compiler.value_types.insert(name.clone(), ty);
-                compiler.binding_values.insert(name.clone(), value_id);
-                compiler.statements.push(TypedStatement::Binding { block: 0, name: name.clone(), value: value_id });
-            }
-            Statement::Output(value) => {
-                let value_id = compiler.expression(value)?;
-                compiler.statements.push(TypedStatement::Output { block: 0, value: value_id });
-            }
-        }
-    }
-
+    compiler.compile_statements(&program.statements)?;
     compiler.emit(Instruction::ExitScope { name: program.name.clone() }, Vec::new(), None);
 
     let graph = TypedSemanticGraph {
-        function_name: program.name.clone(), entry: 0,
-        blocks: vec![TypedBasicBlock { id: 0, operations: compiler.operations, branch_condition: None, terminator: Terminator::Return }],
+        function_name: program.name.clone(), entry: 0, blocks: compiler.blocks,
         values: compiler.values, statements: compiler.statements, value_types: compiler.value_types,
     };
-    graph.validate_values().expect("compiler must emit a valid typed value graph");
+    graph.validate_values().map_err(CompileError::InvalidGraph)?;
     Ok(graph)
 }
 
