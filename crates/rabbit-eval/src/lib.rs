@@ -60,38 +60,37 @@ pub fn run(source: &str) -> Result<Vec<String>, Diagnostic> {
 }
 
 fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic> {
-    let mut bindings = HashMap::<String, i64>::new();
+    let mut evaluated_values = HashMap::<ValueId, i64>::new();
     let mut output = Vec::new();
     for statement in &graph.statements {
         match statement {
-            TypedStatement::Binding { name, value } => {
-                let evaluated = evaluate_value(*value, graph, &bindings)?;
-                bindings.insert(name.clone(), evaluated);
+            TypedStatement::Binding { name: _, value } => {
+                let evaluated = evaluate_value(*value, graph, &mut evaluated_values)?;
+                evaluated_values.insert(*value, evaluated);
             }
             TypedStatement::Output { value } =>
-                output.push(evaluate_value(*value, graph, &bindings)?.to_string()),
+                output.push(evaluate_value(*value, graph, &mut evaluated_values)?.to_string()),
         }
     }
     Ok(output)
 }
 
 fn evaluate_value(
-    id: ValueId, graph: &TypedSemanticGraph, bindings: &HashMap<String, i64>,
+    id: ValueId, graph: &TypedSemanticGraph, cache: &mut HashMap<ValueId, i64>,
 ) -> Result<i64, Diagnostic> {
     let value = graph.values.iter().find(|value| value.id == id).ok_or_else(|| {
         Diagnostic::runtime_error("InvalidValueReference", format!("SSA value {} is missing", id.0))
     })?;
+    if let Some(cached) = cache.get(&id) { return Ok(*cached); }
     if value.ty != SemanticType::Int {
         return Err(Diagnostic::runtime_error("UnsupportedType", "the Genesis evaluator supports Int only"));
     }
     match &value.kind {
-        TypedValueKind::Integer(number) => Ok(*number),
-        TypedValueKind::ReadBinding { name, .. } => bindings.get(name).copied().ok_or_else(|| {
-            Diagnostic::runtime_error("InternalInvariant", format!("compiler graph reads unavailable binding '{name}'"))
-        }),
+        TypedValueKind::Integer(number) => *number,
+        TypedValueKind::ReadBinding { source, .. } => evaluate_value(*source, graph, cache)?,
         TypedValueKind::Binary { op, left, right } => {
-            let lhs = evaluate_value(*left, graph, bindings)?;
-            let rhs = evaluate_value(*right, graph, bindings)?;
+            let lhs = evaluate_value(*left, graph, cache)?;
+            let rhs = evaluate_value(*right, graph, cache)?;
             let result = match op {
                 rabbit_semantics::compiler::BinaryOp::Add => lhs.checked_add(rhs),
                 rabbit_semantics::compiler::BinaryOp::Subtract => lhs.checked_sub(rhs),
@@ -100,12 +99,14 @@ fn evaluate_value(
                     return Err(Diagnostic::runtime_error("DivisionByZero", "integer division by zero")),
                 rabbit_semantics::compiler::BinaryOp::Divide => lhs.checked_div(rhs),
             };
-            result.ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "checked Int arithmetic overflowed"))
+            result.ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "checked Int arithmetic overflowed"))?
         }
-        TypedValueKind::Phi { .. } => Err(Diagnostic::runtime_error(
+        TypedValueKind::Phi { .. } => return Err(Diagnostic::runtime_error(
             "UnsupportedControlFlow", "the Genesis source subset has no control-flow constructs",
         )),
-    }
+    };
+    cache.insert(id, result);
+    Ok(result)
 }
 
 #[cfg(test)]
