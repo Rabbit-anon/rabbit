@@ -43,12 +43,12 @@ impl DominanceInfo {
         let mut predecessors = blocks.keys().map(|id| (*id, BTreeSet::new()))
             .collect::<BTreeMap<_, _>>();
         for block in &graph.blocks {
-            let targets: Vec<u32> = match block.terminator {
+            let targets: Vec<u32> = match &block.terminator {
                 Terminator::Return => Vec::new(),
-                Terminator::Jump { target } => vec![target],
+                Terminator::Jump { target } => vec![*target],
                 Terminator::Branch { then_target, else_target } => {
-                    if then_target == else_target { vec![then_target] }
-                    else { vec![then_target, else_target] }
+                    if then_target == else_target { vec![*then_target] }
+                    else { vec![*then_target, *else_target] }
                 }
             };
             let mut unique = BTreeSet::new();
