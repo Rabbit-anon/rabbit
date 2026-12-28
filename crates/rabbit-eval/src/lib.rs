@@ -47,7 +47,7 @@ fn compile_error(error: CompileCheckError) -> Diagnostic {
         CompileCheckError::Compile(CompileError::UndefinedName(name)) =>
             Diagnostic::type_error("UndefinedName", format!("name '{name}' is not defined before this use")),
         CompileCheckError::Compile(CompileError::DuplicateName(name)) =>
-            Diagnostic::type_error("DuplicateName", format!("name '{name}' is already defined in this scope")),
+            Diagnostic::type_error("DuplicateBinding", format!("name '{name}' is already defined in this scope")),
         CompileCheckError::Compile(CompileError::InvalidGraph(error)) =>
             Diagnostic::type_error("InvalidTypedGraph", format!("compiler emitted an invalid graph: {error:?}")),
         CompileCheckError::Compile(CompileError::TypeMismatch { expected, actual }) =>
@@ -311,19 +311,19 @@ mod tests {
 
     #[test]
     fn executes_source_if_and_else_with_strict_boolean_conditions() {
-        assert_eq!(run("sprout main() { if 2 < 3 { echo(7); } else { echo(9); } }").unwrap(), vec!["7"]);
-        assert_eq!(run("sprout main() { if 2 > 3 { echo(7); } else { echo(9); } }").unwrap(), vec!["9"]);
+        assert_eq!(run("genesis 1; sprout main() { if 2 < 3 { echo(7); } else { echo(9); } }").unwrap(), vec!["7"]);
+        assert_eq!(run("genesis 1; sprout main() { if 2 > 3 { echo(7); } else { echo(9); } }").unwrap(), vec!["9"]);
     }
 
     #[test]
     fn executes_source_range_loop_and_loop_carried_phi() {
-        assert_eq!(run("sprout main() { for i in 0..4 { echo(i); } }").unwrap(),
+        assert_eq!(run("genesis 1; sprout main() { for i in 0..4 { echo(i); } }").unwrap(),
             vec!["0", "1", "2", "3"]);
     }
 
     #[test]
     fn executes_nested_if_inside_range_loop() {
-        assert_eq!(run("sprout main() { for i in 0..4 { if i < 2 { echo(i); } else { echo(8); } } }").unwrap(),
+        assert_eq!(run("genesis 1; sprout main() { for i in 0..4 { if i < 2 { echo(i); } else { echo(8); } } }").unwrap(),
             vec!["0", "1", "8", "8"]);
     }
 
@@ -351,13 +351,13 @@ mod tests {
 
     #[test]
     fn rejects_integer_as_if_condition() {
-        let error = run("sprout main() { if 1 { echo(1); } }").unwrap_err();
+        let error = run("genesis 1; sprout main() { if 1 { echo(1); } }").unwrap_err();
         assert_eq!(error.code, "TypeMismatch");
     }
 
     #[test]
     fn rejects_bool_output_for_now() {
-        let error = run("sprout main() { echo(true); }").unwrap_err();
+        let error = run("genesis 1; sprout main() { echo(true); }").unwrap_err();
         assert_eq!(error.code, "TypeMismatch");
     }
 
