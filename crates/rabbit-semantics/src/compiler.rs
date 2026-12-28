@@ -544,6 +544,41 @@ mod tests {
             Err(ValueGraphError::InvalidControlFlow(DominanceError::MissingTarget { from: 0, target: 99 }))));
     }
 
+
+    #[test]
+    fn rejects_branch_without_typed_condition() {
+        let graph = TypedSemanticGraph {
+            function_name: "test".into(), entry: 0,
+            blocks: vec![
+                TypedBasicBlock { id: 0, operations: vec![], branch_condition: None,
+                    terminator: Terminator::Branch { then_target: 1, else_target: 2 } },
+                TypedBasicBlock { id: 1, operations: vec![], branch_condition: None, terminator: Terminator::Return },
+                TypedBasicBlock { id: 2, operations: vec![], branch_condition: None, terminator: Terminator::Return },
+            ],
+            values: vec![], statements: vec![], value_types: BTreeMap::new(),
+        };
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::MissingBranchCondition(0)));
+    }
+
+    #[test]
+    fn rejects_statement_assigned_to_unknown_block() {
+        let graph = TypedSemanticGraph {
+            function_name: "test".into(), entry: 0,
+            blocks: vec![TypedBasicBlock { id: 0, operations: vec![], branch_condition: None,
+                terminator: Terminator::Return }],
+            values: vec![TypedValue {
+                id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
+                kind: TypedValueKind::Integer(7),
+            }],
+            statements: vec![TypedStatement::Output { block: 99, value: ValueId(0) }],
+            value_types: BTreeMap::new(),
+        };
+        assert_eq!(
+            graph.validate_values(),
+            Err(ValueGraphError::UnknownStatementBlock { value: ValueId(0), block: 99 }),
+        );
+    }
+
     #[test]
     fn preserves_parser_errors() {
         let error = compile_and_check("sprout main() { seed x: Int = 1 }", &Policy::default()).unwrap_err();
