@@ -232,10 +232,10 @@ fn evaluate_value(
             let result = match op {
                 rabbit_semantics::compiler::CompareOp::Equal => lhs == rhs,
                 rabbit_semantics::compiler::CompareOp::NotEqual => lhs != rhs,
-                rabbit_syntax::CompareOp::Less => lhs < rhs,
-                rabbit_syntax::CompareOp::LessEqual => lhs <= rhs,
-                rabbit_syntax::CompareOp::Greater => lhs > rhs,
-                rabbit_syntax::CompareOp::GreaterEqual => lhs >= rhs,
+                rabbit_semantics::compiler::CompareOp::Less => lhs < rhs,
+                rabbit_semantics::compiler::CompareOp::LessEqual => lhs <= rhs,
+                rabbit_semantics::compiler::CompareOp::Greater => lhs > rhs,
+                rabbit_semantics::compiler::CompareOp::GreaterEqual => lhs >= rhs,
             };
             RuntimeValue::Bool(result)
         }
