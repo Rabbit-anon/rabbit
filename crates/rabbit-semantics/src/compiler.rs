@@ -1,46 +1,55 @@
-//! Compiler-owned typed semantic graph for the currently supported Genesis source.
+//! Compiler-owned typed semantic graph for the existing Genesis source subset.
 //!
-//! The parser AST is lowered once into typed nodes. Semantic analysis consumes
-//! this graph (through its CFG projection); it does not re-parse or independently
-//! reinterpret source text. This module intentionally preserves the existing grammar.
+//! The source grammar is intentionally unchanged. Lowering creates explicit SSA
+//! value identities and typed definitions; CFG analysis consumes the same graph.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rabbit_syntax::{parse, BinaryOp, Expr, ParseError, Program as ParsedProgram, Statement};
 
-use crate::cfg::{BasicBlock, ControlFlowGraph, Terminator};
-use crate::{Instruction, Policy, ValueKind};
+use crate::cfg::{BasicBlock, ControlFlowDiagnostic, ControlFlowGraph, Terminator};
 use crate::dataflow::check_dataflow;
-use crate::cfg::ControlFlowDiagnostic;
+use crate::{Instruction, Policy, ValueKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SemanticNodeId(pub u32);
 
+/// An SSA value identity. IDs are unique within one TypedSemanticGraph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ValueId(pub u32);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SemanticType {
-    Int,
-}
+pub enum SemanticType { Int }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TypedExpressionKind {
+pub enum TypedValueKind {
     Integer(i64),
-    Name(String),
-    Binary { op: BinaryOp, left: Box<TypedExpression>, right: Box<TypedExpression> },
+    ReadBinding(String),
+    Binary { op: BinaryOp, left: ValueId, right: ValueId },
+    /// Explicit control-flow merge. Each predecessor contributes exactly one value.
+    Phi { incoming: Vec<(u32, ValueId)> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TypedExpression {
-    pub id: SemanticNodeId,
+pub struct TypedValue {
+    pub id: ValueId,
     pub ty: SemanticType,
-    pub kind: TypedExpressionKind,
+    pub defining_block: u32,
+    pub kind: TypedValueKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypedStatement {
+    Binding { name: String, value: ValueId },
+    Output { value: ValueId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypedOperation {
     pub id: SemanticNodeId,
     pub operation: Instruction,
-    /// Type of the expression/result represented by this operation, if any.
-    pub result_type: Option<SemanticType>,
+    pub input_values: Vec<ValueId>,
+    pub output_value: Option<ValueId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,12 +64,12 @@ pub struct TypedSemanticGraph {
     pub function_name: String,
     pub entry: u32,
     pub blocks: Vec<TypedBasicBlock>,
-    pub expressions: Vec<TypedExpression>,
+    pub values: Vec<TypedValue>,
+    pub statements: Vec<TypedStatement>,
     pub value_types: BTreeMap<String, SemanticType>,
 }
 
 impl TypedSemanticGraph {
-    /// Project typed operations into the checker CFG without changing node order.
     pub fn control_flow_graph(&self) -> ControlFlowGraph {
         ControlFlowGraph {
             entry: self.entry,
@@ -71,6 +80,58 @@ impl TypedSemanticGraph {
             }).collect(),
         }
     }
+
+    /// Validate value identity, definition order, operand references, and phi inputs.
+    pub fn validate_values(&self) -> Result<(), ValueGraphError> {
+        let mut definitions = BTreeMap::new();
+        for (index, value) in self.values.iter().enumerate() {
+            if definitions.insert(value.id, index).is_some() {
+                return Err(ValueGraphError::DuplicateValue(value.id));
+            }
+        }
+        for (index, value) in self.values.iter().enumerate() {
+            let operands: Vec<ValueId> = match &value.kind {
+                TypedValueKind::Integer(_) | TypedValueKind::ReadBinding(_) => Vec::new(),
+                TypedValueKind::Binary { left, right, .. } => vec![*left, *right],
+                TypedValueKind::Phi { incoming } => {
+                    let mut predecessors = BTreeSet::new();
+                    for (predecessor, _) in incoming {
+                        if !predecessors.insert(*predecessor) {
+                            return Err(ValueGraphError::DuplicatePhiPredecessor {
+                                value: value.id, predecessor: *predecessor,
+                            });
+                        }
+                    }
+                    if incoming.len() < 2 {
+                        return Err(ValueGraphError::PhiNeedsMultipleInputs(value.id));
+                    }
+                    incoming.iter().map(|(_, id)| *id).collect()
+                }
+            };
+            for operand in operands {
+                let Some(definition_index) = definitions.get(&operand).copied() else {
+                    return Err(ValueGraphError::UnknownValue { value: value.id, operand });
+                };
+                if definition_index >= index {
+                    return Err(ValueGraphError::NonDominatingValue { value: value.id, operand });
+                }
+                if self.values[definition_index].ty != value.ty {
+                    return Err(ValueGraphError::TypeMismatch { value: value.id, operand });
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ValueGraphError {
+    DuplicateValue(ValueId),
+    UnknownValue { value: ValueId, operand: ValueId },
+    NonDominatingValue { value: ValueId, operand: ValueId },
+    TypeMismatch { value: ValueId, operand: ValueId },
+    PhiNeedsMultipleInputs(ValueId),
+    DuplicatePhiPredecessor { value: ValueId, predecessor: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,45 +143,54 @@ pub enum CompileError {
 
 struct Compiler {
     next_node: u32,
+    next_value: u32,
     value_types: BTreeMap<String, SemanticType>,
     operations: Vec<TypedOperation>,
-    expressions: Vec<TypedExpression>,
+    values: Vec<TypedValue>,
+    statements: Vec<TypedStatement>,
 }
 
 impl Compiler {
-    fn emit(&mut self, operation: Instruction, result_type: Option<SemanticType>) {
+    fn emit(&mut self, operation: Instruction, inputs: Vec<ValueId>, output: Option<ValueId>) {
         let id = SemanticNodeId(self.next_node);
         self.next_node += 1;
-        self.operations.push(TypedOperation { id, operation, result_type });
+        self.operations.push(TypedOperation { id, operation, input_values: inputs, output_value: output });
     }
 
-    fn expression(&mut self, expression: &Expr) -> Result<TypedExpression, CompileError> {
-        let (ty, kind) = match expression {
-            Expr::Integer(value) => (SemanticType::Int, TypedExpressionKind::Integer(*value)),
+    fn define_value(&mut self, ty: SemanticType, kind: TypedValueKind) -> ValueId {
+        let id = ValueId(self.next_value);
+        self.next_value += 1;
+        self.values.push(TypedValue { id, ty, defining_block: 0, kind });
+        id
+    }
+
+    fn expression(&mut self, expression: &Expr) -> Result<ValueId, CompileError> {
+        match expression {
+            Expr::Integer(value) => Ok(self.define_value(SemanticType::Int, TypedValueKind::Integer(*value))),
             Expr::Name(name) => {
                 let ty = self.value_types.get(name).copied()
                     .ok_or_else(|| CompileError::UndefinedName(name.clone()))?;
-                self.emit(Instruction::Use { name: name.clone() }, Some(ty));
-                (ty, TypedExpressionKind::Name(name.clone()))
+                let id = self.define_value(ty, TypedValueKind::ReadBinding(name.clone()));
+                self.emit(Instruction::Use { name: name.clone() }, Vec::new(), Some(id));
+                Ok(id)
             }
             Expr::Binary { op, left, right } => {
-                let left = self.expression(left)?;
-                let right = self.expression(right)?;
-                if left.ty != SemanticType::Int || right.ty != SemanticType::Int {
-                    return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual: right.ty });
+                let left_id = self.expression(left)?;
+                let right_id = self.expression(right)?;
+                let ty = self.values.iter().find(|v| v.id == left_id).expect("defined value").ty;
+                let right_ty = self.values.iter().find(|v| v.id == right_id).expect("defined value").ty;
+                if ty != SemanticType::Int || right_ty != SemanticType::Int {
+                    return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual: right_ty });
                 }
-                (SemanticType::Int, TypedExpressionKind::Binary {
-                    op: *op, left: Box::new(left), right: Box::new(right),
-                })
+                Ok(self.define_value(SemanticType::Int, TypedValueKind::Binary {
+                    op: *op, left: left_id, right: right_id,
+                }))
             }
-        };
-        let id = SemanticNodeId(self.next_node);
-        self.next_node += 1;
-        Ok(TypedExpression { id, ty, kind })
+        }
     }
 }
 
-/// Compile the existing RABBIT source grammar into a compiler-owned typed graph.
+/// Compile the existing RABBIT source grammar into a typed SSA graph.
 pub fn compile_source(source: &str) -> Result<TypedSemanticGraph, CompileError> {
     let parsed = parse(source).map_err(CompileError::Parse)?;
     lower_parsed(&parsed)
@@ -128,49 +198,43 @@ pub fn compile_source(source: &str) -> Result<TypedSemanticGraph, CompileError> 
 
 fn lower_parsed(program: &ParsedProgram) -> Result<TypedSemanticGraph, CompileError> {
     let mut compiler = Compiler {
-        next_node: 0,
-        value_types: BTreeMap::new(),
-        operations: Vec::new(),
-        expressions: Vec::new(),
+        next_node: 0, next_value: 0, value_types: BTreeMap::new(),
+        operations: Vec::new(), values: Vec::new(), statements: Vec::new(),
     };
 
     for statement in &program.statements {
         match statement {
             Statement::Binding { name, value } => {
-                let typed_value = compiler.expression(value)?;
-                let ty = typed_value.ty;
-                compiler.expressions.push(typed_value);
-                compiler.value_types.insert(name.clone(), ty);
+                let value_id = compiler.expression(value)?;
+                let ty = compiler.values.iter().find(|v| v.id == value_id).expect("defined value").ty;
                 compiler.emit(Instruction::Declare {
                     name: name.clone(), kind: ValueKind::Copy, region: None,
-                }, Some(ty));
+                }, vec![value_id], None);
+                compiler.value_types.insert(name.clone(), ty);
+                compiler.statements.push(TypedStatement::Binding { name: name.clone(), value: value_id });
             }
             Statement::Output(value) => {
-                let typed_value = compiler.expression(value)?;
-                compiler.expressions.push(typed_value);
+                let value_id = compiler.expression(value)?;
+                compiler.statements.push(TypedStatement::Output { value: value_id });
             }
         }
     }
 
-    Ok(TypedSemanticGraph {
-        function_name: program.name.clone(),
-        entry: 0,
-        expressions: compiler.expressions,
-        blocks: vec![TypedBasicBlock {
-            id: 0,
-            operations: compiler.operations,
-            terminator: Terminator::Return,
-        }],
-        value_types: compiler.value_types,
-    })
+    let graph = TypedSemanticGraph {
+        function_name: program.name.clone(), entry: 0,
+        blocks: vec![TypedBasicBlock { id: 0, operations: compiler.operations, terminator: Terminator::Return }],
+        values: compiler.values, statements: compiler.statements, value_types: compiler.value_types,
+    };
+    graph.validate_values().expect("compiler must emit a valid typed value graph");
+    Ok(graph)
 }
 
-/// The compiler's semantic entry point. The typed graph is the single input
-/// to CFG dataflow; the source string is not reinterpreted by the checker.
+/// Compile and check the typed graph; the checker consumes its CFG projection.
 pub fn compile_and_check(
     source: &str, policy: &Policy,
 ) -> Result<TypedSemanticGraph, CompileCheckError> {
     let graph = compile_source(source).map_err(CompileCheckError::Compile)?;
+    graph.validate_values().map_err(CompileCheckError::ValueGraph)?;
     check_dataflow(&graph.control_flow_graph(), policy).map_err(CompileCheckError::Semantic)?;
     Ok(graph)
 }
@@ -178,6 +242,7 @@ pub fn compile_and_check(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompileCheckError {
     Compile(CompileError),
+    ValueGraph(ValueGraphError),
     Semantic(ControlFlowDiagnostic),
 }
 
@@ -186,30 +251,57 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builds_typed_graph_and_checks_it() {
+    fn creates_unique_typed_ssa_values_for_expressions() {
         let graph = compile_and_check(
             "sprout main() { seed count: Int = 6 * (7 + 1); echo(count); }",
             &Policy::default(),
         ).unwrap();
         assert_eq!(graph.function_name, "main");
         assert_eq!(graph.value_types.get("count"), Some(&SemanticType::Int));
-        assert!(graph.blocks[0].operations.iter().any(|n| n.result_type == Some(SemanticType::Int)));
-        assert!(graph.expressions.iter().any(|expr| matches!(&expr.kind, TypedExpressionKind::Binary { .. })));
+        assert_eq!(graph.values.len(), 6);
+        assert_eq!(graph.values.iter().map(|v| v.id).collect::<BTreeSet<_>>().len(), graph.values.len());
+        assert!(graph.validate_values().is_ok());
     }
 
     #[test]
     fn rejects_undefined_names_during_typed_lowering() {
-        let error = compile_and_check(
-            "sprout main() { echo(missing); }", &Policy::default(),
-        ).unwrap_err();
+        let error = compile_and_check("sprout main() { echo(missing); }", &Policy::default()).unwrap_err();
         assert!(matches!(error, CompileCheckError::Compile(CompileError::UndefinedName(_))));
     }
 
     #[test]
+    fn validates_explicit_phi_merge_nodes() {
+        let graph = TypedSemanticGraph {
+            function_name: "test".into(), entry: 0, blocks: vec![],
+            values: vec![
+                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, kind: TypedValueKind::Integer(1) },
+                TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 2, kind: TypedValueKind::Integer(2) },
+                TypedValue { id: ValueId(2), ty: SemanticType::Int, defining_block: 3,
+                    kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(1))] } },
+            ],
+            statements: vec![], value_types: BTreeMap::new(),
+        };
+        assert_eq!(graph.validate_values(), Ok(()));
+    }
+
+    #[test]
+    fn rejects_phi_with_duplicate_predecessor() {
+        let graph = TypedSemanticGraph {
+            function_name: "test".into(), entry: 0, blocks: vec![],
+            values: vec![
+                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, kind: TypedValueKind::Integer(1) },
+                TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 2, kind: TypedValueKind::Integer(2) },
+                TypedValue { id: ValueId(2), ty: SemanticType::Int, defining_block: 3,
+                    kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (1, ValueId(1))] } },
+            ],
+            statements: vec![], value_types: BTreeMap::new(),
+        };
+        assert!(matches!(graph.validate_values(), Err(ValueGraphError::DuplicatePhiPredecessor { .. })));
+    }
+
+    #[test]
     fn preserves_parser_errors() {
-        let error = compile_and_check(
-            "sprout main() { seed x: Int = 1 }", &Policy::default(),
-        ).unwrap_err();
+        let error = compile_and_check("sprout main() { seed x: Int = 1 }", &Policy::default()).unwrap_err();
         assert!(matches!(error, CompileCheckError::Compile(CompileError::Parse(_))));
     }
 }
