@@ -42,8 +42,8 @@ pub struct TypedValue {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypedStatement {
-    Binding { name: String, value: ValueId },
-    Output { value: ValueId },
+    Binding { block: u32, name: String, value: ValueId },
+    Output { block: u32, value: ValueId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +58,8 @@ pub struct TypedOperation {
 pub struct TypedBasicBlock {
     pub id: u32,
     pub operations: Vec<TypedOperation>,
+    /// Typed integer predicate required for Branch: zero selects else; nonzero selects then.
+    pub branch_condition: Option<ValueId>,
     pub terminator: Terminator,
 }
 
@@ -174,11 +176,34 @@ impl TypedSemanticGraph {
         }
 
         for statement in &self.statements {
-            let value = match statement {
-                TypedStatement::Binding { value, .. } | TypedStatement::Output { value } => *value,
+            let (block, value) = match statement {
+                TypedStatement::Binding { block, value, .. } | TypedStatement::Output { block, value } => (*block, *value),
             };
-            if !definitions.contains_key(&value) {
+            if !self.blocks.iter().any(|candidate| candidate.id == block) {
+                return Err(ValueGraphError::UnknownStatementBlock { value, block });
+            }
+            let Some(definition_index) = definitions.get(&value).copied() else {
                 return Err(ValueGraphError::UnknownStatementValue(value));
+            };
+            let definition = &self.values[definition_index];
+            if definition.defining_block != block && !dominance.dominates(definition.defining_block, block) {
+                return Err(ValueGraphError::StatementValueNotAvailable { value, block });
+            }
+        }
+        for block in &self.blocks {
+            match (&block.terminator, block.branch_condition) {
+                (Terminator::Branch { .. }, Some(condition)) => {
+                    let Some(index) = definitions.get(&condition).copied() else {
+                        return Err(ValueGraphError::UnknownBranchCondition { block: block.id, condition });
+                    };
+                    let value = &self.values[index];
+                    if value.ty != SemanticType::Int || value.defining_block != block.id && !dominance.dominates(value.defining_block, block.id) {
+                        return Err(ValueGraphError::InvalidBranchCondition { block: block.id, condition });
+                    }
+                }
+                (Terminator::Branch { .. }, None) => return Err(ValueGraphError::MissingBranchCondition(block.id)),
+                (_, Some(condition)) => return Err(ValueGraphError::UnexpectedBranchCondition { block: block.id, condition }),
+                (_, None) => {}
             }
         }
         for block in &self.blocks {
@@ -226,6 +251,12 @@ pub enum ValueGraphError {
     IncompletePhi { value: ValueId },
     PhiInputNotDefinedInPredecessor { value: ValueId, input: ValueId, predecessor: u32 },
     UnknownStatementValue(ValueId),
+    UnknownStatementBlock { value: ValueId, block: u32 },
+    StatementValueNotAvailable { value: ValueId, block: u32 },
+    MissingBranchCondition(u32),
+    UnexpectedBranchCondition { block: u32, condition: ValueId },
+    UnknownBranchCondition { block: u32, condition: ValueId },
+    InvalidBranchCondition { block: u32, condition: ValueId },
     UnknownOperationValue { operation: SemanticNodeId, value: ValueId },
     OperationOutputBlockMismatch { operation: SemanticNodeId, value: ValueId },
     NonDominatingOperationInput { operation: SemanticNodeId, value: ValueId },
@@ -316,11 +347,11 @@ fn lower_parsed(program: &ParsedProgram) -> Result<TypedSemanticGraph, CompileEr
                 }, vec![value_id], None);
                 compiler.value_types.insert(name.clone(), ty);
                 compiler.binding_values.insert(name.clone(), value_id);
-                compiler.statements.push(TypedStatement::Binding { name: name.clone(), value: value_id });
+                compiler.statements.push(TypedStatement::Binding { block: 0, name: name.clone(), value: value_id });
             }
             Statement::Output(value) => {
                 let value_id = compiler.expression(value)?;
-                compiler.statements.push(TypedStatement::Output { value: value_id });
+                compiler.statements.push(TypedStatement::Output { block: 0, value: value_id });
             }
         }
     }
@@ -329,7 +360,7 @@ fn lower_parsed(program: &ParsedProgram) -> Result<TypedSemanticGraph, CompileEr
 
     let graph = TypedSemanticGraph {
         function_name: program.name.clone(), entry: 0,
-        blocks: vec![TypedBasicBlock { id: 0, operations: compiler.operations, terminator: Terminator::Return }],
+        blocks: vec![TypedBasicBlock { id: 0, operations: compiler.operations, branch_condition: None, terminator: Terminator::Return }],
         values: compiler.values, statements: compiler.statements, value_types: compiler.value_types,
     };
     graph.validate_values().expect("compiler must emit a valid typed value graph");
@@ -383,11 +414,11 @@ mod tests {
 
     fn phi_test_blocks() -> Vec<TypedBasicBlock> {
         vec![
-            TypedBasicBlock { id: 0, operations: vec![],
+            TypedBasicBlock { id: 0, operations: vec![], branch_condition: Some(ValueId(100)),
                 terminator: Terminator::Branch { then_target: 1, else_target: 2 } },
-            TypedBasicBlock { id: 1, operations: vec![], terminator: Terminator::Jump { target: 3 } },
-            TypedBasicBlock { id: 2, operations: vec![], terminator: Terminator::Jump { target: 3 } },
-            TypedBasicBlock { id: 3, operations: vec![], terminator: Terminator::Return },
+            TypedBasicBlock { id: 1, operations: vec![], branch_condition: None, terminator: Terminator::Jump { target: 3 } },
+            TypedBasicBlock { id: 2, operations: vec![], branch_condition: None, terminator: Terminator::Jump { target: 3 } },
+            TypedBasicBlock { id: 3, operations: vec![], branch_condition: None, terminator: Terminator::Return },
         ]
     }
 
@@ -396,6 +427,7 @@ mod tests {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
             values: vec![
+                TypedValue { id: ValueId(100), ty: SemanticType::Int, defining_block: 0, kind: TypedValueKind::Integer(1) },
                 TypedValue { id: ValueId(2), ty: SemanticType::Int, defining_block: 3,
                     kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(1))] } },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, kind: TypedValueKind::Integer(1) },
@@ -411,6 +443,7 @@ mod tests {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
             values: vec![
+                TypedValue { id: ValueId(100), ty: SemanticType::Int, defining_block: 0, kind: TypedValueKind::Integer(1) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, kind: TypedValueKind::Integer(1) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 2, kind: TypedValueKind::Integer(2) },
                 TypedValue { id: ValueId(2), ty: SemanticType::Int, defining_block: 3,
@@ -426,6 +459,7 @@ mod tests {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
             values: vec![
+                TypedValue { id: ValueId(100), ty: SemanticType::Int, defining_block: 0, kind: TypedValueKind::Integer(1) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, kind: TypedValueKind::Integer(1) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 3,
                     kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0))] } },
@@ -440,6 +474,7 @@ mod tests {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
             values: vec![
+                TypedValue { id: ValueId(100), ty: SemanticType::Int, defining_block: 0, kind: TypedValueKind::Integer(1) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
                     kind: TypedValueKind::Integer(41) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 3,
@@ -455,13 +490,14 @@ mod tests {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), entry: 0,
             blocks: vec![
-                TypedBasicBlock { id: 0, operations: vec![],
+                TypedBasicBlock { id: 0, operations: vec![], branch_condition: Some(ValueId(100)),
                     terminator: Terminator::Branch { then_target: 1, else_target: 2 } },
-                TypedBasicBlock { id: 1, operations: vec![], terminator: Terminator::Jump { target: 3 } },
-                TypedBasicBlock { id: 2, operations: vec![], terminator: Terminator::Jump { target: 3 } },
-                TypedBasicBlock { id: 3, operations: vec![], terminator: Terminator::Return },
+                TypedBasicBlock { id: 1, operations: vec![], branch_condition: None, terminator: Terminator::Jump { target: 3 } },
+                TypedBasicBlock { id: 2, operations: vec![], branch_condition: None, terminator: Terminator::Jump { target: 3 } },
+                TypedBasicBlock { id: 3, operations: vec![], branch_condition: None, terminator: Terminator::Return },
             ],
             values: vec![
+                TypedValue { id: ValueId(100), ty: SemanticType::Int, defining_block: 0, kind: TypedValueKind::Integer(1) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
                     kind: TypedValueKind::Integer(7) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 1,
@@ -477,13 +513,14 @@ mod tests {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), entry: 0,
             blocks: vec![
-                TypedBasicBlock { id: 0, operations: vec![],
+                TypedBasicBlock { id: 0, operations: vec![], branch_condition: Some(ValueId(100)),
                     terminator: Terminator::Branch { then_target: 1, else_target: 2 } },
-                TypedBasicBlock { id: 1, operations: vec![], terminator: Terminator::Jump { target: 3 } },
-                TypedBasicBlock { id: 2, operations: vec![], terminator: Terminator::Jump { target: 3 } },
-                TypedBasicBlock { id: 3, operations: vec![], terminator: Terminator::Return },
+                TypedBasicBlock { id: 1, operations: vec![], branch_condition: None, terminator: Terminator::Jump { target: 3 } },
+                TypedBasicBlock { id: 2, operations: vec![], branch_condition: None, terminator: Terminator::Jump { target: 3 } },
+                TypedBasicBlock { id: 3, operations: vec![], branch_condition: None, terminator: Terminator::Return },
             ],
             values: vec![
+                TypedValue { id: ValueId(100), ty: SemanticType::Int, defining_block: 0, kind: TypedValueKind::Integer(1) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1,
                     kind: TypedValueKind::Integer(7) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 2,
@@ -499,12 +536,47 @@ mod tests {
     fn rejects_malformed_cfg_before_value_validation() {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), entry: 0,
-            blocks: vec![TypedBasicBlock { id: 0, operations: vec![],
+            blocks: vec![TypedBasicBlock { id: 0, operations: vec![], branch_condition: None,
                 terminator: Terminator::Jump { target: 99 } }],
             values: vec![], statements: vec![], value_types: BTreeMap::new(),
         };
         assert!(matches!(graph.validate_values(),
             Err(ValueGraphError::InvalidControlFlow(DominanceError::MissingTarget { from: 0, target: 99 }))));
+    }
+
+
+    #[test]
+    fn rejects_branch_without_typed_condition() {
+        let graph = TypedSemanticGraph {
+            function_name: "test".into(), entry: 0,
+            blocks: vec![
+                TypedBasicBlock { id: 0, operations: vec![], branch_condition: None,
+                    terminator: Terminator::Branch { then_target: 1, else_target: 2 } },
+                TypedBasicBlock { id: 1, operations: vec![], branch_condition: None, terminator: Terminator::Return },
+                TypedBasicBlock { id: 2, operations: vec![], branch_condition: None, terminator: Terminator::Return },
+            ],
+            values: vec![], statements: vec![], value_types: BTreeMap::new(),
+        };
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::MissingBranchCondition(0)));
+    }
+
+    #[test]
+    fn rejects_statement_assigned_to_unknown_block() {
+        let graph = TypedSemanticGraph {
+            function_name: "test".into(), entry: 0,
+            blocks: vec![TypedBasicBlock { id: 0, operations: vec![], branch_condition: None,
+                terminator: Terminator::Return }],
+            values: vec![TypedValue {
+                id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
+                kind: TypedValueKind::Integer(7),
+            }],
+            statements: vec![TypedStatement::Output { block: 99, value: ValueId(0) }],
+            value_types: BTreeMap::new(),
+        };
+        assert_eq!(
+            graph.validate_values(),
+            Err(ValueGraphError::UnknownStatementBlock { value: ValueId(0), block: 99 }),
+        );
     }
 
     #[test]
