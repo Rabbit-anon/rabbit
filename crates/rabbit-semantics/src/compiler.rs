@@ -281,7 +281,6 @@ pub enum ValueGraphError {
 pub enum CompileError {
     Parse(ParseError),
     UndefinedName(String),
-    DuplicateName(String),
     InvalidGraph(ValueGraphError),
     TypeMismatch { expected: SemanticType, actual: SemanticType },
 }
@@ -384,9 +383,6 @@ impl Compiler {
         for statement in statements {
             match statement {
                 Statement::Binding { name, ty, value } => {
-                    if self.binding_values.contains_key(name) {
-                        return Err(CompileError::DuplicateName(name.clone()));
-                    }
                     let value_id = self.expression(value)?;
                     let actual = self.type_of(value_id);
                     let expected = match ty { TypeName::Int => SemanticType::Int, TypeName::Bool => SemanticType::Bool };
@@ -435,9 +431,6 @@ impl Compiler {
                     self.switch_to(join_block);
                 }
                 Statement::ForRange { name, start, end, body } => {
-                    if self.binding_values.contains_key(name) {
-                        return Err(CompileError::DuplicateName(name.clone()));
-                    }
                     let start_id = self.expression(start)?;
                     let end_id = self.expression(end)?;
                     for ty in [self.type_of(start_id), self.type_of(end_id)] {
