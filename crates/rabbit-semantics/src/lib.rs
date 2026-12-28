@@ -347,6 +347,16 @@ mod tests {
     }
 
     #[test]
+    fn rejects_use_during_exclusive_borrow() {
+        let p = program(vec![
+            declare("value", ValueKind::Identity),
+            Instruction::Borrow { name: "value".into(), borrow_id: "write".into(), kind: BorrowKind::Exclusive },
+            Instruction::Use { name: "value".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "UseDuringExclusiveBorrow");
+    }
+
+    #[test]
     fn rejects_move_while_borrowed() {
         let p = program(vec![
             declare("resource", ValueKind::Resource),
@@ -406,6 +416,7 @@ mod tests {
             Instruction::Declare { name: "local".into(), kind: ValueKind::Copy, region: Some("temp".into()) },
             Instruction::CopyOut { from: "local".into(), to: "local_out".into() },
             Instruction::ExitRegion { name: "temp".into() },
+            Instruction::Use { name: "local_out".into() },
         ]);
         assert_eq!(check(&p, &Policy::default()), Ok(()));
     }
