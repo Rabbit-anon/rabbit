@@ -8,18 +8,9 @@ RABBIT explores a hybrid of explicit programming and typed, contract-constrained
 
 **Genesis / research prototype — not production-ready.**
 
-The current executable artifacts are a Rust-based lexer/parser and a reference evaluator for the Genesis integer subset. Rust is temporary implementation infrastructure: it is not required by RABBIT programs and does not define RABBIT's syntax, type system, memory model, runtime, compiler architecture, or long-term implementation language.
+The current executable artifacts are a Rust-based lexer/parser, a reference evaluator for the Genesis integer subset, and an experimental semantic operation checker. Rust is temporary implementation infrastructure: it is not required by RABBIT programs and does not define the source language, type system, memory model, runtime, compiler architecture, or long-term implementation language.
 
-The project is working toward:
-
-1. A precise, versioned language definition.
-2. An executable reference implementation with diagnostics, semantic checks, and a deterministic interpreter.
-3. A language-owned, target-independent execution representation.
-4. Verified compiler backends and a permissioned runtime.
-5. A staged self-hosting compiler, once the language is capable of expressing and validating its own compiler.
-6. Experimental research with prior-art review, falsifiable hypotheses, reproducible measurements, and published negative results.
-
-Features are implemented only when source code and tests demonstrate them. A design document is not an implementation.
+The semantic checker currently operates on an internal typed operation model. It is not connected to the source parser, so its tests do not establish end-to-end source-language safety.
 
 ## Run the Genesis 0 reference evaluator
 
@@ -46,20 +37,21 @@ The hyphen reads source from standard input. The evaluator prints one line per e
 ## Architecture documents
 
 - [Independence Charter](spec/INDEPENDENCE_CHARTER.md)
-- [Bootstrap and Self-Hosting Roadmap](spec/BOOTSTRAP_AND_SELF_HOSTING.md) — identity, design authority, implementation independence, and quality gates.
-- [Execution Model](spec/EXECUTION_MODEL.md) — proposed language-owned execution pipeline, explicit/intent modes, and safety invariants.
-- [Computational Foundations](spec/COMPUTATIONAL_FOUNDATIONS.md) — proposed value, memory/resource, concurrency, type, and error semantics.
-- [Core Language Draft](spec/CORE_LANGUAGE.md) — current narrow syntax and semantic experiment.
-- [Conformance Format](spec/CONFORMANCE_FORMAT.md) — machine-readable test format and Genesis 0 profile.
-- [Formal Core Semantics](spec/FORMAL_SEMANTICS.md) — formal rules and resolved Genesis 0 decisions; still non-normative outside the executable subset.
-- [Research Hypotheses](research/HYPOTHESES.md) — falsifiable research directions, not established results.
+- [Bootstrap and Self-Hosting Roadmap](spec/BOOTSTRAP_AND_SELF_HOSTING.md)
+- [Execution Model](spec/EXECUTION_MODEL.md)
+- [Computational Foundations](spec/COMPUTATIONAL_FOUNDATIONS.md)
+- [Core Language Draft](spec/CORE_LANGUAGE.md)
+- [Formal Core Semantics](spec/FORMAL_SEMANTICS.md)
+- [Executable Semantic Checker Model](spec/SEMANTIC_CHECKER_MODEL.md)
+- [Conformance Format](spec/CONFORMANCE_FORMAT.md)
+- [Research Hypotheses](research/HYPOTHESES.md)
 
 ## Repository layout
 
 - `spec/` — normative and proposed language/semantics documents.
 - `research/` — hypotheses, prior-art notes, algorithm proposals, and experiment protocols.
-- `crates/` — current bootstrap parser and reference evaluator for the Genesis integer subset.
-- `tests/` — versioned JSON conformance suites and their schema.
+- `crates/` — temporary Rust bootstrap parser, evaluator, and semantic checker.
+- `tests/` — versioned conformance suites and schemas.
 - `benchmarks/` — reproducible performance and resource experiments.
 
 ## Genesis non-goals
@@ -73,6 +65,4 @@ The hyphen reads source from standard input. The evaluator prints one line per e
 
 ## Engineering policy
 
-The versioned specification and conformance tests define expected behavior. If implementation and specification disagree, record and resolve the discrepancy. Experimental features must remain clearly marked until their relevant specification, safety, and conformance gates are met.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) when available; repository workflow documentation is still being established.
+The versioned specification and conformance tests define expected behavior. If implementation and specification disagree, record and resolve the discrepancy. Features are implemented only when source code and tests demonstrate them. A design document is not an implementation.

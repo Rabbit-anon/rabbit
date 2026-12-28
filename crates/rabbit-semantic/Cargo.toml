@@ -1,0 +1,9 @@
+[package]
+name = "rabbit-semantic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Executable semantic checker model for RABBIT ownership, regions, effects, and capabilities"
+
+[lib]
+path = "src/lib.rs"
