@@ -327,6 +327,28 @@ mod tests {
             vec!["0", "1", "8", "8"]);
     }
 
+
+    #[test]
+    fn executes_if_using_a_typed_bool_binding() {
+        assert_eq!(run("genesis 1; sprout main() { seed ready: Bool = true; if ready { echo(5); } }").unwrap(), vec!["5"]);
+    }
+
+    #[test]
+    fn empty_and_descending_ranges_execute_zero_iterations() {
+        assert_eq!(run("genesis 1; sprout main() { for i in 4..4 { echo(i); } for j in 5..2 { echo(j); } echo(9); }").unwrap(), vec!["9"]);
+    }
+
+    #[test]
+    fn range_body_scope_is_recreated_and_loop_name_does_not_escape() {
+        assert_eq!(run("genesis 1; sprout main() { for i in 0..2 { seed next: Int = i + 1; echo(next); } }").unwrap(), vec!["1", "2"]);
+        assert_eq!(run("genesis 1; sprout main() { for i in 0..1 { echo(i); } echo(i); }").unwrap_err().code, "UndefinedName");
+    }
+
+    #[test]
+    fn branch_local_bindings_do_not_escape_the_arm() {
+        assert_eq!(run("genesis 1; sprout main() { if true { seed local: Int = 4; echo(local); } echo(local); }").unwrap_err().code, "UndefinedName");
+    }
+
     #[test]
     fn rejects_integer_as_if_condition() {
         let error = run("sprout main() { if 1 { echo(1); } }").unwrap_err();
