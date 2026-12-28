@@ -213,7 +213,8 @@ fn transfer(
                 state.bindings.get_mut(from).expect("checked binding").ownership = Ownership::Moved;
             }
             state.bindings.insert(to.clone(), Binding {
-                ownership: Ownership::Available, definitely_defined: true, ..source
+                ownership: Ownership::Available, definitely_defined: true,
+                definition_site: (block, index), ..source
             });
         }
         Instruction::Borrow { name, borrow_id, kind } => {
