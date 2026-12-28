@@ -3,7 +3,7 @@
 //! rabbit-semantics; evaluation consumes that same graph without reparsing.
 
 use rabbit_semantics::{
-    compiler::{compile_and_check, CompileCheckError, CompileError, SemanticType, TypedSemanticGraph,
+    compiler::{compile_and_check, CompileCheckError, CompileError, TypedSemanticGraph,
         TypedStatement, TypedValueKind, ValueId},
     Policy,
 };
@@ -231,7 +231,7 @@ fn evaluate_value(
             };
             let result = match op {
                 rabbit_semantics::compiler::CompareOp::Equal => lhs == rhs,
-                rabbit_syntax::CompareOp::NotEqual => lhs != rhs,
+                rabbit_semantics::compiler::CompareOp::NotEqual => lhs != rhs,
                 rabbit_syntax::CompareOp::Less => lhs < rhs,
                 rabbit_syntax::CompareOp::LessEqual => lhs <= rhs,
                 rabbit_syntax::CompareOp::Greater => lhs > rhs,
@@ -261,6 +261,7 @@ fn evaluate_value(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rabbit_semantics::compiler::SemanticType;
     use serde::Deserialize;
 
     #[derive(Debug, Deserialize)]
