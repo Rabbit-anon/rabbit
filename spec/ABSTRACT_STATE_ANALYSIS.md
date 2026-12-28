@@ -70,11 +70,11 @@ All CFG edges are considered feasible. The analysis does not use branch predicat
 
 The compiler IR assigns a unique ValueId to every typed value definition. Integer constants, binding reads, and binary operations are explicit value definitions. Phi is an explicit merge node carrying (predecessor block, incoming ValueId) pairs. Typed statements refer to values by ID, and typed semantic operations retain input/output value references alongside the checker instruction.
 
-The current Genesis source grammar lowers to one block and therefore emits no phi nodes. Phi construction and dominance validation are not yet integrated with a multi-block source lowering pass. The current validator checks unique IDs, valid references, type agreement, and serialized definition ordering; it must not be mistaken for a full SSA dominance verifier.
+The current Genesis source grammar lowers to one block and therefore emits no phi nodes. Explicit phi values are tested with multi-block typed graphs. The validator checks unique IDs, existing blocks, typed operands, direct predecessor membership, exactly one phi input per predecessor, and that each phi input is defined in its stated predecessor. Ordinary same-block operands must be defined earlier. Full dominance-frontier construction, cross-block dominance, and source-to-SSA lowering remain unimplemented; this is an initial SSA value graph, not a complete optimizer-grade SSA implementation.
 
 ## 6. Evaluator integration
 
-The reference evaluator consumes the compiler-owned typed graph. It no longer maintains a second parser/type-checker implementation. The semantic pipeline is parse → typed value graph → semantic CFG check → evaluate typed statements. Evaluation supports the existing Genesis integer subset; a phi node is rejected at runtime until source control flow and CFG execution are implemented.
+The reference evaluator consumes the compiler-owned typed graph and follows SSA value references (including binding-read aliases). It no longer maintains a second parser/type-checker implementation. The semantic pipeline is parse → typed value graph → semantic CFG check → evaluate typed statements. Evaluation supports the existing Genesis integer subset; a phi node is rejected at runtime until source control flow and CFG execution are implemented.
 
 ## 7. Verification obligations and tests
 
