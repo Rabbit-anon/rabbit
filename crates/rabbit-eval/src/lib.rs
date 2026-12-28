@@ -82,7 +82,6 @@ fn evaluate_graph_with_branch_decisions(
     let mut branch_visits = HashMap::<u32, usize>::new();
     let mut output = Vec::new();
     let mut current = graph.entry;
-    let mut predecessor = None;
 
     for _ in 0..MAX_BLOCK_STEPS {
         let block = blocks.get(&current).ok_or_else(|| {
@@ -94,10 +93,6 @@ fn evaluate_graph_with_branch_decisions(
         for value in graph.values.iter().filter(|value| value.defining_block == current) {
             cache.remove(&value.id);
         }
-        if let Some(from) = predecessor {
-            predecessors.insert(current, from);
-        }
-
         // Phi nodes are evaluated at block entry, after recording the actual edge.
         // evaluate_value follows exactly one incoming edge and never evaluates siblings.
         for value in graph.values.iter().filter(|value| {
@@ -134,7 +129,7 @@ fn evaluate_graph_with_branch_decisions(
         match &block.terminator {
             rabbit_semantics::cfg::Terminator::Return => return Ok(output),
             rabbit_semantics::cfg::Terminator::Jump { target } => {
-                predecessor = Some(current);
+                prepare_phi_edge(*target, current, graph, &mut cache, &mut predecessors)?;
                 current = *target;
             }
             rabbit_semantics::cfg::Terminator::Branch { then_target, else_target } => {
@@ -147,8 +142,9 @@ fn evaluate_graph_with_branch_decisions(
                         format!("no branch decision supplied for block {current} visit {visit_index}"),
                     ));
                 };
-                predecessor = Some(current);
-                current = if take_then { *then_target } else { *else_target };
+                let target = if take_then { *then_target } else { *else_target };
+                prepare_phi_edge(target, current, graph, &mut cache, &mut predecessors)?;
+                current = target;
             }
         }
     }
@@ -157,6 +153,39 @@ fn evaluate_graph_with_branch_decisions(
         "ExecutionStepLimit",
         format!("execution exceeded the {MAX_BLOCK_STEPS}-block safety limit"),
     ))
+}
+
+/// Materialize only the phi operands selected by the edge being traversed.
+/// This happens before entering the successor, while predecessor-defined values
+/// (including loop-carried expressions) still belong to the current iteration.
+fn prepare_phi_edge(
+    target: u32,
+    predecessor: u32,
+    graph: &TypedSemanticGraph,
+    cache: &mut HashMap<ValueId, i64>,
+    predecessors: &mut HashMap<u32, u32>,
+) -> Result<(), Diagnostic> {
+    predecessors.insert(target, predecessor);
+    let selected_inputs: Vec<(ValueId, ValueId)> = graph.values.iter()
+        .filter(|value| value.defining_block == target)
+        .filter_map(|value| match &value.kind {
+            TypedValueKind::Phi { incoming } => Some((value.id, incoming.iter()
+                .find(|(from, _)| *from == predecessor)
+                .map(|(_, input)| *input))),
+            _ => None,
+        })
+        .map(|(phi, input)| input.map(|input| (phi, input)).ok_or_else(|| {
+            Diagnostic::runtime_error(
+                "InvalidPhiEdge",
+                format!("phi value {} has no input for predecessor block {predecessor}", phi.0),
+            )
+        }))
+        .collect::<Result<_, _>>()?;
+
+    for (_phi, input) in selected_inputs {
+        evaluate_value(input, graph, cache, predecessors)?;
+    }
+    Ok(())
 }
 
 fn evaluate_value(
