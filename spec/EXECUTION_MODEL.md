@@ -104,7 +104,11 @@ The compiler may initially be written in Rust, but the TSG, ER, source semantics
 
 No backend is selected as the permanent architectural authority in this draft.
 
-## 8. Implementation sequence and exit criteria
+## 8. Foundation dependency
+
+The [Computational Foundations](COMPUTATIONAL_FOUNDATIONS.md) draft defines the proposed value, memory/resource, concurrency, type, and error rules on which the execution representation depends. These foundations must be formalized and tested before the execution representation or compiler pipeline is expanded.
+
+## 9. Implementation sequence and exit criteria
 
 1. Specify core value and evaluation semantics; test parser and interpreter agreement.
 2. Implement a deterministic interpreter for the accepted subset.
