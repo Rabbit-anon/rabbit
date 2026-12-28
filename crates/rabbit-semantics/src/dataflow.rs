@@ -544,4 +544,78 @@ mod tests {
         assert_eq!(joined.borrows["loan"].certainty, Certainty::May);
     }
 
+
+    #[test]
+    fn branch_local_move_is_rejected_after_join() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, vec![Instruction::Declare {
+                    name: "file".into(), kind: ValueKind::Resource, region: None,
+                }], Terminator::Branch { then_target: 1, else_target: 2 }),
+                block(1, vec![Instruction::Move { from: "file".into(), to: "owned".into() }],
+                    Terminator::Jump { target: 3 }),
+                block(2, vec![], Terminator::Jump { target: 3 }),
+                block(3, vec![Instruction::Use { name: "file".into() }], Terminator::Return),
+            ],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code, "PossiblyMoved");
+    }
+
+    #[test]
+    fn branch_local_definition_is_not_visible_after_join() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, vec![], Terminator::Branch { then_target: 1, else_target: 2 }),
+                block(1, vec![Instruction::Declare {
+                    name: "maybe".into(), kind: ValueKind::Copy, region: None,
+                }], Terminator::Jump { target: 3 }),
+                block(2, vec![], Terminator::Jump { target: 3 }),
+                block(3, vec![Instruction::Use { name: "maybe".into() }], Terminator::Return),
+            ],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code, "PossiblyUndefinedName");
+    }
+
+    #[test]
+    fn conditional_borrow_cannot_be_unconditionally_ended() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, vec![Instruction::Declare {
+                    name: "value".into(), kind: ValueKind::Identity, region: None,
+                }], Terminator::Branch { then_target: 1, else_target: 2 }),
+                block(1, vec![Instruction::Borrow {
+                    name: "value".into(), borrow_id: "loan".into(), kind: BorrowKind::Shared,
+                }], Terminator::Jump { target: 3 }),
+                block(2, vec![], Terminator::Jump { target: 3 }),
+                block(3, vec![Instruction::EndBorrow { borrow_id: "loan".into() }],
+                    Terminator::Return),
+            ],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code,
+            "BorrowNotDefinitelyActive");
+    }
+
+    #[test]
+    fn unended_borrow_on_a_loop_back_edge_is_rejected() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, vec![Instruction::Declare {
+                    name: "value".into(), kind: ValueKind::Identity, region: None,
+                }], Terminator::Jump { target: 1 }),
+                block(1, vec![], Terminator::Branch { then_target: 2, else_target: 3 }),
+                block(2, vec![Instruction::Borrow {
+                    name: "value".into(), borrow_id: "loop-loan".into(), kind: BorrowKind::Shared,
+                }], Terminator::Jump { target: 1 }),
+                block(3, vec![], Terminator::Return),
+            ],
+        };
+        let error = check_dataflow(&graph, &Policy::default()).unwrap_err();
+        assert!(matches!(error.code, "DuplicateBorrowId" | "BorrowNotEnded"));
+    }
+
+
 }
