@@ -10,6 +10,9 @@ use rabbit_semantics::{
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RuntimeValue { Int(i64), Bool(bool) }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase { Parse, Type, Runtime }
 
 impl Phase {
@@ -109,7 +112,12 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
                     evaluate_value(value_id, graph, &mut cache, &predecessors)?;
                 }
                 TypedStatement::Output { .. } => {
-                    output.push(evaluate_value(value_id, graph, &mut cache, &predecessors)?.to_string());
+                    match evaluate_value(value_id, graph, &mut cache, &predecessors)? {
+                        RuntimeValue::Int(value) => output.push(value.to_string()),
+                        RuntimeValue::Bool(_) => return Err(Diagnostic::runtime_error(
+                            "UnsupportedOutputType", "echo currently accepts Int values only",
+                        )),
+                    }
                 }
             }
         }
@@ -125,7 +133,12 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
                     "MissingBranchCondition",
                     format!("branch block {current} has no typed condition value"),
                 ))?;
-                let take_then = evaluate_value(condition, graph, &mut cache, &predecessors)? != 0;
+                let take_then = match evaluate_value(condition, graph, &mut cache, &predecessors)? {
+                    RuntimeValue::Bool(value) => value,
+                    RuntimeValue::Int(_) => return Err(Diagnostic::runtime_error(
+                        "InvalidBranchCondition", "branch condition did not evaluate to Bool",
+                    )),
+                };
                 let target = if take_then { *then_target } else { *else_target };
                 prepare_phi_edge(target, current, graph, &mut cache, &mut predecessors)?;
                 current = target;
@@ -146,7 +159,7 @@ fn prepare_phi_edge(
     target: u32,
     predecessor: u32,
     graph: &TypedSemanticGraph,
-    cache: &mut HashMap<ValueId, i64>,
+    cache: &mut HashMap<ValueId, RuntimeValue>,
     predecessors: &mut HashMap<u32, u32>,
 ) -> Result<(), Diagnostic> {
     predecessors.insert(target, predecessor);
@@ -175,24 +188,26 @@ fn prepare_phi_edge(
 fn evaluate_value(
     id: ValueId,
     graph: &TypedSemanticGraph,
-    cache: &mut HashMap<ValueId, i64>,
+    cache: &mut HashMap<ValueId, RuntimeValue>,
     predecessors: &HashMap<u32, u32>,
-) -> Result<i64, Diagnostic> {
+) -> Result<RuntimeValue, Diagnostic> {
     let value = graph.values.iter().find(|value| value.id == id).ok_or_else(|| {
         Diagnostic::runtime_error("InvalidValueReference", format!("SSA value {} is missing", id.0))
     })?;
     if let Some(cached) = cache.get(&id) {
         return Ok(*cached);
     }
-    if value.ty != SemanticType::Int {
-        return Err(Diagnostic::runtime_error("UnsupportedType", "the Genesis evaluator supports Int only"));
-    }
     let result = match &value.kind {
-        TypedValueKind::Integer(number) => *number,
+        TypedValueKind::Integer(number) => RuntimeValue::Int(*number),
+        TypedValueKind::Boolean(boolean) => RuntimeValue::Bool(*boolean),
         TypedValueKind::ReadBinding { source, .. } => evaluate_value(*source, graph, cache, predecessors)?,
         TypedValueKind::Binary { op, left, right } => {
-            let lhs = evaluate_value(*left, graph, cache, predecessors)?;
-            let rhs = evaluate_value(*right, graph, cache, predecessors)?;
+            let RuntimeValue::Int(lhs) = evaluate_value(*left, graph, cache, predecessors)? else {
+                return Err(Diagnostic::runtime_error("InvalidOperandType", "arithmetic operands must be Int"));
+            };
+            let RuntimeValue::Int(rhs) = evaluate_value(*right, graph, cache, predecessors)? else {
+                return Err(Diagnostic::runtime_error("InvalidOperandType", "arithmetic operands must be Int"));
+            };
             let result = match op {
                 rabbit_semantics::compiler::BinaryOp::Add => lhs.checked_add(rhs),
                 rabbit_semantics::compiler::BinaryOp::Subtract => lhs.checked_sub(rhs),
@@ -201,7 +216,24 @@ fn evaluate_value(
                     return Err(Diagnostic::runtime_error("DivisionByZero", "integer division by zero")),
                 rabbit_semantics::compiler::BinaryOp::Divide => lhs.checked_div(rhs),
             };
-            result.ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "checked Int arithmetic overflowed"))?
+            RuntimeValue::Int(result.ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "checked Int arithmetic overflowed"))?)
+        }
+        TypedValueKind::Compare { op, left, right } => {
+            let RuntimeValue::Int(lhs) = evaluate_value(*left, graph, cache, predecessors)? else {
+                return Err(Diagnostic::runtime_error("InvalidOperandType", "comparison operands must be Int"));
+            };
+            let RuntimeValue::Int(rhs) = evaluate_value(*right, graph, cache, predecessors)? else {
+                return Err(Diagnostic::runtime_error("InvalidOperandType", "comparison operands must be Int"));
+            };
+            let result = match op {
+                rabbit_syntax::CompareOp::Equal => lhs == rhs,
+                rabbit_syntax::CompareOp::NotEqual => lhs != rhs,
+                rabbit_syntax::CompareOp::Less => lhs < rhs,
+                rabbit_syntax::CompareOp::LessEqual => lhs <= rhs,
+                rabbit_syntax::CompareOp::Greater => lhs > rhs,
+                rabbit_syntax::CompareOp::GreaterEqual => lhs >= rhs,
+            };
+            RuntimeValue::Bool(result)
         }
         TypedValueKind::Phi { incoming } => {
             let predecessor = predecessors.get(&value.defining_block).copied().ok_or_else(|| {
@@ -271,6 +303,37 @@ mod tests {
         assert_eq!(run("sprout main() { echo(20 - 5 - 3); }").unwrap(), vec!["12"]);
     }
 
+
+    #[test]
+    fn executes_source_if_and_else_with_strict_boolean_conditions() {
+        assert_eq!(run("sprout main() { if 2 < 3 { echo(7); } else { echo(9); } }").unwrap(), vec!["7"]);
+        assert_eq!(run("sprout main() { if 2 > 3 { echo(7); } else { echo(9); } }").unwrap(), vec!["9"]);
+    }
+
+    #[test]
+    fn executes_source_range_loop_and_loop_carried_phi() {
+        assert_eq!(run("sprout main() { for i in 0..4 { echo(i); } }").unwrap(),
+            vec!["0", "1", "2", "3"]);
+    }
+
+    #[test]
+    fn executes_nested_if_inside_range_loop() {
+        assert_eq!(run("sprout main() { for i in 0..4 { if i < 2 { echo(i); } else { echo(8); } } }").unwrap(),
+            vec!["0", "1", "8", "8"]);
+    }
+
+    #[test]
+    fn rejects_integer_as_if_condition() {
+        let error = run("sprout main() { if 1 { echo(1); } }").unwrap_err();
+        assert_eq!(error.code, "TypeMismatch");
+    }
+
+    #[test]
+    fn rejects_bool_output_for_now() {
+        let error = run("sprout main() { echo(true); }").unwrap_err();
+        assert_eq!(error.code, "TypeMismatch");
+    }
+
     #[test]
     fn evaluator_uses_compiler_owned_ssa_graph() {
         let graph = rabbit_semantics::compiler::compile_and_check(
@@ -283,7 +346,9 @@ mod tests {
 
     fn test_value(id: u32, block: u32, kind: TypedValueKind) -> rabbit_semantics::compiler::TypedValue {
         rabbit_semantics::compiler::TypedValue {
-            id: ValueId(id), ty: SemanticType::Int, defining_block: block, kind,
+            id: ValueId(id),
+            ty: if matches!(kind, TypedValueKind::Boolean(_) | TypedValueKind::Compare { .. }) { SemanticType::Bool } else { SemanticType::Int },
+            defining_block: block, kind,
         }
     }
 
