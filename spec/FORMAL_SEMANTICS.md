@@ -60,7 +60,7 @@ Borrow obligations:
 2. multiple shared borrows may coexist;
 3. an exclusive borrow is unique;
 4. a borrow cannot be stored or returned beyond α;
-5. a borrow cannot cross task suspension unless its validity and isolation are explicitly proven.
+5. Genesis 0 forbids every borrow from crossing a task suspension. A later language version may add suspension-safe borrows only with a specified proof and representation.
 
 The borrow checker algorithm, reborrowing, variance, pinning, and suspension-safe references remain unresolved. These are safety constraints, not a finished checker design.
 
@@ -93,11 +93,11 @@ A failed transfer leaves the original owner unchanged. A successful transfer inv
 
 ### 3.3 Regions
 
-A region ρ has a lexical lifetime. Values allocated in ρ cannot escape to a longer-lived destination unless a checked promotion/copy creates a value owned by the destination region. A reference into ρ cannot outlive ρ. Region teardown invalidates region-local references. Region exhaustion is an explicit resource/budget failure; no silent unbounded fallback is permitted.
+A region ρ has a lexical lifetime. A reference into ρ cannot outlive ρ. Genesis 0 permits explicit copy-out only for immutable plain values whose type is marked Copy; the operation creates a distinct value owned by the destination region. It does not preserve object identity. Mutable identity values and resource handles cannot be promoted or copied out. Region teardown invalidates region-local references. Region exhaustion is an explicit resource/budget failure; no silent unbounded fallback is permitted.
 
 ### 3.4 Managed heap boundary
 
-The managed heap may reclaim unreachable plain/identity allocations using an implementation-defined strategy, provided language-visible identity and lifetime rules are preserved. External resource handles are not released by garbage-collection timing. An object owning a resource must use explicit deterministic resource-scope ownership; reachability alone is insufficient.
+The managed heap may reclaim unreachable managed allocations using an implementation-defined tracing or hybrid strategy. Moving/compacting collection is permitted but must preserve all language-visible references and object identity. Identity equality is not exposed by Genesis 0 syntax; if introduced later, it must remain stable across collection. Mutable identity objects have one owning task/isolation domain. External resource handles are never finalized or released by garbage-collection timing; resource ownership remains explicit and affine.
 
 This distinction is essential: managed storage and affine external-resource authority solve different problems.
 
@@ -152,7 +152,7 @@ Each resource scope maintains a cleanup stack in acquisition order. On exit:
 6. release scope ownership entries and invalidate its borrows;
 7. propagate the combined outcome.
 
-Cleanup must be bounded or governed by a cleanup budget. A cleanup action that blocks forever is incompatible with guaranteed scope termination; timeout/abort semantics must be defined before promising hard termination. Arbitrary foreign destructors and non-cancellable system calls cannot be assumed safely interruptible.
+Genesis 0 cleanup actions are synchronous, non-suspending, non-spawning, and must not perform unbounded blocking work. The runtime may apply a deterministic cleanup instruction budget to language-level cleanup; exhaustion produces CleanupBudgetExceeded, records the failure, and continues with remaining cleanup actions. A host adapter may participate only if it declares a bounded cleanup contract. RABBIT does not promise to forcibly terminate a hung foreign call; such a call violates the adapter contract and may prevent process termination.
 
 ### 5.4 Deterministic failure aggregation
 
@@ -169,13 +169,13 @@ Represent combined failures as FailureBundle(primary, secondary[]).
 
 “First cleanup failure” means first encountered in reverse-acquisition cleanup order, not whichever asynchronous callback reports first. Secondary failures preserve that order. Nested scopes combine internally first; their resulting outcome becomes the enclosing body's outcome.
 
-Cancellation is cooperative at defined points. Once cleanup begins, ordinary cancellation is masked for each cleanup action. A separate hard-abort mechanism may exist only as an explicit runtime/fatal policy. Cleanup cannot start unbounded child tasks or acquire new authority.
+Cancellation is cooperative at defined points. Once cleanup begins, ordinary cancellation is masked until the current bounded cleanup action returns. Cleanup cannot suspend, spawn tasks, or acquire new authority. Process termination by the host OS is outside language cleanup guarantees.
 
 ## 6. Task-state transition system
 
 ### 6.1 States
 
-Created, Runnable, Running, CancelRequested, Cleaning(outcome), Completed(value), Failed(error), Cancelled(info), Panicked(info), Fatal(info), and Detached(supervisor).
+Created, Runnable, Running, CancelRequested, Cleaning(outcome), Completed(value), Failed(error), Cancelled(info), Panicked(info), and Fatal(info). Genesis 0 has no detached-task state.
 
 Terminal states are Completed, Failed, Cancelled, Panicked, and Fatal. Detached is not terminal; the task remains observable to its supervisor.
 
@@ -197,20 +197,18 @@ Cancellation requested is not cancellation completed. A task becomes Cancelled o
 2. Terminal states are absorbing.
 3. Repeated cancellation is idempotent and cannot duplicate cleanup.
 4. Join may suspend until the task is terminal.
-5. A parent cannot complete while structured children remain non-terminal, unless supervision is explicitly transferred by detach.
-6. Parent cancellation requests cancellation of structured children; it cannot silently abandon them.
-7. Child failure is observed at join/supervision and cannot silently become parent success.
-8. Detach requires explicit authority, a named supervisor/lifetime policy, and a failure-observation path.
+5. A parent cannot complete until every structured child is terminal.
+6. Parent error, panic, or cancellation requests cancellation of all live structured children; the parent then waits for their cleanup and terminal outcomes.
+7. A child failure does not implicitly cancel siblings. The scope waits for all children, then aggregates outcomes deterministically.
+8. Genesis 0 does not support detach. A future supervised-task feature requires a separate explicit design and conformance profile.
 
 ### 6.4 Parent/child failure aggregation
 
-The parent records child outcomes in child-creation order. If the parent body failed, that body failure remains primary and child failures are secondary. If the body succeeded, the first non-success child outcome in creation order becomes primary; later outcomes are secondary. Parent-requested cancellation remains primary when it initiated scope cancellation.
-
-The child-panic policy (fail-fast sibling cancellation or wait-for-all) remains unresolved. Once the observed outcome set is known, aggregation order is independent of scheduler completion order.
+The parent records child outcomes in child-creation order, regardless of completion order. If the parent body failed, panicked, or was cancelled, that body outcome remains primary and child outcomes are secondary. If the body succeeded, the first non-success child outcome in creation order becomes primary; later child outcomes are secondary. A child failure does not trigger implicit sibling cancellation: the scope waits for all children. This wait-for-all policy is chosen to make failure aggregation independent of scheduler timing. A future fail-fast mode, if desired, must be explicit and separately specified.
 
 ### 6.5 Scheduling
 
-The scheduler may choose any runnable task unless a construct specifies ordering/priority. This draft promises neither deterministic interleaving, fairness, nor bounded scheduling latency. Race freedom does not imply deterministic output order.
+The scheduler may choose any runnable task. Genesis 0 promises no deterministic interleaving, fairness, or bounded scheduling latency. Race freedom does not imply deterministic output order. Deterministic aggregation is based on task-creation order, never completion order.
 
 ## 7. Intent boundary
 
@@ -289,24 +287,32 @@ Each test labels whether it checks a normative rule, proposed rule, or implement
 - Unsafe code must state which static invariants it may violate and which runtime checks remain mandatory.
 - Fatal runtime corruption is outside ordinary cleanup guarantees; the boundary must be documented.
 
-## 12. Decisions blocking normative freeze
+## 12. Resolved Genesis 0 semantic profile
 
-1. Borrowing across await/suspension and the required proof/representation.
-2. Region promotion rules and identity preservation.
-3. Observable identity/equality under moving or compacting GC.
-4. Child failure policy: fail-fast sibling cancellation or wait-for-all.
-5. Exact cancellation points and non-cancellable foreign-call behavior.
-6. Cleanup timeout and hard-abort policy.
-7. Fatal-failure cleanup guarantees.
-8. Whether capability revocation interrupts in-flight operations or only blocks future ones.
-9. Canonical effect names, effect polymorphism, and higher-order propagation.
-10. Full numeric profile: widths, floating-point NaN/rounding/conversions, target independence.
-11. Detached-task supervision failure and process-shutdown behavior.
-12. Stable error codes/payloads and nested failure-bundle representation.
+The following choices resolve the corresponding design questions for the Genesis 0 profile. They are binding for this profile once adopted; they do not claim that all facilities are implemented by the current evaluator.
 
-These decisions change observable behavior and must be resolved through review, not guessed during implementation.
+1. **Borrowing across suspension:** forbidden. No live borrow may cross await, yield, or any task suspension point.
+2. **Region promotion:** explicit copy-out is allowed only for immutable plain Copy values. Identity and resource values cannot be promoted by copying; resource ownership can move only through an explicit transfer operation.
+3. **Managed heap identity:** moving collection is permitted but must preserve references and identity. Genesis 0 exposes no identity-comparison operator. Mutable identity remains confined to one task/isolation owner.
+4. **Child failure:** wait-for-all. A child failure does not implicitly cancel siblings. Parent body error/panic/cancellation cancels live children; the parent waits for all child cleanup. Aggregate by child-creation order.
+5. **Cancellation points:** before each statement, at loop back-edges, immediately before task suspension, immediately after resumption, and before/after an external operation. A non-cancellable host call already admitted is allowed to return; cancellation is observed at the next point. Constructs not present in Genesis 0 have no runtime cancellation behavior yet.
+6. **Cleanup:** synchronous, non-suspending, non-spawning, bounded language cleanup. Cleanup budget exhaustion is CleanupBudgetExceeded and does not skip later cleanup entries. Host cleanup adapters must declare bounded behavior. RABBIT cannot forcibly kill a hung foreign call.
+7. **Fatal failures:** ordinary resource, allocation, permission, and host-operation failures are not Fatal. Fatal is reserved for runtime-integrity/process-level failures. Best-effort cleanup may run only while runtime integrity is known; no cleanup guarantee is made after corruption or host process termination.
+8. **Capability revocation:** authority is checked when an external operation is admitted. Revocation blocks subsequent operations but does not retroactively cancel an already-admitted atomic operation. Long-lived streams re-check at each externally visible operation boundary.
+9. **Effects:** Genesis 0 reserves the canonical names io.console.write, fs.read, fs.write, net.connect, process.spawn, clock.read, random.secure, task.spawn, model.invoke, and unsafe.memory. Effect sets are finite and explicit; effect-row polymorphism and higher-order effect inference are deferred. Effects do not grant capabilities.
+10. **Numbers:** Int is signed 64-bit two's-complement with checked arithmetic on every target. Wrapping and saturating operations must be explicit future operators. Floating-point types and their portable NaN/rounding/conversion profile are deferred.
+11. **Detached tasks:** unsupported in Genesis 0. Every task is structurally owned and joined by its parent. A future supervised-task facility requires its own explicit capability, lifetime, shutdown, and failure policy.
+12. **Diagnostics:** stable machine codes are phase-qualified. Genesis 0 uses ParseError; DuplicateBinding and UndefinedName; DivisionByZero and ArithmeticOverflow. Runtime cleanup/task codes are reserved for a later executable profile, including CleanupBudgetExceeded and TaskCancelled.
 
-## 13. Normative status and versioning
+These decisions make the selected Genesis 0 behavior unambiguous. They do not imply that the current syntax or evaluator implements borrows, regions, capabilities, tasks, cleanup, or cancellation.
+
+## 13. Remaining research questions
+
+The following remain outside the executable Genesis 0 subset and must be settled before the corresponding features are implemented: exact borrow-checking and reborrowing rules; actor/mailbox semantics; resource transfer across isolation domains; async resource-close protocols; task fairness and priority; explicit fail-fast supervision if ever added; floating-point semantics; effect polymorphism; capability delegation and revocation races for multi-step operations; ABI/FFI guarantees; and a proof or mechanized model of preservation/progress for an expanded language.
+
+The current parser supports only a small integer-expression subset. The reference evaluator will cover that subset only. No implementation may claim conformance for unimplemented semantic facilities.
+
+## 14. Normative status and versioning
 
 All rules here are proposed, not normative. A normative edition must assign a language version; freeze grammar, semantic domains, judgments, and transition rules; remove omitted premises; prove or machine-check applicable preservation/progress claims; define cleanup/task/cancellation policies; and provide stable structured diagnostics plus conformance tests.
 
