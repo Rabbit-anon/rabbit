@@ -361,12 +361,11 @@ mod tests {
     }
 
     #[test]
-    fn loop_variable_shadowing_does_not_mutate_outer_binding() {
+    fn rejects_loop_variable_shadowing() {
         assert_eq!(run("genesis 1; sprout main() {
             seed index: Int = 9;
             for index in 0..2 { echo(index); }
-            echo(index);
-        }").unwrap(), vec!["0", "1", "9"]);
+        }").unwrap_err().code, "DuplicateBinding");
     }
 
     #[test]
