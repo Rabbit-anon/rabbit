@@ -1,8 +1,8 @@
-//! Executable semantic checker model for the Genesis 0 semantic subset.
+//! Executable semantic model for the Genesis 0 research subset.
 //!
-//! This checker operates on a typed semantic instruction stream, not source syntax.
-//! It deliberately does not claim that the current parser can express these operations.
-//! The instruction stream is the boundary that a future typed semantic graph must lower to.
+//! The compiler module lowers the unchanged source grammar into a typed value graph
+//! and semantic CFG. The legacy check function remains a straight-line API for direct
+//! instruction tests; CFG programs use the fixed-point dataflow checker.
 
 use std::collections::{BTreeMap, BTreeSet};
 
