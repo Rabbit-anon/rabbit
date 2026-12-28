@@ -22,7 +22,22 @@ The following boundaries are mandatory:
 
 Changing the bootstrap language is not itself progress. The goal is a correct, maintainable implementation of the RABBIT specification.
 
-## 3. Design authority
+## 3. Bootstrap and self-hosting policy
+
+RABBIT adopts a staged self-hosting strategy:
+
+- **Temporary bootstrap:** the initial compiler and evaluator may be implemented in Rust to establish an executable implementation and test the language semantics.
+- **No user toolchain dependency:** RABBIT programmers must not need Rust, its compiler, or its runtime to build and run ordinary RABBIT programs.
+- **Replacement path:** compiler, runtime, standard library, package manager, and developer tooling are progressively reimplemented in RABBIT.
+- **Bootstrap independence:** once the RABBIT-written compiler is capable, it must compile the RABBIT compiler and its required toolchain components without invoking Rust.
+- **Reproducibility:** self-hosted releases must document the bootstrap chain, compiler versions, source hashes, target assumptions, and conformance results.
+- **Retirement criterion:** Rust is removed from the required build and execution path only after the RABBIT toolchain can reproduce its own supported artifacts and pass the shared conformance suite.
+
+Rust may remain an optional contributor tool during migration, but no permanent RABBIT language or runtime guarantee may depend on Rust-specific behavior or libraries. Native code generation, assemblers, linkers, operating-system interfaces, and hardware ABIs are implementation boundaries; their use does not make another programming language part of RABBIT source semantics.
+
+This policy does not pretend that bootstrapping can begin without an executable artifact. The first compiler must be built by an available host toolchain or supplied as a verified bootstrap binary. That initial trust boundary must be documented and progressively reduced through reproducible builds and independent verification.
+
+## 4. Design authority
 
 The authority order is:
 
@@ -33,7 +48,7 @@ The authority order is:
 
 When implementation behavior conflicts with the normative specification, record the discrepancy and resolve it through tests and a specification change or an implementation fix. An implementation accident does not silently become a language rule.
 
-## 4. Independent design obligations
+## 5. Independent design obligations
 
 Before a subsystem is declared stable, its specification must define observable behavior and edge cases.
 
@@ -50,7 +65,7 @@ Before a subsystem is declared stable, its specification must define observable 
 
 No design may be adopted merely because another language uses it. Existing research and implementations should be studied, adapted where justified, and credited where appropriate.
 
-## 5. Evidence standard
+## 6. Evidence standard
 
 A design is not original merely because it has a new name. For every claimed contribution:
 
@@ -62,7 +77,7 @@ A design is not original merely because it has a new name. For every claimed con
 
 Use established techniques when they are the best engineering choice. Independence does not require rejecting useful prior work.
 
-## 6. Quality gates
+## 7. Quality gates
 
 RABBIT advances by verified capability, not by feature count.
 
@@ -75,7 +90,7 @@ RABBIT advances by verified capability, not by feature count.
 
 A feature that has not passed its relevant gate remains experimental.
 
-## 7. Explicit non-goals
+## 8. Explicit non-goals
 
 - Copying another language's syntax or architecture to gain familiarity.
 - Rejecting established engineering techniques solely to appear novel.
@@ -83,6 +98,6 @@ A feature that has not passed its relevant gate remains experimental.
 - Requiring a network connection, cloud account, or hosted AI model for the deterministic language core.
 - Treating natural-language instructions as executable authority without typed contracts, explicit permissions, and verification.
 
-## 8. Revision policy
+## 9. Revision policy
 
 This charter may evolve through reviewed changes. Changes to the identity, design-authority order, or quality gates require an explicit rationale and corresponding updates to the core specification and conformance strategy.
