@@ -6,7 +6,7 @@ license.workspace = true
 description = "Reference evaluator for the RABBIT Genesis integer subset"
 
 [dependencies]
-rabbit-syntax = { path = "../rabbit-syntax" }
+rabbit-semantics = { path = "../rabbit-semantics" }
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
