@@ -99,11 +99,11 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
                 TypedStatement::Binding { block, value, .. } | TypedStatement::Output { block, value } => (*block, *value),
             };
             if statement_block != current { continue; }
-            let Some(value) = graph.values.iter().find(|value| value.id == value_id) else {
+            if !graph.values.iter().any(|value| value.id == value_id) {
                 return Err(Diagnostic::runtime_error(
                     "InvalidValueReference", format!("statement references missing SSA value {}", value_id.0),
                 ));
-            };
+            }
             match statement {
                 TypedStatement::Binding { .. } => {
                     evaluate_value(value_id, graph, &mut cache, &predecessors)?;
