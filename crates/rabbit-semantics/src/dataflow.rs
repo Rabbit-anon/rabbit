@@ -281,10 +281,10 @@ fn transfer(
 }
 
 fn successors(block: &BasicBlock) -> Vec<u32> {
-    match block.terminator {
+    match &block.terminator {
         Terminator::Return => Vec::new(),
-        Terminator::Jump { target } => vec![target],
-        Terminator::Branch { then_target, else_target } => vec![then_target, else_target],
+        Terminator::Jump { target } => vec![*target],
+        Terminator::Branch { then_target, else_target } => vec![*then_target, *else_target],
     }
 }
 
@@ -324,7 +324,7 @@ pub fn check_dataflow(
         for (index, instruction) in block.instructions.iter().enumerate() {
             transfer(&mut state, instruction, policy, index, id)?;
         }
-        if matches!(block.terminator, Terminator::Return) {
+        if matches!(&block.terminator, Terminator::Return) {
             returns.insert(id);
             if let Some((borrow_id, borrow)) = state.borrows.iter().next() {
                 return Err(semantic_error("BorrowNotEnded", block.instructions.len(),
