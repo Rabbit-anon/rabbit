@@ -2,7 +2,7 @@
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
-    Ident(String), Integer(i64), Sprout, Seed, Echo, If, Else, For, In,
+    Ident(String), Integer(i64), Genesis, Sprout, Seed, Echo, If, Else, For, In,
     IntType, BoolType, True, False,
     LeftParen, RightParen, LeftBrace, RightBrace, Colon, Semicolon,
     Equal, EqualEqual, BangEqual, Less, LessEqual, Greater, GreaterEqual, DotDot,
@@ -38,7 +38,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
             i += 1;
             while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') { i += 1; }
             let kind = match &source[start..i] {
-                "sprout" => TokenKind::Sprout, "seed" => TokenKind::Seed, "echo" => TokenKind::Echo,
+                "genesis" => TokenKind::Genesis, "sprout" => TokenKind::Sprout, "seed" => TokenKind::Seed, "echo" => TokenKind::Echo",
                 "if" => TokenKind::If, "else" => TokenKind::Else, "for" => TokenKind::For, "in" => TokenKind::In,
                 "Int" => TokenKind::IntType, "Bool" => TokenKind::BoolType,
                 "true" => TokenKind::True, "false" => TokenKind::False,
@@ -81,7 +81,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
 pub enum TypeName { Int, Bool }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Program { pub name: String, pub statements: Vec<Statement> }
+pub struct Program { pub language_version: u32, pub name: String, pub statements: Vec<Statement> }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Statement {
@@ -108,10 +108,10 @@ pub fn parse(source: &str) -> Result<Program, ParseError> {
     Parser::new(lex(source)?).program()
 }
 
-struct Parser { tokens: Vec<Token>, current: usize }
+struct Parser { tokens: Vec<Token>, current: usize, language_version: u32 }
 
 impl Parser {
-    fn new(tokens: Vec<Token>) -> Self { Self { tokens, current: 0 } }
+    fn new(tokens: Vec<Token>) -> Self { Self { tokens, current: 0, language_version: 0 } }
     fn current(&self) -> &Token { &self.tokens[self.current] }
     fn advance(&mut self) -> Token {
         let token = self.tokens[self.current].clone();
@@ -129,6 +129,16 @@ impl Parser {
         }
     }
     fn program(mut self) -> Result<Program, ParseError> {
+        if matches!(self.current().kind, TokenKind::Genesis) {
+            self.advance();
+            let version = match self.advance().kind {
+                TokenKind::Integer(value) if value >= 0 => value as u32,
+                _ => return Err(error(self.current().offset, "expected language version after 'genesis'")),
+            };
+            self.consume(TokenKind::Semicolon, "expected ';' after language version")?;
+            if version != 1 { return Err(error(self.current().offset, "only Genesis 1 is currently supported as an explicit profile")); }
+            self.language_version = version;
+        }
         self.consume(TokenKind::Sprout, "expected 'sprout'")?;
         let name = self.identifier("expected function name")?;
         self.consume(TokenKind::LeftParen, "expected '(' after function name")?;
@@ -137,7 +147,7 @@ impl Parser {
         if !matches!(self.current().kind, TokenKind::Eof) {
             return Err(error(self.current().offset, "unexpected tokens after function"));
         }
-        Ok(Program { name, statements })
+        Ok(Program { language_version: self.language_version, name, statements })
     }
     fn block_body(&mut self, message: &str) -> Result<Vec<Statement>, ParseError> {
         self.consume(TokenKind::LeftBrace, message)?;
@@ -156,7 +166,8 @@ impl Parser {
                 self.consume(TokenKind::Colon, "expected ':' after binding name")?;
                 let ty = match self.advance().kind {
                     TokenKind::IntType => TypeName::Int,
-                    TokenKind::BoolType => TypeName::Bool,
+                    TokenKind::BoolType if self.language_version >= 1 => TypeName::Bool,
+                    TokenKind::BoolType => return Err(error(self.current().offset, "Bool requires the Genesis 1 profile; add 'genesis 1;'")),
                     _ => return Err(error(self.current().offset, "expected type 'Int' or 'Bool'")),
                 };
                 self.consume(TokenKind::Equal, "expected '=' in binding")?;
@@ -173,6 +184,7 @@ impl Parser {
                 Ok(Statement::Output(value))
             }
             TokenKind::If => {
+                if self.language_version < 1 { return Err(error(self.current().offset, "if requires the Genesis 1 profile; add 'genesis 1;'")); }
                 self.advance();
                 let condition = self.expression()?;
                 let then_body = self.block_body("expected '{' after if condition")?;
@@ -183,6 +195,7 @@ impl Parser {
                 Ok(Statement::If { condition, then_body, else_body })
             }
             TokenKind::For => {
+                if self.language_version < 1 { return Err(error(self.current().offset, "for requires the Genesis 1 profile; add 'genesis 1;'")); }
                 self.advance();
                 let name = self.identifier("expected loop variable after 'for'")?;
                 self.consume(TokenKind::In, "expected 'in' after loop variable")?;
@@ -211,6 +224,9 @@ impl Parser {
                 _ => break,
             };
             if precedence < min_precedence { break; }
+            if precedence == 0 && self.language_version < 1 {
+                return Err(error(self.current().offset, "comparisons require the Genesis 1 profile; add 'genesis 1;'"));
+            }
             let token = self.advance();
             let right = self.parse_precedence(precedence + 1)?;
             left = if let Some(op) = comparison {
@@ -230,8 +246,9 @@ impl Parser {
         let token = self.advance();
         match token.kind {
             TokenKind::Integer(value) => Ok(Expr::Integer(value)),
-            TokenKind::True => Ok(Expr::Boolean(true)),
-            TokenKind::False => Ok(Expr::Boolean(false)),
+            TokenKind::True if self.language_version >= 1 => Ok(Expr::Boolean(true)),
+            TokenKind::False if self.language_version >= 1 => Ok(Expr::Boolean(false)),
+            TokenKind::True | TokenKind::False => Err(error(token.offset, "Boolean literals require the Genesis 1 profile; add 'genesis 1;'")),
             TokenKind::Ident(name) => Ok(Expr::Name(name)),
             TokenKind::LeftParen => {
                 let expr = self.expression()?;
@@ -248,7 +265,7 @@ mod tests {
     use super::*;
     #[test]
     fn lexes_reserved_words_comparisons_and_ranges() {
-        let tokens = lex("sprout main() { if true { for i in 0..3 { echo(i); } } }").unwrap();
+        let tokens = lex("genesis 1; sprout main() { if true { for i in 0..3 { echo(i); } } }").unwrap();
         assert!(tokens.iter().any(|t| t.kind == TokenKind::If));
         assert!(tokens.iter().any(|t| t.kind == TokenKind::DotDot));
     }
@@ -261,7 +278,7 @@ mod tests {
     }
     #[test]
     fn parses_nested_if_and_range_loop() {
-        let program = parse("sprout main() { if 2 < 3 { for i in 0..2 { echo(i); } } else { echo(9); } }").unwrap();
+        let program = parse("genesis 1; sprout main() { if 2 < 3 { for i in 0..2 { echo(i); } } else { echo(9); } }").unwrap();
         assert!(matches!(&program.statements[0], Statement::If { then_body, else_body, .. }
             if matches!(then_body.first(), Some(Statement::ForRange { .. })) && else_body.len() == 1));
     }
@@ -271,8 +288,18 @@ mod tests {
     }
     #[test]
     fn accepts_bool_bindings_and_rejects_unsupported_types() {
-        assert!(parse("sprout main() { seed ready: Bool = true; }").is_ok());
-        assert!(parse("sprout main() { seed x: Text = 1; }").is_err());
+        assert!(parse("genesis 1; sprout main() { seed ready: Bool = true; }").is_ok());
+        assert!(parse("genesis 1; sprout main() { seed x: Text = 1; }").is_err());
+    }
+    #[test]
+    fn genesis_zero_rejects_new_control_flow_syntax() {
+        assert!(parse("sprout main() { if true { echo(1); } }").is_err());
+        assert!(parse("sprout main() { for i in 0..2 { echo(i); } }").is_err());
+    }
+    #[test]
+    fn genesis_one_profile_is_explicit() {
+        assert_eq!(parse("genesis 1; sprout main() {}").unwrap().language_version, 1);
+        assert_eq!(parse("sprout main() {}").unwrap().language_version, 0);
     }
     #[test]
     fn rejects_unexpected_character() { assert!(lex("sprout main() { @ }").is_err()); }
