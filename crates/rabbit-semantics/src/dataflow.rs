@@ -749,4 +749,36 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn region_created_in_scope_cannot_outlive_that_scope() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::EnterScope { name: "owner-scope".into() },
+                Instruction::EnterRegion { name: "local-region".into() },
+                Instruction::ExitScope { name: "owner-scope".into() },
+            ], Terminator::Return)],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code,
+            "ScopeHasActiveRegion");
+    }
+
+    #[test]
+    fn outer_region_can_remain_active_across_inner_scope_exit() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::EnterScope { name: "outer".into() },
+                Instruction::EnterRegion { name: "outer-region".into() },
+                Instruction::EnterScope { name: "inner".into() },
+                Instruction::ExitScope { name: "inner".into() },
+                Instruction::ExitRegion { name: "outer-region".into() },
+                Instruction::ExitScope { name: "outer".into() },
+            ], Terminator::Return)],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()), Ok(()));
+    }
+
+
 }
