@@ -520,6 +520,7 @@ mod tests {
                 TypedBasicBlock { id: 3, operations: vec![], branch_condition: None, terminator: Terminator::Return },
             ],
             values: vec![
+                TypedValue { id: ValueId(100), ty: SemanticType::Int, defining_block: 0, kind: TypedValueKind::Integer(1) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1,
                     kind: TypedValueKind::Integer(7) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 2,
