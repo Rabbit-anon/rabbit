@@ -495,6 +495,7 @@ mod tests {
             ownership,
             definitely_defined: true,
             region: None,
+            scope: None,
             definition_site: (7, 0),
         });
         state
@@ -557,7 +558,7 @@ mod tests {
         let maybe = abstract_binding(Ownership::MaybeMoved);
         available.borrows.insert("shared".into(), Borrow {
             owner: "resource".into(), kind: BorrowKind::Shared,
-            certainty: Certainty::Must, creation_site: (8, 0),
+            certainty: Certainty::Must, creation_site: (8, 0), scope: None,
         });
         moved.borrows.insert("shared".into(), Borrow {
             owner: "resource".into(), kind: BorrowKind::Shared,
@@ -582,7 +583,7 @@ mod tests {
         let mut active = AbstractState::default();
         active.borrows.insert("loan".into(), Borrow {
             owner: "resource".into(), kind: BorrowKind::Shared,
-            certainty: Certainty::Must, creation_site: (2, 0),
+            certainty: Certainty::Must, creation_site: (2, 0), scope: None,
         });
         let joined = active.join(&AbstractState::default(), 11).unwrap();
         assert_eq!(joined.borrows["loan"].certainty, Certainty::May);
