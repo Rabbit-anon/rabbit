@@ -569,7 +569,7 @@ mod tests {
         });
         moved.borrows.insert("shared".into(), Borrow {
             owner: "resource".into(), kind: BorrowKind::Shared,
-            certainty: Certainty::Must, creation_site: (8, 0),
+            certainty: Certainty::Must, creation_site: (8, 0), scope: None,
         });
         let left = available.join(&moved, 9).unwrap().join(&maybe, 9).unwrap();
         let right = available.join(&moved.join(&maybe, 9).unwrap(), 9).unwrap();
