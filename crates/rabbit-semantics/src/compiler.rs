@@ -347,6 +347,10 @@ mod tests {
         ).unwrap();
         assert_eq!(graph.function_name, "main");
         assert_eq!(graph.value_types.get("count"), Some(&SemanticType::Int));
+        assert!(matches!(&graph.blocks[0].operations.first().unwrap().operation,
+            Instruction::EnterScope { name } if name == "main"));
+        assert!(matches!(&graph.blocks[0].operations.last().unwrap().operation,
+            Instruction::ExitScope { name } if name == "main"));
         assert_eq!(graph.values.len(), 6);
         assert_eq!(graph.values.iter().map(|v| v.id).collect::<BTreeSet<_>>().len(), graph.values.len());
         assert!(graph.values.iter().any(|v| matches!(&v.kind, TypedValueKind::ReadBinding { source, .. } if *source != v.id)));
