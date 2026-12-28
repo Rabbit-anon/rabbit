@@ -46,6 +46,10 @@ fn compile_error(error: CompileCheckError) -> Diagnostic {
         },
         CompileCheckError::Compile(CompileError::UndefinedName(name)) =>
             Diagnostic::type_error("UndefinedName", format!("name '{name}' is not defined before this use")),
+        CompileCheckError::Compile(CompileError::DuplicateName(name)) =>
+            Diagnostic::type_error("DuplicateName", format!("name '{name}' is already defined in this scope")),
+        CompileCheckError::Compile(CompileError::InvalidGraph(error)) =>
+            Diagnostic::type_error("InvalidTypedGraph", format!("compiler emitted an invalid graph: {error:?}")),
         CompileCheckError::Compile(CompileError::TypeMismatch { expected, actual }) =>
             Diagnostic::type_error("TypeMismatch", format!("expected {expected:?}, found {actual:?}")),
         CompileCheckError::ValueGraph(error) =>
@@ -385,7 +389,7 @@ mod tests {
             test_block(2, Terminator::Jump { target: 3 }),
             test_block(3, Terminator::Return),
         ], vec![
-            test_value(10, 0, TypedValueKind::Integer(1)),
+            test_value(10, 0, TypedValueKind::Boolean(true)),
             test_value(0, 1, TypedValueKind::Integer(11)),
             test_value(1, 2, TypedValueKind::Integer(0)),
             test_value(2, 2, TypedValueKind::Integer(0)),
@@ -413,7 +417,7 @@ mod tests {
             test_block(5, Terminator::Return),
         ], vec![
             test_value(10, 0, TypedValueKind::Integer(1)),
-            test_value(11, 1, TypedValueKind::Integer(0)),
+            test_value(11, 1, TypedValueKind::Boolean(false)),
             test_value(0, 2, TypedValueKind::Integer(20)),
             test_value(1, 3, TypedValueKind::Integer(30)),
             test_value(2, 4, TypedValueKind::Integer(40)),
@@ -433,7 +437,7 @@ mod tests {
             test_block(1, Terminator::Return),
             test_block(2, Terminator::Return),
         ], vec![
-            test_value(10, 0, TypedValueKind::Integer(0)),
+            test_value(10, 0, TypedValueKind::Boolean(false)),
             test_value(11, 1, TypedValueKind::Integer(11)),
             test_value(12, 2, TypedValueKind::Integer(22)),
         ], vec![
@@ -448,12 +452,16 @@ mod tests {
         use rabbit_semantics::cfg::Terminator;
         let graph = test_graph(0, vec![
             test_block(0, Terminator::Jump { target: 1 }),
-            test_branch_block(1, ValueId(1), 2, 3),
+            test_branch_block(1, ValueId(6), 2, 3),
             test_block(2, Terminator::Jump { target: 1 }),
             test_block(3, Terminator::Return),
         ], vec![
             test_value(0, 0, TypedValueKind::Integer(1)),
             test_value(1, 1, TypedValueKind::Phi { incoming: vec![(0, ValueId(0)), (2, ValueId(3))] }),
+            test_value(5, 1, TypedValueKind::Integer(0)),
+            test_value(6, 1, TypedValueKind::Compare {
+                op: rabbit_semantics::compiler::CompareOp::Greater, left: ValueId(1), right: ValueId(5),
+            }),
             test_value(2, 2, TypedValueKind::Integer(1)),
             test_value(3, 2, TypedValueKind::Binary {
                 op: rabbit_semantics::compiler::BinaryOp::Subtract, left: ValueId(1), right: ValueId(2),
