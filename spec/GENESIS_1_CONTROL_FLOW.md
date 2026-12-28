@@ -83,7 +83,7 @@ Semantics:
 
 - Both bounds must have type Int and are evaluated exactly once, start first and end second.
 - The range is half-open: start is included; end is excluded.
-- The loop variable is an immutable Int binding, visible only inside the loop body.
+- The loop variable is an immutable Int binding, visible only inside the loop body. Shadowing an already visible binding is rejected in this slice.
 - The body executes while the current index is less than the evaluated end bound.
 - The index advances by one using checked Int arithmetic.
 - If start is greater than or equal to end, the body executes zero times.
