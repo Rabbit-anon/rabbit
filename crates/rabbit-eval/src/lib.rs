@@ -416,7 +416,7 @@ mod tests {
             test_block(4, Terminator::Jump { target: 5 }),
             test_block(5, Terminator::Return),
         ], vec![
-            test_value(10, 0, TypedValueKind::Integer(1)),
+            test_value(10, 0, TypedValueKind::Boolean(true)),
             test_value(11, 1, TypedValueKind::Boolean(false)),
             test_value(0, 2, TypedValueKind::Integer(20)),
             test_value(1, 3, TypedValueKind::Integer(30)),
