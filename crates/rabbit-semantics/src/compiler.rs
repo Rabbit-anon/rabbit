@@ -5,7 +5,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rabbit_syntax::{parse, BinaryOp, Expr, ParseError, Program as ParsedProgram, Statement};
+use rabbit_syntax::{parse, Expr, ParseError, Program as ParsedProgram, Statement};
+pub use rabbit_syntax::BinaryOp;
 
 use crate::cfg::{BasicBlock, ControlFlowDiagnostic, ControlFlowGraph, Terminator};
 use crate::dataflow::check_dataflow;
