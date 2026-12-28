@@ -10,6 +10,7 @@ pub use rabbit_syntax::BinaryOp;
 
 use crate::cfg::{BasicBlock, ControlFlowDiagnostic, ControlFlowGraph, Terminator};
 use crate::dataflow::check_dataflow;
+use crate::dominance::{DominanceError, DominanceInfo};
 use crate::{Instruction, Policy, ValueKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -82,7 +83,7 @@ impl TypedSemanticGraph {
         }
     }
 
-    /// Validate value identity, definition order, operand references, and phi inputs.
+    /// Validate graph structure, SSA definition/use dominance, operand types, and edge-specific phi inputs.
     pub fn validate_values(&self) -> Result<(), ValueGraphError> {
         let mut definitions = BTreeMap::new();
         for (index, value) in self.values.iter().enumerate() {
@@ -90,51 +91,53 @@ impl TypedSemanticGraph {
                 return Err(ValueGraphError::DuplicateValue(value.id));
             }
         }
-        let block_ids: BTreeSet<_> = self.blocks.iter().map(|block| block.id).collect();
-        let mut predecessors: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
-        for block in &self.blocks {
-            match &block.terminator {
-                Terminator::Return => {}
-                Terminator::Jump { target } => {
-                    predecessors.entry(*target).or_default().insert(block.id);
-                }
-                Terminator::Branch { then_target, else_target } => {
-                    predecessors.entry(*then_target).or_default().insert(block.id);
-                    predecessors.entry(*else_target).or_default().insert(block.id);
-                }
-            }
-        }
+        let dominance = DominanceInfo::compute(&self.control_flow_graph())
+            .map_err(ValueGraphError::InvalidControlFlow)?;
         for value in &self.values {
-            if !block_ids.contains(&value.defining_block) {
+            if !self.blocks.iter().any(|block| block.id == value.defining_block) {
                 return Err(ValueGraphError::UnknownBlock { value: value.id, block: value.defining_block });
             }
         }
+        let check_use = |user: ValueId, operand: ValueId, use_block: u32, use_index: usize|
+            -> Result<(), ValueGraphError> {
+            let Some(definition_index) = definitions.get(&operand).copied() else {
+                return Err(ValueGraphError::UnknownValue { value: user, operand });
+            };
+            let definition = &self.values[definition_index];
+            let available = if definition.defining_block == use_block {
+                definition_index < use_index
+            } else {
+                dominance.dominates(definition.defining_block, use_block)
+            };
+            if !available {
+                return Err(ValueGraphError::NonDominatingValue { value: user, operand });
+            }
+            Ok(())
+        };
 
         for (index, value) in self.values.iter().enumerate() {
+            if !dominance.is_reachable(value.defining_block)
+                && matches!(value.kind, TypedValueKind::Phi { .. }) {
+                return Err(ValueGraphError::InvalidUnreachablePhi(value.id));
+            }
             match &value.kind {
-                TypedValueKind::Integer(_) => {},
+                TypedValueKind::Integer(_) => {}
                 TypedValueKind::ReadBinding { source, .. } => {
-                    let Some(definition_index) = definitions.get(source).copied() else {
-                        return Err(ValueGraphError::UnknownValue { value: value.id, operand: *source });
-                    };
-                    if definition_index >= index || self.values[definition_index].defining_block != value.defining_block || self.values[definition_index].ty != value.ty {
-                        return Err(ValueGraphError::NonDominatingValue { value: value.id, operand: *source });
+                    check_use(value.id, *source, value.defining_block, index)?;
+                    if self.values[definitions[source]].ty != value.ty {
+                        return Err(ValueGraphError::TypeMismatch { value: value.id, operand: *source });
                     }
                 }
                 TypedValueKind::Binary { left, right, .. } => {
                     for operand in [*left, *right] {
-                        let Some(definition_index) = definitions.get(&operand).copied() else {
-                            return Err(ValueGraphError::UnknownValue { value: value.id, operand });
-                        };
-                        if definition_index >= index || self.values[definition_index].defining_block != value.defining_block {
-                            return Err(ValueGraphError::NonDominatingValue { value: value.id, operand });
-                        }
-                        if self.values[definition_index].ty != value.ty {
+                        check_use(value.id, operand, value.defining_block, index)?;
+                        if self.values[definitions[&operand]].ty != value.ty {
                             return Err(ValueGraphError::TypeMismatch { value: value.id, operand });
                         }
                     }
                 }
                 TypedValueKind::Phi { incoming } => {
+                    let expected = dominance.predecessors(value.defining_block);
                     let mut incoming_blocks = BTreeSet::new();
                     for (predecessor, operand) in incoming {
                         if !incoming_blocks.insert(*predecessor) {
@@ -142,7 +145,7 @@ impl TypedSemanticGraph {
                                 value: value.id, predecessor: *predecessor,
                             });
                         }
-                        if !predecessors.get(&value.defining_block).is_some_and(|set| set.contains(predecessor)) {
+                        if !expected.contains(predecessor) {
                             return Err(ValueGraphError::InvalidPhiPredecessor {
                                 value: value.id, predecessor: *predecessor,
                             });
@@ -150,7 +153,8 @@ impl TypedSemanticGraph {
                         let Some(definition_index) = definitions.get(operand).copied() else {
                             return Err(ValueGraphError::UnknownValue { value: value.id, operand: *operand });
                         };
-                        if self.values[definition_index].defining_block != *predecessor {
+                        let definition_block = self.values[definition_index].defining_block;
+                        if !dominance.dominates(definition_block, *predecessor) {
                             return Err(ValueGraphError::PhiInputNotDefinedInPredecessor {
                                 value: value.id, input: *operand, predecessor: *predecessor,
                             });
@@ -159,7 +163,7 @@ impl TypedSemanticGraph {
                             return Err(ValueGraphError::TypeMismatch { value: value.id, operand: *operand });
                         }
                     }
-                    if incoming_blocks != predecessors.get(&value.defining_block).cloned().unwrap_or_default() {
+                    if incoming_blocks != expected {
                         return Err(ValueGraphError::IncompletePhi { value: value.id });
                     }
                     if incoming.len() < 2 {
@@ -168,6 +172,7 @@ impl TypedSemanticGraph {
                 }
             }
         }
+
         for statement in &self.statements {
             let value = match statement {
                 TypedStatement::Binding { value, .. } | TypedStatement::Output { value } => *value,
@@ -178,15 +183,25 @@ impl TypedSemanticGraph {
         }
         for block in &self.blocks {
             for operation in &block.operations {
-                for value in operation.input_values.iter().chain(operation.output_value.iter()) {
-                    if !definitions.contains_key(value) {
+                for value in &operation.input_values {
+                    let Some(definition_index) = definitions.get(value).copied() else {
                         return Err(ValueGraphError::UnknownOperationValue {
+                            operation: operation.id, value: *value,
+                        });
+                    };
+                    if !dominance.dominates(self.values[definition_index].defining_block, block.id) {
+                        return Err(ValueGraphError::NonDominatingOperationInput {
                             operation: operation.id, value: *value,
                         });
                     }
                 }
                 if let Some(output) = operation.output_value {
-                    if self.values[definitions[&output]].defining_block != block.id {
+                    let Some(definition_index) = definitions.get(&output).copied() else {
+                        return Err(ValueGraphError::UnknownOperationValue {
+                            operation: operation.id, value: output,
+                        });
+                    };
+                    if self.values[definition_index].defining_block != block.id {
                         return Err(ValueGraphError::OperationOutputBlockMismatch {
                             operation: operation.id, value: output,
                         });
@@ -213,6 +228,9 @@ pub enum ValueGraphError {
     UnknownStatementValue(ValueId),
     UnknownOperationValue { operation: SemanticNodeId, value: ValueId },
     OperationOutputBlockMismatch { operation: SemanticNodeId, value: ValueId },
+    NonDominatingOperationInput { operation: SemanticNodeId, value: ValueId },
+    InvalidControlFlow(DominanceError),
+    InvalidUnreachablePhi(ValueId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
