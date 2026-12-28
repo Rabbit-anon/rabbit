@@ -177,12 +177,12 @@ Cancellation is cooperative at defined points. Once cleanup begins, ordinary can
 
 Created, Runnable, Running, CancelRequested, Cleaning(outcome), Completed(value), Failed(error), Cancelled(info), Panicked(info), and Fatal(info). Genesis 0 has no detached-task state.
 
-Terminal states are Completed, Failed, Cancelled, Panicked, and Fatal. Detached is not terminal; the task remains observable to its supervisor.
+Terminal states are Completed, Failed, Cancelled, Panicked, and Fatal. Genesis 0 has no detach transition.
 
 ### 6.2 Allowed lifecycle
 
     Created --start--> Runnable --dispatch--> Running
-    Created/Running --cancel request--> CancelRequested
+    Created/Runnable/Running --cancel request--> CancelRequested
     Running --normal return/error/panic/cancel observed--> Cleaning(outcome)
     Cleaning --cleanup succeeds--> corresponding terminal outcome
     Cleaning --cleanup fails--> Failed if body succeeded;
@@ -228,7 +228,7 @@ These are abstract pseudocode, not accepted parser syntax.
 
 **Cleanup precedence:** acquire A, then B, then fail with BodyError. Cleanup order is B then A. If both closes fail, BodyError remains primary and secondary failures are ordered [B,A].
 
-**Cancellation:** parent requests cancellation while child is in a cancellation-aware wait. Child observes cancellation at the next defined point, enters Cleaning, releases resources once, then becomes Cancelled. Parent cannot complete before the child is terminal or validly detached.
+**Cancellation:** parent requests cancellation while child is in a cancellation-aware wait. Child observes cancellation at the next defined point, enters Cleaning, releases resources once, then becomes Cancelled. Parent cannot complete before every structured child is terminal.
 
 ## 9. Machine-testable conformance schema
 
@@ -259,17 +259,17 @@ A test record should contain a stable ID, language version, source, expected pha
 | TASK-002 | tasks | repeated cancellation | one cleanup execution |
 | TASK-003 | tasks | cancellation during cancellable wait | Cancelled after cleanup |
 | TASK-004 | tasks | child failure at join | parent observes failure |
-| TASK-005 | tasks | detach without authority/supervisor | reject |
+| TASK-005 | tasks | attempt to use unsupported detach feature | reject as unsupported syntax |
 | INT-001 | intent | plan requests capability outside contract | reject before execution |
 | INT-002 | intent | plan exceeds resource budget | reject before execution |
 
-Property-based/adversarial tests must assert: at most one live owner per resource; no safe use-after-release; no reference outlives region; no conflicting borrows; each resource cleanup at most once; cleanup/error order independent of scheduler timing; terminal task states absorb transitions; repeated cancellation does not duplicate cleanup; parent completion implies children terminal or validly detached; denied capabilities never produce successful external operations; optimized execution preserves reference-evaluator observations.
+Property-based/adversarial tests must assert: at most one live owner per resource; no safe use-after-release; no reference outlives region; no conflicting borrows; each resource cleanup at most once; cleanup/error order independent of scheduler timing; terminal task states absorb transitions; repeated cancellation does not duplicate cleanup; parent completion implies every structured child is terminal; denied capabilities never produce successful external operations; optimized execution preserves reference-evaluator observations.
 
 ## 10. Conformance architecture
 
 1. Parser tests: syntax and source locations.
 2. Static semantic tests: type, effect, capability, ownership, borrow, region.
-3. Reference evaluator: small-step transitions for deterministic subset.
+3. Reference evaluator: deterministic expression evaluation and observable results for the supported subset; an explicit small-step transition engine remains future work.
 4. Runtime protocol tests: cleanup, task lifecycle, cancellation, aggregation.
 5. Differential tests: optimized execution versus reference evaluator.
 6. Model-based tests: generated task/ownership event sequences.
