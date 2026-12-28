@@ -16,9 +16,10 @@ The `rabbit-semantics` crate provides an executable checker over a typed semanti
 
 ## Current abstraction and limitations
 
-The checker is a single-pass analysis of a straight-line instruction stream. It is not yet connected to the parser, evaluator, or a compiler-owned typed semantic graph. It does not yet implement:
+The checker now has two layers. The base checker analyzes a straight-line instruction stream. The CFG layer explores every reachable path in an acyclic graph and checks each complete path independently; therefore a use after a move on even one branch is rejected at a later join. This is conservative path enumeration, not a merged-state fixed-point dataflow solver. A source adapter now parses the supported Genesis AST and lowers its expressions/bindings into a single-block CFG, then invokes the same semantic checker. The current source grammar has no branch or loop constructs, so this adapter cannot yet produce multi-block source CFGs. The adapter is an early compiler pipeline integration point, not yet a full compiler-owned typed semantic graph. It does not yet implement:
 
-- control-flow graphs, branch joins, loops, path-sensitive state, or function/module boundaries;
+- loop fixed-point analysis (reachable cycles are explicitly rejected with `LoopAnalysisNotImplemented`), CFG state merging, or function/module boundaries;
+- scalable symbolic path analysis beyond the fixed 4,096 path limit;
 - lifetime inference, reborrowing, reference escape analysis, or borrow checking across suspension;
 - region promotion as a value-producing typed operation;
 - task/actor isolation, concurrency, cancellation, cleanup, or runtime capability revocation;
@@ -28,6 +29,6 @@ The checker is a single-pass analysis of a straight-line instruction stream. It 
 
 ## Acceptance evidence
 
-Unit tests cover accepted and rejected ownership, shared/exclusive borrow combinations, moves while borrowed, region escape and expired-region access, undeclared effects, missing capabilities, and effect/capability mismatches. The required CI workflow runs `cargo test --workspace`.
+Unit tests cover accepted and rejected ownership, shared/exclusive borrow combinations, moves while borrowed, region escape and expired-region access, undeclared effects, missing capabilities, and effect/capability mismatches. CFG tests cover valid branch paths, a move on only one branch followed by a use at the join, a borrow left active on one branch, missing targets, and explicit rejection of cycles. Source-adapter tests cover valid parsed source, undefined names, duplicate bindings, and preserved parser errors. The required CI workflow runs `cargo test --workspace`.
 
 A passing suite demonstrates only these modeled rules. It does not prove type soundness, memory safety of generated machine code, correctness of a runtime, or full RABBIT conformance.
