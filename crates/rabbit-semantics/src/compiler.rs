@@ -157,6 +157,32 @@ impl TypedSemanticGraph {
                 }
             }
         }
+        for statement in &self.statements {
+            let value = match statement {
+                TypedStatement::Binding { value, .. } | TypedStatement::Output { value } => *value,
+            };
+            if !definitions.contains_key(&value) {
+                return Err(ValueGraphError::UnknownStatementValue(value));
+            }
+        }
+        for block in &self.blocks {
+            for operation in &block.operations {
+                for value in operation.input_values.iter().chain(operation.output_value.iter()) {
+                    if !definitions.contains_key(value) {
+                        return Err(ValueGraphError::UnknownOperationValue {
+                            operation: operation.id, value: *value,
+                        });
+                    }
+                }
+                if let Some(output) = operation.output_value {
+                    if self.values[definitions[&output]].defining_block != block.id {
+                        return Err(ValueGraphError::OperationOutputBlockMismatch {
+                            operation: operation.id, value: output,
+                        });
+                    }
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -173,6 +199,9 @@ pub enum ValueGraphError {
     InvalidPhiPredecessor { value: ValueId, predecessor: u32 },
     IncompletePhi { value: ValueId },
     PhiInputNotDefinedInPredecessor { value: ValueId, input: ValueId, predecessor: u32 },
+    UnknownStatementValue(ValueId),
+    UnknownOperationValue { operation: SemanticNodeId, value: ValueId },
+    OperationOutputBlockMismatch { operation: SemanticNodeId, value: ValueId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
