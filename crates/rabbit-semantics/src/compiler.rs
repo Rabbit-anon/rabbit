@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rabbit_syntax::{parse, CompareOp, Expr, ParseError, Program as ParsedProgram, Statement, TypeName};
-pub use rabbit_syntax::BinaryOp;
+pub use rabbit_syntax::{BinaryOp, CompareOp};
 
 use crate::cfg::{BasicBlock, ControlFlowDiagnostic, ControlFlowGraph, Terminator};
 use crate::dataflow::check_dataflow;
@@ -282,6 +282,8 @@ pub enum ValueGraphError {
 pub enum CompileError {
     Parse(ParseError),
     UndefinedName(String),
+    DuplicateName(String),
+    InvalidGraph(ValueGraphError),
     TypeMismatch { expected: SemanticType, actual: SemanticType },
     DuplicateName(String),
     InvalidGraph(ValueGraphError),
@@ -596,7 +598,7 @@ mod tests {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
             values: vec![
-                TypedValue { id: ValueId(100), ty: SemanticType::Int, defining_block: 0, kind: TypedValueKind::Integer(1) },
+                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, kind: TypedValueKind::Boolean(true) },
                 TypedValue { id: ValueId(2), ty: SemanticType::Int, defining_block: 3,
                     kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(1))] } },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, kind: TypedValueKind::Integer(1) },
@@ -612,7 +614,7 @@ mod tests {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
             values: vec![
-                TypedValue { id: ValueId(100), ty: SemanticType::Int, defining_block: 0, kind: TypedValueKind::Integer(1) },
+                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, kind: TypedValueKind::Boolean(true) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, kind: TypedValueKind::Integer(1) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 2, kind: TypedValueKind::Integer(2) },
                 TypedValue { id: ValueId(2), ty: SemanticType::Int, defining_block: 3,
@@ -628,7 +630,7 @@ mod tests {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
             values: vec![
-                TypedValue { id: ValueId(100), ty: SemanticType::Int, defining_block: 0, kind: TypedValueKind::Integer(1) },
+                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, kind: TypedValueKind::Boolean(true) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, kind: TypedValueKind::Integer(1) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 3,
                     kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0))] } },
@@ -643,7 +645,7 @@ mod tests {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
             values: vec![
-                TypedValue { id: ValueId(100), ty: SemanticType::Int, defining_block: 0, kind: TypedValueKind::Integer(1) },
+                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, kind: TypedValueKind::Boolean(true) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
                     kind: TypedValueKind::Integer(41) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 3,
@@ -666,7 +668,7 @@ mod tests {
                 TypedBasicBlock { id: 3, operations: vec![], branch_condition: None, terminator: Terminator::Return },
             ],
             values: vec![
-                TypedValue { id: ValueId(100), ty: SemanticType::Int, defining_block: 0, kind: TypedValueKind::Integer(1) },
+                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, kind: TypedValueKind::Boolean(true) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
                     kind: TypedValueKind::Integer(7) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 1,
@@ -689,7 +691,7 @@ mod tests {
                 TypedBasicBlock { id: 3, operations: vec![], branch_condition: None, terminator: Terminator::Return },
             ],
             values: vec![
-                TypedValue { id: ValueId(100), ty: SemanticType::Int, defining_block: 0, kind: TypedValueKind::Integer(1) },
+                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, kind: TypedValueKind::Boolean(true) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1,
                     kind: TypedValueKind::Integer(7) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 2,
