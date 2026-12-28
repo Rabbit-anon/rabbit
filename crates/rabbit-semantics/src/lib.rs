@@ -140,7 +140,7 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 if state.regions.last() != Some(name) {
                     return Err(fail("RegionNesting", format!("region '{name}' is not the innermost active region")));
                 }
-                if state.bindings.iter().any(|(binding_name, binding)| {
+                if state.bindings.iter().any(|(_binding_name, binding)| {
                     binding.region.as_deref() == Some(name.as_str()) && binding.is_borrowed()
                 }) {
                     return Err(fail("RegionHasLiveBorrow", format!("region '{name}' contains a live borrow")));
