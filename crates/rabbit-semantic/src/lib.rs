@@ -66,6 +66,8 @@ pub enum SemanticError {
     CopyOutDestinationNotAncestor { source: RegionId, destination: RegionId },
     UndeclaredEffect(Effect), MissingCapability(Capability), CapabilityNotGranted(Capability),
     ActiveBorrowsAtEnd(Vec<String>),
+    UnclosedRegionAtEnd(RegionId),
+    LiveResourceAtEnd(String),
 }
 impl SemanticError {
     pub fn code(&self) -> &'static str {
@@ -82,6 +84,7 @@ impl SemanticError {
             Self::CopyOutDestinationNotAncestor { .. } => "CopyOutDestinationNotAncestor",
             Self::UndeclaredEffect(_) => "UndeclaredEffect", Self::MissingCapability(_) => "MissingCapability",
             Self::CapabilityNotGranted(_) => "CapabilityNotGranted", Self::ActiveBorrowsAtEnd(_) => "ActiveBorrowsAtEnd",
+            Self::UnclosedRegionAtEnd(_) => "UnclosedRegionAtEnd", Self::LiveResourceAtEnd(_) => "LiveResourceAtEnd",
         }
     }
 }
@@ -225,6 +228,12 @@ pub fn check(program: &Program) -> Result<(), SemanticError> {
     if !c.borrows.is_empty() {
         return Err(SemanticError::ActiveBorrowsAtEnd(c.borrows.keys().cloned().collect()));
     }
+    if c.region_stack.len() != 1 {
+        return Err(SemanticError::UnclosedRegionAtEnd(c.current_region()));
+    }
+    if let Some((name, _)) = c.places.iter().find(|(_, p)| p.kind == PlaceKind::Resource) {
+        return Err(SemanticError::LiveResourceAtEnd(name.clone()));
+    }
     Ok(())
 }
 
@@ -303,6 +312,28 @@ mod tests {
         assert!(matches!(run(vec![declare("x", PlaceKind::Identity), borrow("x", "b", BorrowKind::Shared)]),
             Err(SemanticError::ActiveBorrowsAtEnd(_))));
     }
+    #[test]
+    fn requires_all_regions_and_resources_to_be_closed_at_program_end() {
+        assert_eq!(run(vec![declare("fd", PlaceKind::Resource)]),
+            Err(SemanticError::LiveResourceAtEnd("fd".into())));
+        assert_eq!(run(vec![Operation::RegionEnter { id: RegionId(9) }]),
+            Err(SemanticError::UnclosedRegionAtEnd(RegionId(9))));
+        assert_eq!(run(vec![declare("fd", PlaceKind::Resource),
+            Operation::Release { name: "fd".into() }]), Ok(()));
+    }
+
+    #[test]
+    fn shared_borrow_allows_read_but_exclusive_borrow_blocks_it() {
+        assert_eq!(run(vec![declare("state", PlaceKind::Identity),
+            borrow("state", "shared", BorrowKind::Shared),
+            Operation::Read { name: "state".into() },
+            Operation::EndBorrow { borrow_id: "shared".into() }]), Ok(()));
+        assert_eq!(run(vec![declare("state", PlaceKind::Identity),
+            borrow("state", "exclusive", BorrowKind::Exclusive),
+            Operation::Read { name: "state".into() }]),
+            Err(SemanticError::BorrowConflict("state".into())));
+    }
+
     #[test]
     fn rejects_copy_move_and_undeclared_effect_even_if_capability_exists() {
         assert_eq!(run(vec![declare("n", PlaceKind::Copy), Operation::Move { from: "n".into(), to: "m".into() }]),
