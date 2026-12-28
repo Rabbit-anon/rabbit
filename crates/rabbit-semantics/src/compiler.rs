@@ -117,7 +117,7 @@ impl TypedSemanticGraph {
                     let Some(definition_index) = definitions.get(source).copied() else {
                         return Err(ValueGraphError::UnknownValue { value: value.id, operand: *source });
                     };
-                    if definition_index >= index || self.values[definition_index].ty != value.ty {
+                    if definition_index >= index || self.values[definition_index].defining_block != value.defining_block || self.values[definition_index].ty != value.ty {
                         return Err(ValueGraphError::NonDominatingValue { value: value.id, operand: *source });
                     }
                 }
@@ -126,7 +126,7 @@ impl TypedSemanticGraph {
                         let Some(definition_index) = definitions.get(&operand).copied() else {
                             return Err(ValueGraphError::UnknownValue { value: value.id, operand });
                         };
-                        if definition_index >= index {
+                        if definition_index >= index || self.values[definition_index].defining_block != value.defining_block {
                             return Err(ValueGraphError::NonDominatingValue { value: value.id, operand });
                         }
                         if self.values[definition_index].ty != value.ty {
@@ -345,6 +345,7 @@ mod tests {
         assert_eq!(graph.value_types.get("count"), Some(&SemanticType::Int));
         assert_eq!(graph.values.len(), 6);
         assert_eq!(graph.values.iter().map(|v| v.id).collect::<BTreeSet<_>>().len(), graph.values.len());
+        assert!(graph.values.iter().any(|v| matches!(&v.kind, TypedValueKind::ReadBinding { source, .. } if *source != v.id)));
         assert!(graph.validate_values().is_ok());
     }
 
