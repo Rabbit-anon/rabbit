@@ -316,4 +316,4 @@ The current parser supports only a small integer-expression subset. The referenc
 
 All rules here are proposed, not normative. A normative edition must assign a language version; freeze grammar, semantic domains, judgments, and transition rules; remove omitted premises; prove or machine-check applicable preservation/progress claims; define cleanup/task/cancellation policies; and provide stable structured diagnostics plus conformance tests.
 
-The current parser supports only a small integer-expression subset. It cannot execute or validate most examples here. No compiler expansion should rely on unresolved rules in §12.
+The current parser supports only a small integer-expression subset. It cannot execute or validate most examples here. No compiler expansion should rely on unresolved research questions in §13.
