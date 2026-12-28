@@ -1,8 +1,8 @@
-//! Executable semantic checker model for the Genesis 0 semantic subset.
+//! Executable semantic model for the Genesis 0 research subset.
 //!
-//! This checker operates on a typed semantic instruction stream, not source syntax.
-//! It deliberately does not claim that the current parser can express these operations.
-//! The instruction stream is the boundary that a future typed semantic graph must lower to.
+//! The compiler module lowers the unchanged source grammar into a typed value graph
+//! and semantic CFG. The legacy check function remains a straight-line API for direct
+//! instruction tests; CFG programs use the fixed-point dataflow checker.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,6 +27,8 @@ pub enum BorrowKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Instruction {
+    EnterScope { name: String },
+    ExitScope { name: String },
     EnterRegion { name: String },
     ExitRegion { name: String },
     Declare { name: String, kind: ValueKind, region: Option<String> },
@@ -86,6 +88,7 @@ pub struct Diagnostic {
 #[derive(Debug, Clone)]
 struct Binding {
     kind: ValueKind,
+    scope: Option<String>,
     ownership: Ownership,
     region: Option<String>,
     shared_borrows: BTreeSet<String>,
@@ -93,9 +96,10 @@ struct Binding {
 }
 
 impl Binding {
-    fn new(kind: ValueKind, region: Option<String>) -> Self {
+    fn new(kind: ValueKind, region: Option<String>, scope: Option<String>) -> Self {
         Self {
             kind,
+            scope,
             ownership: Ownership::Available,
             region,
             shared_borrows: BTreeSet::new(),
@@ -112,7 +116,10 @@ impl Binding {
 struct State {
     bindings: BTreeMap<String, Binding>,
     borrows: BTreeMap<String, String>,
+    borrow_scopes: BTreeMap<String, Option<String>>,
+    scopes: Vec<String>,
     regions: Vec<String>,
+    region_scopes: BTreeMap<String, Option<String>>,
 }
 
 /// Check a semantic instruction stream against static ownership and policy rules.
@@ -130,11 +137,36 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
         };
 
         match instruction {
+            Instruction::EnterScope { name } => {
+                if state.scopes.iter().any(|active| active == name) {
+                    return Err(fail("DuplicateScope", format!("scope '{name}' is already active")));
+                }
+                state.scopes.push(name.clone());
+            }
+            Instruction::ExitScope { name } => {
+                if state.scopes.last() != Some(name) {
+                    return Err(fail("ScopeNesting", format!("scope '{name}' is not the innermost active scope")));
+                }
+                if state.region_scopes.values().any(|scope| scope.as_deref() == Some(name)) {
+                    return Err(fail("ScopeHasActiveRegion", format!("scope '{name}' contains a region that has not been exited")));
+                }
+                if state.borrow_scopes.values().any(|scope| scope.as_deref() == Some(name)) ||
+                    state.bindings.values().any(|binding| binding.scope.as_deref() == Some(name) && binding.is_borrowed()) {
+                    return Err(fail("ScopeHasLiveBorrow", format!("scope '{name}' contains a live borrow")));
+                }
+                if state.bindings.values().any(|binding| binding.scope.as_deref() == Some(name) &&
+                    binding.kind == ValueKind::Resource && binding.ownership == Ownership::Available) {
+                    return Err(fail("LiveResourceAtScopeExit", format!("scope '{name}' contains an owned resource that was not transferred or released")));
+                }
+                state.bindings.retain(|_, binding| binding.scope.as_deref() != Some(name));
+                state.scopes.pop();
+            }
             Instruction::EnterRegion { name } => {
                 if state.regions.iter().any(|active| active == name) {
                     return Err(fail("DuplicateRegion", format!("region '{name}' is already active")));
                 }
                 state.regions.push(name.clone());
+                state.region_scopes.insert(name.clone(), state.scopes.last().cloned());
             }
             Instruction::ExitRegion { name } => {
                 if state.regions.last() != Some(name) {
@@ -146,6 +178,7 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                     return Err(fail("RegionHasLiveBorrow", format!("region '{name}' contains a live borrow")));
                 }
                 state.regions.pop();
+                state.region_scopes.remove(name);
             }
             Instruction::Declare { name, kind, region } => {
                 if state.bindings.contains_key(name) {
@@ -156,7 +189,7 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                         return Err(fail("InactiveRegion", format!("region '{region_name}' is not active")));
                     }
                 }
-                state.bindings.insert(name.clone(), Binding::new(*kind, region.clone()));
+                state.bindings.insert(name.clone(), Binding::new(*kind, region.clone(), state.scopes.last().cloned()));
             }
             Instruction::Use { name } => {
                 let binding = state.bindings.get(name).ok_or_else(|| {
@@ -188,7 +221,7 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 if binding.is_borrowed() {
                     return Err(fail("MoveWhileBorrowed", format!("binding '{from}' cannot move while borrowed")));
                 }
-                let transferred = Binding::new(binding.kind, binding.region.clone());
+                let transferred = Binding::new(binding.kind, binding.region.clone(), state.scopes.last().cloned());
                 if binding.kind != ValueKind::Copy {
                     binding.ownership = Ownership::Moved;
                 }
@@ -222,11 +255,13 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                     }
                 }
                 state.borrows.insert(borrow_id.clone(), name.clone());
+                state.borrow_scopes.insert(borrow_id.clone(), state.scopes.last().cloned());
             }
             Instruction::EndBorrow { borrow_id } => {
                 let name = state.borrows.remove(borrow_id).ok_or_else(|| {
                     fail("UnknownBorrow", format!("borrow id '{borrow_id}' is not active"))
                 })?;
+                state.borrow_scopes.remove(borrow_id);
                 let binding = state.bindings.get_mut(&name).expect("borrow owner must exist");
                 if binding.exclusive_borrow.as_deref() == Some(borrow_id.as_str()) {
                     binding.exclusive_borrow = None;
@@ -253,7 +288,7 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 if binding.kind != ValueKind::Copy {
                     return Err(fail("RegionEscape", format!("non-Copy value '{from}' cannot be copied out of region '{region_name}'")));
                 }
-                state.bindings.insert(to.clone(), Binding::new(ValueKind::Copy, None));
+                state.bindings.insert(to.clone(), Binding::new(ValueKind::Copy, None, state.scopes.last().cloned()));
             }
             Instruction::Perform { effect, capability } => {
                 if !policy.declared_effects.contains(effect) {
@@ -272,6 +307,13 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
         }
     }
 
+    if let Some(scope) = state.scopes.last() {
+        return Err(Diagnostic {
+            code: "ScopeNotExited",
+            instruction_index: program.instructions.len(),
+            message: format!("scope '{scope}' remains active at end of program"),
+        });
+    }
     if let Some((borrow_id, name)) = state.borrows.iter().next() {
         return Err(Diagnostic {
             code: "BorrowNotEnded",
@@ -453,6 +495,63 @@ mod tests {
         ]);
         assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "RegionEscape");
     }
+
+    #[test]
+    fn lexical_scope_hides_bindings_after_exit() {
+        let p = program(vec![
+            Instruction::EnterScope { name: "inner".into() },
+            declare("local", ValueKind::Copy),
+            Instruction::ExitScope { name: "inner".into() },
+            Instruction::Use { name: "local".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "UndefinedName");
+    }
+
+    #[test]
+    fn borrow_created_in_nested_scope_must_end_before_scope_exit() {
+        let p = program(vec![
+            declare("outer", ValueKind::Identity),
+            Instruction::EnterScope { name: "nested".into() },
+            Instruction::Borrow { name: "outer".into(), borrow_id: "nested-loan".into(), kind: BorrowKind::Shared },
+            Instruction::ExitScope { name: "nested".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "ScopeHasLiveBorrow");
+    }
+
+    #[test]
+    fn lexical_scope_cannot_abandon_a_live_resource() {
+        let p = program(vec![
+            Instruction::EnterScope { name: "resource".into() },
+            declare("file", ValueKind::Resource),
+            Instruction::ExitScope { name: "resource".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "LiveResourceAtScopeExit");
+    }
+
+
+    #[test]
+    fn lexical_scope_cannot_end_with_a_live_region() {
+        let p = program(vec![
+            Instruction::EnterScope { name: "scope".into() },
+            Instruction::EnterRegion { name: "region".into() },
+            Instruction::ExitScope { name: "scope".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "ScopeHasActiveRegion");
+    }
+
+    #[test]
+    fn outer_region_may_span_a_nested_scope() {
+        let p = program(vec![
+            Instruction::EnterScope { name: "outer".into() },
+            Instruction::EnterRegion { name: "outer-region".into() },
+            Instruction::EnterScope { name: "inner".into() },
+            Instruction::ExitScope { name: "inner".into() },
+            Instruction::ExitRegion { name: "outer-region".into() },
+            Instruction::ExitScope { name: "outer".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()), Ok(()));
+    }
+
 }
 
 

@@ -34,6 +34,7 @@ impl Certainty {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Binding {
     kind: ValueKind,
+    scope: Option<String>,
     ownership: Ownership,
     definitely_defined: bool,
     region: Option<String>,
@@ -46,6 +47,7 @@ struct Borrow {
     kind: BorrowKind,
     certainty: Certainty,
     creation_site: (u32, usize),
+    scope: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -53,23 +55,31 @@ struct AbstractState {
     bindings: BTreeMap<String, Binding>,
     borrows: BTreeMap<String, Borrow>,
     regions: Vec<String>,
+    region_scopes: BTreeMap<String, Option<String>>,
+    scopes: Vec<String>,
 }
 
 impl AbstractState {
     fn join(&self, other: &Self, block: u32) -> Result<Self, ControlFlowDiagnostic> {
-        if self.regions != other.regions {
+        if self.scopes != other.scopes {
+            return Err(graph_error(
+                "IncompatibleScopeStateAtJoin", block,
+                "control-flow predecessors disagree about the active lexical scope stack",
+            ));
+        }
+        if self.regions != other.regions || self.region_scopes != other.region_scopes {
             return Err(graph_error(
                 "IncompatibleRegionStateAtJoin", block,
                 "control-flow predecessors disagree about the active region stack",
             ));
         }
 
-        let mut joined = Self { regions: self.regions.clone(), ..Self::default() };
+        let mut joined = Self { regions: self.regions.clone(), region_scopes: self.region_scopes.clone(), scopes: self.scopes.clone(), ..Self::default() };
         let names: BTreeSet<_> = self.bindings.keys().chain(other.bindings.keys()).cloned().collect();
         for name in names {
             match (self.bindings.get(&name), other.bindings.get(&name)) {
                 (Some(a), Some(b)) => {
-                    if a.kind != b.kind || a.region != b.region || a.definition_site != b.definition_site {
+                    if a.kind != b.kind || a.region != b.region || a.scope != b.scope || a.definition_site != b.definition_site {
                         return Err(graph_error(
                             "IncompatibleBindingAtJoin", block,
                             format!("binding '{name}' has incompatible type or region on incoming edges"),
@@ -80,6 +90,7 @@ impl AbstractState {
                         ownership: a.ownership.join(b.ownership),
                         definitely_defined: a.definitely_defined && b.definitely_defined,
                         region: a.region.clone(),
+                        scope: a.scope.clone(),
                         definition_site: a.definition_site,
                     });
                 }
@@ -96,7 +107,7 @@ impl AbstractState {
         for id in ids {
             match (self.borrows.get(&id), other.borrows.get(&id)) {
                 (Some(a), Some(b)) => {
-                    if a.owner != b.owner || a.kind != b.kind || a.creation_site != b.creation_site {
+                    if a.owner != b.owner || a.kind != b.kind || a.scope != b.scope || a.creation_site != b.creation_site {
                         return Err(graph_error("IncompatibleBorrowAtJoin", block,
                             format!("borrow '{id}' has different owners or kinds on incoming edges")));
                     }
@@ -104,6 +115,7 @@ impl AbstractState {
                         owner: a.owner.clone(), kind: a.kind,
                         certainty: a.certainty.join(b.certainty),
                         creation_site: a.creation_site,
+                        scope: a.scope.clone(),
                     });
                 }
                 (Some(a), None) | (None, Some(a)) => {
@@ -159,12 +171,45 @@ fn transfer(
     index: usize, block: u32,
 ) -> Result<(), ControlFlowDiagnostic> {
     match instruction {
+        Instruction::EnterScope { name } => {
+            if state.scopes.iter().any(|scope| scope == name) {
+                return Err(semantic_error("DuplicateScope", index,
+                    format!("scope '{name}' is already active"), block));
+            }
+            state.scopes.push(name.clone());
+        }
+        Instruction::ExitScope { name } => {
+            if state.scopes.last() != Some(name) {
+                return Err(semantic_error("ScopeNesting", index,
+                    format!("scope '{name}' is not the innermost active scope"), block));
+            }
+            let live_borrow = state.borrows.values().any(|borrow| {
+                borrow.scope.as_deref() == Some(name) ||
+                state.bindings.get(&borrow.owner).is_some_and(|binding| binding.scope.as_deref() == Some(name))
+            });
+            if live_borrow {
+                return Err(semantic_error("ScopeHasLiveBorrow", index,
+                    format!("scope '{name}' contains a possibly live borrow"), block));
+            }
+            if state.region_scopes.values().any(|scope| scope.as_deref() == Some(name)) {
+                return Err(semantic_error("ScopeHasActiveRegion", index,
+                    format!("scope '{name}' contains a region that has not been exited"), block));
+            }
+            if state.bindings.values().any(|binding| binding.scope.as_deref() == Some(name) &&
+                binding.kind == ValueKind::Resource && binding.ownership != Ownership::Moved) {
+                return Err(semantic_error("LiveResourceAtScopeExit", index,
+                    format!("scope '{name}' contains an owned resource that was not transferred or released"), block));
+            }
+            state.bindings.retain(|_, binding| binding.scope.as_deref() != Some(name));
+            state.scopes.pop();
+        }
         Instruction::EnterRegion { name } => {
             if state.regions.iter().any(|r| r == name) {
                 return Err(semantic_error("DuplicateRegion", index,
                     format!("region '{name}' is already active"), block));
             }
             state.regions.push(name.clone());
+            state.region_scopes.insert(name.clone(), state.scopes.last().cloned());
         }
         Instruction::ExitRegion { name } => {
             if state.regions.last() != Some(name) {
@@ -177,6 +222,7 @@ fn transfer(
                     format!("region '{name}' contains a possibly live borrow"), block));
             }
             state.regions.pop();
+            state.region_scopes.remove(name);
         }
         Instruction::Declare { name, kind, region } => {
             if state.bindings.contains_key(name) {
@@ -191,7 +237,8 @@ fn transfer(
             }
             state.bindings.insert(name.clone(), Binding {
                 kind: *kind, ownership: Ownership::Available,
-                definitely_defined: true, region: region.clone(), definition_site: (block, index),
+                definitely_defined: true, region: region.clone(),
+                scope: state.scopes.last().cloned(), definition_site: (block, index),
             });
         }
         Instruction::Use { name } => {
@@ -216,7 +263,7 @@ fn transfer(
             }
             state.bindings.insert(to.clone(), Binding {
                 ownership: Ownership::Available, definitely_defined: true,
-                definition_site: (block, index), ..source
+                definition_site: (block, index), scope: state.scopes.last().cloned(), ..source
             });
         }
         Instruction::Borrow { name, borrow_id, kind } => {
@@ -233,7 +280,7 @@ fn transfer(
             }
             state.borrows.insert(borrow_id.clone(), Borrow {
                 owner: name.clone(), kind: *kind, certainty: Certainty::Must,
-                creation_site: (block, index),
+                creation_site: (block, index), scope: state.scopes.last().cloned(),
             });
         }
         Instruction::EndBorrow { borrow_id } => {
@@ -259,7 +306,7 @@ fn transfer(
             }
             state.bindings.insert(to.clone(), Binding {
                 kind: ValueKind::Copy, ownership: Ownership::Available,
-                definitely_defined: true, region: None, definition_site: (block, index),
+                definitely_defined: true, region: None, scope: state.scopes.last().cloned(), definition_site: (block, index),
             });
         }
         Instruction::Perform { effect, capability } => {
@@ -329,6 +376,10 @@ pub fn check_dataflow(
         }
         if matches!(&block.terminator, Terminator::Return) {
             returns.insert(id);
+            if let Some(scope) = state.scopes.last() {
+                return Err(semantic_error("ScopeNotExited", block.instructions.len(),
+                    format!("scope '{scope}' remains active at return"), id));
+            }
             if let Some((borrow_id, borrow)) = state.borrows.iter().next() {
                 return Err(semantic_error("BorrowNotEnded", block.instructions.len(),
                     format!("borrow '{borrow_id}' of '{}' may remain active at return", borrow.owner), id));
@@ -451,6 +502,7 @@ mod tests {
             ownership,
             definitely_defined: true,
             region: None,
+            scope: None,
             definition_site: (7, 0),
         });
         state
@@ -513,11 +565,11 @@ mod tests {
         let maybe = abstract_binding(Ownership::MaybeMoved);
         available.borrows.insert("shared".into(), Borrow {
             owner: "resource".into(), kind: BorrowKind::Shared,
-            certainty: Certainty::Must, creation_site: (8, 0),
+            certainty: Certainty::Must, creation_site: (8, 0), scope: None,
         });
         moved.borrows.insert("shared".into(), Borrow {
             owner: "resource".into(), kind: BorrowKind::Shared,
-            certainty: Certainty::Must, creation_site: (8, 0),
+            certainty: Certainty::Must, creation_site: (8, 0), scope: None,
         });
         let left = available.join(&moved, 9).unwrap().join(&maybe, 9).unwrap();
         let right = available.join(&moved.join(&maybe, 9).unwrap(), 9).unwrap();
@@ -538,7 +590,7 @@ mod tests {
         let mut active = AbstractState::default();
         active.borrows.insert("loan".into(), Borrow {
             owner: "resource".into(), kind: BorrowKind::Shared,
-            certainty: Certainty::Must, creation_site: (2, 0),
+            certainty: Certainty::Must, creation_site: (2, 0), scope: None,
         });
         let joined = active.join(&AbstractState::default(), 11).unwrap();
         assert_eq!(joined.borrows["loan"].certainty, Certainty::May);
@@ -615,6 +667,138 @@ mod tests {
         };
         let error = check_dataflow(&graph, &Policy::default()).unwrap_err();
         assert!(matches!(error.code, "DuplicateBorrowId" | "BorrowNotEnded"));
+    }
+
+
+
+    #[test]
+    fn loop_local_binding_is_removed_at_scope_exit_and_can_be_redeclared() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, vec![], Terminator::Jump { target: 1 }),
+                block(1, vec![], Terminator::Branch { then_target: 2, else_target: 3 }),
+                block(2, vec![
+                    Instruction::EnterScope { name: "iteration".into() },
+                    Instruction::Declare { name: "local".into(), kind: ValueKind::Copy, region: None },
+                    Instruction::Use { name: "local".into() },
+                    Instruction::ExitScope { name: "iteration".into() },
+                ], Terminator::Jump { target: 1 }),
+                block(3, vec![], Terminator::Return),
+            ],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()), Ok(()));
+    }
+
+    #[test]
+    fn scope_local_binding_is_inaccessible_after_scope_exit() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::EnterScope { name: "inner".into() },
+                Instruction::Declare { name: "local".into(), kind: ValueKind::Copy, region: None },
+                Instruction::ExitScope { name: "inner".into() },
+                Instruction::Use { name: "local".into() },
+            ], Terminator::Return)],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code, "UndefinedName");
+    }
+
+    #[test]
+    fn lexical_scope_stacks_must_match_at_control_flow_joins() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, vec![], Terminator::Branch { then_target: 1, else_target: 2 }),
+                block(1, vec![Instruction::EnterScope { name: "branch".into() }],
+                    Terminator::Jump { target: 3 }),
+                block(2, vec![], Terminator::Jump { target: 3 }),
+                block(3, vec![], Terminator::Return),
+            ],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code,
+            "IncompatibleScopeStateAtJoin");
+    }
+
+    #[test]
+    fn borrow_created_in_inner_scope_cannot_escape_scope_exit() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::Declare { name: "owner".into(), kind: ValueKind::Identity, region: None },
+                Instruction::EnterScope { name: "borrow-scope".into() },
+                Instruction::Borrow { name: "owner".into(), borrow_id: "inner-loan".into(), kind: BorrowKind::Shared },
+                Instruction::ExitScope { name: "borrow-scope".into() },
+            ], Terminator::Return)],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code, "ScopeHasLiveBorrow");
+    }
+
+    #[test]
+    fn owned_resource_must_not_be_abandoned_at_scope_exit() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::EnterScope { name: "resource-scope".into() },
+                Instruction::Declare { name: "file".into(), kind: ValueKind::Resource, region: None },
+                Instruction::ExitScope { name: "resource-scope".into() },
+            ], Terminator::Return)],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code,
+            "LiveResourceAtScopeExit");
+    }
+
+
+
+    #[test]
+    fn region_created_in_scope_cannot_outlive_that_scope() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::EnterScope { name: "owner-scope".into() },
+                Instruction::EnterRegion { name: "local-region".into() },
+                Instruction::ExitScope { name: "owner-scope".into() },
+            ], Terminator::Return)],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code,
+            "ScopeHasActiveRegion");
+    }
+
+    #[test]
+    fn outer_region_can_remain_active_across_inner_scope_exit() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::EnterScope { name: "outer".into() },
+                Instruction::EnterRegion { name: "outer-region".into() },
+                Instruction::EnterScope { name: "inner".into() },
+                Instruction::ExitScope { name: "inner".into() },
+                Instruction::ExitRegion { name: "outer-region".into() },
+                Instruction::ExitScope { name: "outer".into() },
+            ], Terminator::Return)],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()), Ok(()));
+    }
+
+
+
+    #[test]
+    fn region_scope_ownership_survives_control_flow_joins() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, vec![
+                    Instruction::EnterScope { name: "owner-scope".into() },
+                    Instruction::EnterRegion { name: "joined-region".into() },
+                ], Terminator::Branch { then_target: 1, else_target: 2 }),
+                block(1, vec![], Terminator::Jump { target: 3 }),
+                block(2, vec![], Terminator::Jump { target: 3 }),
+                block(3, vec![Instruction::ExitScope { name: "owner-scope".into() }],
+                    Terminator::Return),
+            ],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code,
+            "ScopeHasActiveRegion");
     }
 
 
