@@ -1,0 +1,9 @@
+[package]
+name = "rabbit-syntax"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lexer and parser prototype for the RABBIT programming language"
+
+[lib]
+path = "src/lib.rs"
