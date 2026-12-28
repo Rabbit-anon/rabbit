@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rabbit-syntax"]
+members = ["crates/rabbit-syntax", "crates/rabbit-eval"]
 
 [workspace.package]
 edition = "2021"
