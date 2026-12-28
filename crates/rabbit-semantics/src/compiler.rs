@@ -1,11 +1,10 @@
-//! Compiler-owned typed semantic graph for the existing Genesis source subset.
+//! Compiler-owned typed semantic graph for the Genesis source subset.
 //!
-//! The source grammar is intentionally unchanged. Lowering creates explicit SSA
-//! value identities and typed definitions; CFG analysis consumes the same graph.
+//! Source lowering constructs explicit CFG blocks, typed SSA values, and loop-carried phis.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rabbit_syntax::{parse, CompareOp, Expr, ParseError, Program as ParsedProgram, Statement, TypeName};
+use rabbit_syntax::{parse, Expr, ParseError, Program as ParsedProgram, Statement, TypeName};
 pub use rabbit_syntax::{BinaryOp, CompareOp};
 
 use crate::cfg::{BasicBlock, ControlFlowDiagnostic, ControlFlowGraph, Terminator};
@@ -60,7 +59,7 @@ pub struct TypedOperation {
 pub struct TypedBasicBlock {
     pub id: u32,
     pub operations: Vec<TypedOperation>,
-    /// Typed integer predicate required for Branch: zero selects else; nonzero selects then.
+    /// A statically checked Bool condition required for Branch.
     pub branch_condition: Option<ValueId>,
     pub terminator: Terminator,
 }
@@ -285,8 +284,6 @@ pub enum CompileError {
     DuplicateName(String),
     InvalidGraph(ValueGraphError),
     TypeMismatch { expected: SemanticType, actual: SemanticType },
-    DuplicateName(String),
-    InvalidGraph(ValueGraphError),
 }
 
 struct Compiler {
