@@ -353,3 +353,87 @@ pub fn check_dataflow(
     let _ = returns;
     Ok(())
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cfg::{BasicBlock, ControlFlowGraph, Terminator};
+    use crate::{BorrowKind, ValueKind};
+
+    fn block(id: u32, instructions: Vec<Instruction>, terminator: Terminator) -> BasicBlock {
+        BasicBlock { id, instructions, terminator }
+    }
+
+    #[test]
+    fn converges_on_a_valid_loop_without_enumerating_paths() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, vec![Instruction::Declare {
+                    name: "item".into(), kind: ValueKind::Resource, region: None,
+                }], Terminator::Jump { target: 1 }),
+                block(1, vec![], Terminator::Branch { then_target: 2, else_target: 3 }),
+                block(2, vec![Instruction::Use { name: "item".into() }], Terminator::Jump { target: 1 }),
+                block(3, vec![Instruction::Use { name: "item".into() }], Terminator::Return),
+            ],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()), Ok(()));
+    }
+
+    #[test]
+    fn fixed_point_detects_a_move_on_a_loop_back_edge() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, vec![Instruction::Declare {
+                    name: "socket".into(), kind: ValueKind::Resource, region: None,
+                }], Terminator::Jump { target: 1 }),
+                block(1, vec![], Terminator::Branch { then_target: 2, else_target: 3 }),
+                block(2, vec![Instruction::Move {
+                    from: "socket".into(), to: "owned".into(),
+                }], Terminator::Jump { target: 1 }),
+                block(3, vec![Instruction::Use { name: "socket".into() }], Terminator::Return),
+            ],
+        };
+        let error = check_dataflow(&graph, &Policy::default()).unwrap_err();
+        assert!(matches!(error.code, "PossiblyMoved" | "DuplicateBinding"));
+    }
+
+    #[test]
+    fn joins_branch_specific_borrows_as_maybe_active() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, vec![Instruction::Declare {
+                    name: "x".into(), kind: ValueKind::Identity, region: None,
+                }], Terminator::Branch { then_target: 1, else_target: 2 }),
+                block(1, vec![Instruction::Borrow {
+                    name: "x".into(), borrow_id: "read".into(), kind: BorrowKind::Shared,
+                }], Terminator::Jump { target: 3 }),
+                block(2, vec![], Terminator::Jump { target: 3 }),
+                block(3, vec![Instruction::Move {
+                    from: "x".into(), to: "y".into(),
+                }], Terminator::Return),
+            ],
+        };
+        let error = check_dataflow(&graph, &Policy::default()).unwrap_err();
+        assert_eq!(error.code, "MoveWhileBorrowed");
+    }
+
+    #[test]
+    fn rejects_incompatible_region_stacks_at_join() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, vec![], Terminator::Branch { then_target: 1, else_target: 2 }),
+                block(1, vec![Instruction::EnterRegion { name: "a".into() }],
+                    Terminator::Jump { target: 3 }),
+                block(2, vec![], Terminator::Jump { target: 3 }),
+                block(3, vec![], Terminator::Return),
+            ],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code,
+            "IncompatibleRegionStateAtJoin");
+    }
+}
