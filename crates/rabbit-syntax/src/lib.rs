@@ -140,11 +140,11 @@ impl Parser {
         if matches!(self.current().kind, TokenKind::Genesis) {
             self.advance();
             let version = match self.advance().kind {
-                TokenKind::Integer(value) if value >= 0 => value as u32,
+                TokenKind::Integer(1) => 1,
+                TokenKind::Integer(_) => return Err(error(self.current().offset, "only Genesis 1 is currently supported as an explicit profile")),
                 _ => return Err(error(self.current().offset, "expected language version after 'genesis'")),
             };
             self.consume(TokenKind::Semicolon, "expected ';' after language version")?;
-            if version != 1 { return Err(error(self.current().offset, "only Genesis 1 is currently supported as an explicit profile")); }
             self.language_version = version;
         }
         self.consume(TokenKind::Sprout, "expected 'sprout'")?;
@@ -238,6 +238,11 @@ impl Parser {
             let token = self.advance();
             let right = self.parse_precedence(precedence + 1)?;
             left = if let Some(op) = comparison {
+                if matches!(self.current().kind,
+                    TokenKind::EqualEqual | TokenKind::BangEqual | TokenKind::Less |
+                    TokenKind::LessEqual | TokenKind::Greater | TokenKind::GreaterEqual) {
+                    return Err(error(self.current().offset, "chained comparisons are not supported"));
+                }
                 Expr::Compare { op, left: Box::new(left), right: Box::new(right) }
             } else {
                 let op = match token.kind {
@@ -304,6 +309,12 @@ mod tests {
     #[test]
     fn rejects_missing_semicolon() {
         assert!(parse("sprout main() { seed x: Int = 1 }").is_err());
+    }
+    #[test]
+    fn rejects_chained_comparisons_and_unknown_profiles() {
+        assert!(parse("genesis 1; sprout main() { if 1 < 2 < 3 { echo(1); } }").is_err());
+        assert!(parse("genesis 4294967297; sprout main() {}").is_err());
+        assert!(parse("genesis 2; sprout main() {}").is_err());
     }
     #[test]
     fn accepts_bool_bindings_and_rejects_unsupported_types() {
