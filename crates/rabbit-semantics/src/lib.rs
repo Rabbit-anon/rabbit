@@ -489,6 +489,39 @@ mod tests {
         ]);
         assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "RegionEscape");
     }
+
+    #[test]
+    fn lexical_scope_hides_bindings_after_exit() {
+        let p = program(vec![
+            Instruction::EnterScope { name: "inner".into() },
+            declare("local", ValueKind::Copy),
+            Instruction::ExitScope { name: "inner".into() },
+            Instruction::Use { name: "local".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "UndefinedName");
+    }
+
+    #[test]
+    fn borrow_created_in_nested_scope_must_end_before_scope_exit() {
+        let p = program(vec![
+            declare("outer", ValueKind::Identity),
+            Instruction::EnterScope { name: "nested".into() },
+            Instruction::Borrow { name: "outer".into(), borrow_id: "nested-loan".into(), kind: BorrowKind::Shared },
+            Instruction::ExitScope { name: "nested".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "ScopeHasLiveBorrow");
+    }
+
+    #[test]
+    fn lexical_scope_cannot_abandon_a_live_resource() {
+        let p = program(vec![
+            Instruction::EnterScope { name: "resource".into() },
+            declare("file", ValueKind::Resource),
+            Instruction::ExitScope { name: "resource".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "LiveResourceAtScopeExit");
+    }
+
 }
 
 
