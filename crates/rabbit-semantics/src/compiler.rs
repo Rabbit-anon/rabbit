@@ -58,7 +58,7 @@ pub struct TypedOperation {
 pub struct TypedBasicBlock {
     pub id: u32,
     pub operations: Vec<TypedOperation>,
-    /// Typed Boolean condition required when the CFG terminator is Branch.
+    /// Typed integer predicate required for Branch: zero selects else; nonzero selects then.
     pub branch_condition: Option<ValueId>,
     pub terminator: Terminator,
 }
