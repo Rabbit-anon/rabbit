@@ -662,4 +662,83 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn loop_local_binding_is_removed_at_scope_exit_and_can_be_redeclared() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, vec![], Terminator::Jump { target: 1 }),
+                block(1, vec![], Terminator::Branch { then_target: 2, else_target: 3 }),
+                block(2, vec![
+                    Instruction::EnterScope { name: "iteration".into() },
+                    Instruction::Declare { name: "local".into(), kind: ValueKind::Copy, region: None },
+                    Instruction::Use { name: "local".into() },
+                    Instruction::ExitScope { name: "iteration".into() },
+                ], Terminator::Jump { target: 1 }),
+                block(3, vec![], Terminator::Return),
+            ],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()), Ok(()));
+    }
+
+    #[test]
+    fn scope_local_binding_is_inaccessible_after_scope_exit() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::EnterScope { name: "inner".into() },
+                Instruction::Declare { name: "local".into(), kind: ValueKind::Copy, region: None },
+                Instruction::ExitScope { name: "inner".into() },
+                Instruction::Use { name: "local".into() },
+            ], Terminator::Return)],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code, "UndefinedName");
+    }
+
+    #[test]
+    fn lexical_scope_stacks_must_match_at_control_flow_joins() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, vec![], Terminator::Branch { then_target: 1, else_target: 2 }),
+                block(1, vec![Instruction::EnterScope { name: "branch".into() }],
+                    Terminator::Jump { target: 3 }),
+                block(2, vec![], Terminator::Jump { target: 3 }),
+                block(3, vec![], Terminator::Return),
+            ],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code,
+            "IncompatibleScopeStateAtJoin");
+    }
+
+    #[test]
+    fn borrow_created_in_inner_scope_cannot_escape_scope_exit() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::Declare { name: "owner".into(), kind: ValueKind::Identity, region: None },
+                Instruction::EnterScope { name: "borrow-scope".into() },
+                Instruction::Borrow { name: "owner".into(), borrow_id: "inner-loan".into(), kind: BorrowKind::Shared },
+                Instruction::ExitScope { name: "borrow-scope".into() },
+            ], Terminator::Return)],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code, "ScopeHasLiveBorrow");
+    }
+
+    #[test]
+    fn owned_resource_must_not_be_abandoned_at_scope_exit() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::EnterScope { name: "resource-scope".into() },
+                Instruction::Declare { name: "file".into(), kind: ValueKind::Resource, region: None },
+                Instruction::ExitScope { name: "resource-scope".into() },
+            ], Terminator::Return)],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code,
+            "LiveResourceAtScopeExit");
+    }
+
+
 }
