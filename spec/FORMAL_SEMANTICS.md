@@ -1,9 +1,9 @@
 # RABBIT Formal Core Semantics — Research Draft 0
 
-**Status:** formalization proposal; non-normative, incomplete, and not implemented.  
+**Status:** formalization proposal; non-normative and incomplete. The Genesis 0 reference evaluator implements only the existing integer-expression subset.  
 **Depends on:** [Computational Foundations](COMPUTATIONAL_FOUNDATIONS.md), [Core Language](CORE_LANGUAGE.md), and [Execution Model](EXECUTION_MODEL.md).
 
-This document defines candidate judgments, transition systems, and conformance obligations. It does not claim that the current parser or any runtime implements these rules. A future normative edition must resolve §12 and ship an executable conformance suite.
+This document defines candidate judgments, transition systems, and conformance obligations. The parser and reference evaluator implement only the narrow Genesis integer subset; they do not implement the ownership, capability, region, task, cancellation, or cleanup rules. The Genesis 0 choices in §12 resolve the design profile but do not make unimplemented facilities executable.
 
 ## 1. Scope and semantic domains
 
@@ -152,7 +152,7 @@ Each resource scope maintains a cleanup stack in acquisition order. On exit:
 6. release scope ownership entries and invalidate its borrows;
 7. propagate the combined outcome.
 
-Genesis 0 cleanup actions are synchronous, non-suspending, non-spawning, and must not perform unbounded blocking work. The runtime may apply a deterministic cleanup instruction budget to language-level cleanup; exhaustion produces CleanupBudgetExceeded, records the failure, and continues with remaining cleanup actions. A host adapter may participate only if it declares a bounded cleanup contract. RABBIT does not promise to forcibly terminate a hung foreign call; such a call violates the adapter contract and may prevent process termination.
+Genesis 0 cleanup actions are synchronous, non-suspending, non-spawning, and must not perform unbounded blocking work. Each language-level cleanup action receives its own deterministic instruction budget. Exhaustion produces CleanupBudgetExceeded for that action, records the failure, and continues with remaining cleanup actions. A host adapter may participate only if it declares a bounded cleanup contract. RABBIT does not promise to forcibly terminate a hung foreign call; such a call violates the adapter contract and may prevent process termination.
 
 ### 5.4 Deterministic failure aggregation
 
