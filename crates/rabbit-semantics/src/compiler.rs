@@ -427,6 +427,7 @@ mod tests {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
             values: vec![
+                TypedValue { id: ValueId(100), ty: SemanticType::Int, defining_block: 0, kind: TypedValueKind::Integer(1) },
                 TypedValue { id: ValueId(2), ty: SemanticType::Int, defining_block: 3,
                     kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(1))] } },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, kind: TypedValueKind::Integer(1) },
@@ -458,6 +459,7 @@ mod tests {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
             values: vec![
+                TypedValue { id: ValueId(100), ty: SemanticType::Int, defining_block: 0, kind: TypedValueKind::Integer(1) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, kind: TypedValueKind::Integer(1) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 3,
                     kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0))] } },
@@ -472,6 +474,7 @@ mod tests {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
             values: vec![
+                TypedValue { id: ValueId(100), ty: SemanticType::Int, defining_block: 0, kind: TypedValueKind::Integer(1) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
                     kind: TypedValueKind::Integer(41) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 3,
