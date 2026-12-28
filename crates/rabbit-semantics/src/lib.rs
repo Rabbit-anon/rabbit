@@ -119,6 +119,7 @@ struct State {
     borrow_scopes: BTreeMap<String, Option<String>>,
     scopes: Vec<String>,
     regions: Vec<String>,
+    region_scopes: BTreeMap<String, Option<String>>,
 }
 
 /// Check a semantic instruction stream against static ownership and policy rules.
@@ -146,6 +147,9 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 if state.scopes.last() != Some(name) {
                     return Err(fail("ScopeNesting", format!("scope '{name}' is not the innermost active scope")));
                 }
+                if state.region_scopes.values().any(|scope| scope.as_deref() == Some(name)) {
+                    return Err(fail("ScopeHasActiveRegion", format!("scope '{name}' contains a region that has not been exited")));
+                }
                 if state.borrow_scopes.values().any(|scope| scope.as_deref() == Some(name)) ||
                     state.bindings.values().any(|binding| binding.scope.as_deref() == Some(name) && binding.is_borrowed()) {
                     return Err(fail("ScopeHasLiveBorrow", format!("scope '{name}' contains a live borrow")));
@@ -162,6 +166,7 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                     return Err(fail("DuplicateRegion", format!("region '{name}' is already active")));
                 }
                 state.regions.push(name.clone());
+                state.region_scopes.insert(name.clone(), state.scopes.last().cloned());
             }
             Instruction::ExitRegion { name } => {
                 if state.regions.last() != Some(name) {
@@ -173,6 +178,7 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                     return Err(fail("RegionHasLiveBorrow", format!("region '{name}' contains a live borrow")));
                 }
                 state.regions.pop();
+                state.region_scopes.remove(name);
             }
             Instruction::Declare { name, kind, region } => {
                 if state.bindings.contains_key(name) {
