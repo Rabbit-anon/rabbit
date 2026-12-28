@@ -90,34 +90,70 @@ impl TypedSemanticGraph {
                 return Err(ValueGraphError::DuplicateValue(value.id));
             }
         }
+        let block_ids: BTreeSet<_> = self.blocks.iter().map(|block| block.id).collect();
+        let mut predecessors: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+        for block in &self.blocks {
+            match &block.terminator {
+                Terminator::Return => {}
+                Terminator::Jump { target } => {
+                    predecessors.entry(*target).or_default().insert(block.id);
+                }
+                Terminator::Branch { then_target, else_target } => {
+                    predecessors.entry(*then_target).or_default().insert(block.id);
+                    predecessors.entry(*else_target).or_default().insert(block.id);
+                }
+            }
+        }
+        for value in &self.values {
+            if !block_ids.contains(&value.defining_block) {
+                return Err(ValueGraphError::UnknownBlock { value: value.id, block: value.defining_block });
+            }
+        }
+
         for (index, value) in self.values.iter().enumerate() {
-            let operands: Vec<ValueId> = match &value.kind {
-                TypedValueKind::Integer(_) | TypedValueKind::ReadBinding(_) => Vec::new(),
-                TypedValueKind::Binary { left, right, .. } => vec![*left, *right],
+            match &value.kind {
+                TypedValueKind::Integer(_) | TypedValueKind::ReadBinding(_) => {}
+                TypedValueKind::Binary { left, right, .. } => {
+                    for operand in [*left, *right] {
+                        let Some(definition_index) = definitions.get(&operand).copied() else {
+                            return Err(ValueGraphError::UnknownValue { value: value.id, operand });
+                        };
+                        if definition_index >= index {
+                            return Err(ValueGraphError::NonDominatingValue { value: value.id, operand });
+                        }
+                        if self.values[definition_index].ty != value.ty {
+                            return Err(ValueGraphError::TypeMismatch { value: value.id, operand });
+                        }
+                    }
+                }
                 TypedValueKind::Phi { incoming } => {
-                    let mut predecessors = BTreeSet::new();
-                    for (predecessor, _) in incoming {
-                        if !predecessors.insert(*predecessor) {
+                    let mut incoming_blocks = BTreeSet::new();
+                    for (predecessor, operand) in incoming {
+                        if !incoming_blocks.insert(*predecessor) {
                             return Err(ValueGraphError::DuplicatePhiPredecessor {
                                 value: value.id, predecessor: *predecessor,
                             });
                         }
+                        if !predecessors.get(&value.defining_block).is_some_and(|set| set.contains(predecessor)) {
+                            return Err(ValueGraphError::InvalidPhiPredecessor {
+                                value: value.id, predecessor: *predecessor,
+                            });
+                        }
+                        let Some(definition_index) = definitions.get(operand).copied() else {
+                            return Err(ValueGraphError::UnknownValue { value: value.id, operand: *operand });
+                        };
+                        if self.values[definition_index].defining_block != *predecessor {
+                            return Err(ValueGraphError::PhiInputNotDefinedInPredecessor {
+                                value: value.id, input: *operand, predecessor: *predecessor,
+                            });
+                        }
+                        if self.values[definition_index].ty != value.ty {
+                            return Err(ValueGraphError::TypeMismatch { value: value.id, operand: *operand });
+                        }
                     }
-                    if incoming.len() < 2 {
-                        return Err(ValueGraphError::PhiNeedsMultipleInputs(value.id));
+                    if incoming_blocks != predecessors.get(&value.defining_block).cloned().unwrap_or_default() {
+                        return Err(ValueGraphError::IncompletePhi { value: value.id });
                     }
-                    incoming.iter().map(|(_, id)| *id).collect()
-                }
-            };
-            for operand in operands {
-                let Some(definition_index) = definitions.get(&operand).copied() else {
-                    return Err(ValueGraphError::UnknownValue { value: value.id, operand });
-                };
-                if definition_index >= index {
-                    return Err(ValueGraphError::NonDominatingValue { value: value.id, operand });
-                }
-                if self.values[definition_index].ty != value.ty {
-                    return Err(ValueGraphError::TypeMismatch { value: value.id, operand });
                 }
             }
         }
@@ -133,6 +169,10 @@ pub enum ValueGraphError {
     TypeMismatch { value: ValueId, operand: ValueId },
     PhiNeedsMultipleInputs(ValueId),
     DuplicatePhiPredecessor { value: ValueId, predecessor: u32 },
+    UnknownBlock { value: ValueId, block: u32 },
+    InvalidPhiPredecessor { value: ValueId, predecessor: u32 },
+    IncompletePhi { value: ValueId },
+    PhiInputNotDefinedInPredecessor { value: ValueId, input: ValueId, predecessor: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
