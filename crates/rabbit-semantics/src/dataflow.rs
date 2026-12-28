@@ -781,4 +781,25 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn region_scope_ownership_survives_control_flow_joins() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, vec![
+                    Instruction::EnterScope { name: "owner-scope".into() },
+                    Instruction::EnterRegion { name: "joined-region".into() },
+                ], Terminator::Branch { then_target: 1, else_target: 2 }),
+                block(1, vec![], Terminator::Jump { target: 3 }),
+                block(2, vec![], Terminator::Jump { target: 3 }),
+                block(3, vec![Instruction::ExitScope { name: "owner-scope".into() }],
+                    Terminator::Return),
+            ],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code,
+            "ScopeHasActiveRegion");
+    }
+
+
 }
