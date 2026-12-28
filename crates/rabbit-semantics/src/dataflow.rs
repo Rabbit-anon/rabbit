@@ -18,6 +18,107 @@ impl Ownership {
     fn join(self, other: Self) -> Self {
         if self == other { self } else { Self::MaybeMoved }
     }
+
+    fn abstract_binding(ownership: Ownership) -> AbstractState {
+        let mut state = AbstractState::default();
+        state.bindings.insert("resource".into(), Binding {
+            kind: ValueKind::Resource,
+            ownership,
+            definitely_defined: true,
+            region: None,
+            definition_site: (7, 0),
+        });
+        state
+    }
+
+    fn represented_ownership(value: Ownership) -> Vec<Ownership> {
+        match value {
+            Ownership::Available => vec![Ownership::Available],
+            Ownership::Moved => vec![Ownership::Moved],
+            Ownership::MaybeMoved => vec![Ownership::Available, Ownership::Moved],
+        }
+    }
+
+    #[test]
+    fn ownership_join_is_idempotent_commutative_and_associative() {
+        let values = [Ownership::Available, Ownership::Moved, Ownership::MaybeMoved];
+        for a in values {
+            assert_eq!(a.join(a), a);
+            for b in values {
+                assert_eq!(a.join(b), b.join(a));
+                for c in values {
+                    assert_eq!(a.join(b).join(c), a.join(b.join(c)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ownership_join_overapproximates_both_concrete_inputs() {
+        let values = [Ownership::Available, Ownership::Moved, Ownership::MaybeMoved];
+        for a in values {
+            for b in values {
+                let joined = a.join(b);
+                let represented = represented_ownership(joined);
+                for concrete in represented_ownership(a).into_iter().chain(represented_ownership(b)) {
+                    assert!(represented.contains(&concrete));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn certainty_join_obeys_lattice_laws() {
+        let values = [Certainty::Must, Certainty::May];
+        for a in values {
+            assert_eq!(a.join(a), a);
+            for b in values {
+                assert_eq!(a.join(b), b.join(a));
+                for c in values {
+                    assert_eq!(a.join(b).join(c), a.join(b.join(c)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compatible_abstract_state_join_is_associative() {
+        let mut available = abstract_binding(Ownership::Available);
+        let mut moved = abstract_binding(Ownership::Moved);
+        let maybe = abstract_binding(Ownership::MaybeMoved);
+        available.borrows.insert("shared".into(), Borrow {
+            owner: "resource".into(), kind: BorrowKind::Shared,
+            certainty: Certainty::Must, creation_site: (8, 0),
+        });
+        moved.borrows.insert("shared".into(), Borrow {
+            owner: "resource".into(), kind: BorrowKind::Shared,
+            certainty: Certainty::Must, creation_site: (8, 0),
+        });
+        let left = available.join(&moved, 9).unwrap().join(&maybe, 9).unwrap();
+        let right = available.join(&moved.join(&maybe, 9).unwrap(), 9).unwrap();
+        assert_eq!(left, right);
+        assert_eq!(left.bindings["resource"].ownership, Ownership::MaybeMoved);
+    }
+
+    #[test]
+    fn join_with_missing_binding_marks_it_possibly_undefined() {
+        let present = abstract_binding(Ownership::Available);
+        let absent = AbstractState::default();
+        let joined = present.join(&absent, 10).unwrap();
+        assert!(!joined.bindings["resource"].definitely_defined);
+    }
+
+    #[test]
+    fn join_with_missing_borrow_marks_it_maybe_active() {
+        let mut active = AbstractState::default();
+        active.borrows.insert("loan".into(), Borrow {
+            owner: "resource".into(), kind: BorrowKind::Shared,
+            certainty: Certainty::Must, creation_site: (2, 0),
+        });
+        let joined = active.join(&AbstractState::default(), 11).unwrap();
+        assert_eq!(joined.borrows["loan"].certainty, Certainty::May);
+    }
+
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
