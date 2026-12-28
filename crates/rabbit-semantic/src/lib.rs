@@ -58,7 +58,7 @@ impl Program {
 pub enum SemanticError {
     DuplicatePlace(String), UnknownPlace(String), UseAfterMove(String),
     ImmutableWrite(String), InvalidWriteTarget(String), BorrowConflict(String),
-    DuplicateBorrow(String), UnknownBorrow(String), BorrowStillActive(String),
+    DuplicateBorrow(String), UnknownBorrow(String), BorrowStillActive(String), ExclusiveBorrowOfImmutable(String),
     ReleaseNonResource(String), LiveResourceAtRegionExit(String), CannotMoveCopy(String),
     RegionAlreadyUsed(RegionId), RegionStackUnderflow, RegionNotActive(RegionId),
     RegionEscape { source: RegionId, destination: RegionId },
@@ -76,7 +76,7 @@ impl SemanticError {
             Self::UseAfterMove(_) => "UseAfterMove", Self::ImmutableWrite(_) => "ImmutableWrite",
             Self::InvalidWriteTarget(_) => "InvalidWriteTarget", Self::BorrowConflict(_) => "BorrowConflict",
             Self::DuplicateBorrow(_) => "DuplicateBorrow", Self::UnknownBorrow(_) => "UnknownBorrow",
-            Self::BorrowStillActive(_) => "BorrowStillActive", Self::ReleaseNonResource(_) => "ReleaseNonResource",
+            Self::BorrowStillActive(_) => "BorrowStillActive", Self::ExclusiveBorrowOfImmutable(_) => "ExclusiveBorrowOfImmutable", Self::ReleaseNonResource(_) => "ReleaseNonResource",
             Self::LiveResourceAtRegionExit(_) => "LiveResourceAtRegionExit",
             Self::CannotMoveCopy(_) => "CannotMoveCopy", Self::RegionAlreadyUsed(_) => "RegionAlreadyUsed",
             Self::RegionStackUnderflow => "RegionStackUnderflow", Self::RegionNotActive(_) => "RegionNotActive",
@@ -155,7 +155,10 @@ impl Checker {
                 self.places.insert(to.clone(), PlaceState { kind: p.kind, region: self.current_region() });
             }
             Operation::Borrow { name, borrow_id, kind } => {
-                self.place(name)?;
+                let owner = self.place(name)?;
+                if *kind == BorrowKind::Exclusive && owner.kind == PlaceKind::Copy {
+                    return Err(SemanticError::ExclusiveBorrowOfImmutable(name.clone()));
+                }
                 if self.borrows.contains_key(borrow_id) { return Err(SemanticError::DuplicateBorrow(borrow_id.clone())); }
                 let active = self.borrows_for(name);
                 let conflict = match kind {
@@ -320,6 +323,13 @@ mod tests {
             Err(SemanticError::UnclosedRegionAtEnd(RegionId(9))));
         assert_eq!(run(vec![declare("fd", PlaceKind::Resource),
             Operation::Release { name: "fd".into() }]), Ok(()));
+    }
+
+    #[test]
+    fn exclusive_borrow_requires_a_mutable_or_resource_place() {
+        assert_eq!(run(vec![declare("constant", PlaceKind::Copy),
+            borrow("constant", "exclusive", BorrowKind::Exclusive)]),
+            Err(SemanticError::ExclusiveBorrowOfImmutable("constant".into())));
     }
 
     #[test]
