@@ -20,7 +20,7 @@ enum Ownership {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BorrowKind {
+pub enum BorrowKind {
     Shared,
     Exclusive,
 }
@@ -158,6 +158,9 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 if binding.ownership == Ownership::Moved {
                     return Err(fail("UseAfterMove", format!("binding '{name}' was moved")));
                 }
+                if binding.region.as_ref().is_some_and(|region| !state.regions.contains(region)) {
+                    return Err(fail("RegionExpired", format!("binding '{name}' belongs to an exited region")));
+                }
                 if binding.exclusive_borrow.is_some() {
                     return Err(fail("UseDuringExclusiveBorrow", format!("binding '{name}' has an active exclusive borrow")));
                 }
@@ -168,6 +171,9 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 })?;
                 if binding.ownership == Ownership::Moved {
                     return Err(fail("UseAfterMove", format!("binding '{name}' was already moved")));
+                }
+                if binding.region.as_ref().is_some_and(|region| !state.regions.contains(region)) {
+                    return Err(fail("RegionExpired", format!("binding '{name}' belongs to an exited region")));
                 }
                 if binding.kind == ValueKind::Copy {
                     continue;
@@ -186,6 +192,9 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 })?;
                 if binding.ownership == Ownership::Moved {
                     return Err(fail("BorrowAfterMove", format!("binding '{name}' was moved")));
+                }
+                if binding.region.as_ref().is_some_and(|region| !state.regions.contains(region)) {
+                    return Err(fail("RegionExpired", format!("binding '{name}' belongs to an exited region")));
                 }
                 match kind {
                     BorrowKind::Shared if binding.exclusive_borrow.is_some() => {
@@ -222,6 +231,9 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                     return Err(fail("UseAfterMove", format!("binding '{name}' was moved")));
                 }
                 if let Some(region_name) = &binding.region {
+                    if !state.regions.contains(region_name) {
+                        return Err(fail("RegionExpired", format!("binding '{name}' belongs to an exited region")));
+                    }
                     if binding.kind != ValueKind::Copy {
                         return Err(fail("RegionEscape", format!("non-Copy value '{name}' cannot escape region '{region_name}'")));
                     }
