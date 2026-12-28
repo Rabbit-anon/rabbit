@@ -91,9 +91,9 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
             evaluate_value(value.id, graph, &mut cache, &predecessors)?;
         }
 
-        // The current graph representation associates each statement with the block
-        // that defines its value. This is sufficient for the present IR tests and the
-        // single-block Genesis 0 compiler; future lowering should store statement blocks.
+        // Statements carry an explicit block identity. Only statements in the
+        // selected block execute; source lowering currently assigns all Genesis 0
+        // statements to its single entry block.
         for statement in &graph.statements {
             let (statement_block, value_id) = match statement {
                 TypedStatement::Binding { block, value, .. } | TypedStatement::Output { block, value } => (*block, *value),
@@ -357,6 +357,25 @@ mod tests {
             }),
         ], vec![TypedStatement::Output { block: 5, value: ValueId(3) }]);
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["40"]);
+    }
+
+
+    #[test]
+    fn branch_condition_selects_else_edge_when_zero() {
+        use rabbit_semantics::cfg::Terminator;
+        let graph = test_graph(0, vec![
+            test_branch_block(0, ValueId(10), 1, 2),
+            test_block(1, Terminator::Return),
+            test_block(2, Terminator::Return),
+        ], vec![
+            test_value(10, 0, TypedValueKind::Integer(0)),
+            test_value(11, 1, TypedValueKind::Integer(11)),
+            test_value(12, 2, TypedValueKind::Integer(22)),
+        ], vec![
+            TypedStatement::Output { block: 1, value: ValueId(11) },
+            TypedStatement::Output { block: 2, value: ValueId(12) },
+        ]);
+        assert_eq!(evaluate_graph(&graph).unwrap(), vec!["22"]);
     }
 
     #[test]
