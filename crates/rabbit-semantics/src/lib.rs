@@ -31,7 +31,7 @@ pub enum Instruction {
     ExitRegion { name: String },
     Declare { name: String, kind: ValueKind, region: Option<String> },
     Use { name: String },
-    Move { name: String },
+    Move { from: String, to: String },
     Borrow { name: String, borrow_id: String, kind: BorrowKind },
     EndBorrow { borrow_id: String },
     EscapeRegion { name: String },
@@ -172,23 +172,27 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                     return Err(fail("UseDuringExclusiveBorrow", format!("binding '{name}' has an active exclusive borrow")));
                 }
             }
-            Instruction::Move { name } => {
-                let binding = state.bindings.get_mut(name).ok_or_else(|| {
-                    fail("UndefinedName", format!("binding '{name}' does not exist"))
+            Instruction::Move { from, to } => {
+                if state.bindings.contains_key(to) {
+                    return Err(fail("DuplicateBinding", format!("destination binding '{to}' already exists")));
+                }
+                let binding = state.bindings.get_mut(from).ok_or_else(|| {
+                    fail("UndefinedName", format!("binding '{from}' does not exist"))
                 })?;
                 if binding.ownership == Ownership::Moved {
-                    return Err(fail("UseAfterMove", format!("binding '{name}' was already moved")));
+                    return Err(fail("UseAfterMove", format!("binding '{from}' was already moved")));
                 }
                 if binding.region.as_ref().is_some_and(|region| !state.regions.contains(region)) {
-                    return Err(fail("RegionExpired", format!("binding '{name}' belongs to an exited region")));
-                }
-                if binding.kind == ValueKind::Copy {
-                    continue;
+                    return Err(fail("RegionExpired", format!("binding '{from}' belongs to an exited region")));
                 }
                 if binding.is_borrowed() {
-                    return Err(fail("MoveWhileBorrowed", format!("binding '{name}' cannot move while borrowed")));
+                    return Err(fail("MoveWhileBorrowed", format!("binding '{from}' cannot move while borrowed")));
                 }
-                binding.ownership = Ownership::Moved;
+                let transferred = Binding::new(binding.kind, binding.region.clone());
+                if binding.kind != ValueKind::Copy {
+                    binding.ownership = Ownership::Moved;
+                }
+                state.bindings.insert(to.clone(), transferred);
             }
             Instruction::Borrow { name, borrow_id, kind } => {
                 if state.borrows.contains_key(borrow_id) {
@@ -308,10 +312,21 @@ mod tests {
     }
 
     #[test]
+    fn accepts_resource_transfer_and_rejects_use_of_source() {
+        let p = program(vec![
+            declare("socket", ValueKind::Resource),
+            Instruction::Move { from: "socket".into(), to: "owned_socket".into() },
+            Instruction::Use { name: "owned_socket".into() },
+            Instruction::Use { name: "socket".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "UseAfterMove");
+    }
+
+    #[test]
     fn rejects_use_after_resource_move() {
         let p = program(vec![
             declare("socket", ValueKind::Resource),
-            Instruction::Move { name: "socket".into() },
+            Instruction::Move { from: "socket".into(), to: "owned_socket".into() },
             Instruction::Use { name: "socket".into() },
         ]);
         assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "UseAfterMove");
@@ -332,7 +347,7 @@ mod tests {
         let p = program(vec![
             declare("resource", ValueKind::Resource),
             Instruction::Borrow { name: "resource".into(), borrow_id: "view".into(), kind: BorrowKind::Shared },
-            Instruction::Move { name: "resource".into() },
+            Instruction::Move { from: "resource".into(), to: "moved_resource".into() },
         ]);
         assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "MoveWhileBorrowed");
     }
@@ -378,6 +393,17 @@ mod tests {
             .with_capabilities(&["filesystem.read"])
             .authorize_effect("fs.read", "filesystem.read");
         assert_eq!(check(&p, &policy), Ok(()));
+    }
+
+    #[test]
+    fn accepts_explicit_copy_out_of_region() {
+        let p = program(vec![
+            Instruction::EnterRegion { name: "temp".into() },
+            Instruction::Declare { name: "local".into(), kind: ValueKind::Copy, region: Some("temp".into()) },
+            Instruction::EscapeRegion { name: "local".into() },
+            Instruction::ExitRegion { name: "temp".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()), Ok(()));
     }
 
     #[test]
