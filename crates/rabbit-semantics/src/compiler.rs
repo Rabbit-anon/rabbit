@@ -39,6 +39,7 @@ pub struct TypedBasicBlock {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypedSemanticGraph {
     pub function_name: String,
+    pub entry: u32,
     pub blocks: Vec<TypedBasicBlock>,
     pub value_types: BTreeMap<String, SemanticType>,
 }
@@ -47,7 +48,7 @@ impl TypedSemanticGraph {
     /// Project typed operations into the checker CFG without changing node order.
     pub fn control_flow_graph(&self) -> ControlFlowGraph {
         ControlFlowGraph {
-            entry: 0,
+            entry: self.entry,
             blocks: self.blocks.iter().map(|block| BasicBlock {
                 id: block.id,
                 instructions: block.operations.iter().map(|node| node.operation.clone()).collect(),
@@ -61,6 +62,7 @@ impl TypedSemanticGraph {
 pub enum CompileError {
     Parse(ParseError),
     UndefinedName(String),
+    TypeMismatch { expected: SemanticType, actual: SemanticType },
 }
 
 struct Compiler {
@@ -89,7 +91,7 @@ impl Compiler {
                 let left_type = self.expression(left)?;
                 let right_type = self.expression(right)?;
                 if left_type != SemanticType::Int || right_type != SemanticType::Int {
-                    return Err(CompileError::UndefinedName("invalid operand type".into()));
+                    return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual: right_type });
                 }
                 Ok(SemanticType::Int)
             }
@@ -127,6 +129,7 @@ fn lower_parsed(program: &ParsedProgram) -> Result<TypedSemanticGraph, CompileEr
 
     Ok(TypedSemanticGraph {
         function_name: program.name.clone(),
+        entry: 0,
         blocks: vec![TypedBasicBlock {
             id: 0,
             operations: compiler.operations,
