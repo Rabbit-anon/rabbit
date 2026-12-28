@@ -35,6 +35,7 @@ struct Binding {
     ownership: Ownership,
     definitely_defined: bool,
     region: Option<String>,
+    definition_site: (u32, usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +43,7 @@ struct Borrow {
     owner: String,
     kind: BorrowKind,
     certainty: Certainty,
+    creation_site: (u32, usize),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -65,7 +67,7 @@ impl AbstractState {
         for name in names {
             match (self.bindings.get(&name), other.bindings.get(&name)) {
                 (Some(a), Some(b)) => {
-                    if a.kind != b.kind || a.region != b.region {
+                    if a.kind != b.kind || a.region != b.region || a.definition_site != b.definition_site {
                         return Err(graph_error(
                             "IncompatibleBindingAtJoin", block,
                             format!("binding '{name}' has incompatible type or region on incoming edges"),
@@ -91,7 +93,7 @@ impl AbstractState {
         for id in ids {
             match (self.borrows.get(&id), other.borrows.get(&id)) {
                 (Some(a), Some(b)) => {
-                    if a.owner != b.owner || a.kind != b.kind {
+                    if a.owner != b.owner || a.kind != b.kind || a.creation_site != b.creation_site {
                         return Err(graph_error("IncompatibleBorrowAtJoin", block,
                             format!("borrow '{id}' has different owners or kinds on incoming edges")));
                     }
@@ -185,7 +187,7 @@ fn transfer(
             }
             state.bindings.insert(name.clone(), Binding {
                 kind: *kind, ownership: Ownership::Available,
-                definitely_defined: true, region: region.clone(),
+                definitely_defined: true, region: region.clone(), definition_site: (block, index),
             });
         }
         Instruction::Use { name } => {
@@ -226,6 +228,7 @@ fn transfer(
             }
             state.borrows.insert(borrow_id.clone(), Borrow {
                 owner: name.clone(), kind: *kind, certainty: Certainty::Must,
+                creation_site: (block, index),
             });
         }
         Instruction::EndBorrow { borrow_id } => {
@@ -251,7 +254,7 @@ fn transfer(
             }
             state.bindings.insert(to.clone(), Binding {
                 kind: ValueKind::Copy, ownership: Ownership::Available,
-                definitely_defined: true, region: None,
+                definitely_defined: true, region: None, definition_site: (block, index),
             });
         }
         Instruction::Perform { effect, capability } => {
