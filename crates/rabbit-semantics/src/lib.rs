@@ -528,6 +528,30 @@ mod tests {
         assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "LiveResourceAtScopeExit");
     }
 
+
+    #[test]
+    fn lexical_scope_cannot_end_with_a_live_region() {
+        let p = program(vec![
+            Instruction::EnterScope { name: "scope".into() },
+            Instruction::EnterRegion { name: "region".into() },
+            Instruction::ExitScope { name: "scope".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "ScopeHasActiveRegion");
+    }
+
+    #[test]
+    fn outer_region_may_span_a_nested_scope() {
+        let p = program(vec![
+            Instruction::EnterScope { name: "outer".into() },
+            Instruction::EnterRegion { name: "outer-region".into() },
+            Instruction::EnterScope { name: "inner".into() },
+            Instruction::ExitScope { name: "inner".into() },
+            Instruction::ExitRegion { name: "outer-region".into() },
+            Instruction::ExitScope { name: "outer".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()), Ok(()));
+    }
+
 }
 
 
