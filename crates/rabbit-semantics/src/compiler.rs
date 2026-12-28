@@ -286,6 +286,8 @@ fn lower_parsed(program: &ParsedProgram) -> Result<TypedSemanticGraph, CompileEr
         binding_values: BTreeMap::new(), operations: Vec::new(), values: Vec::new(), statements: Vec::new(),
     };
 
+    compiler.emit(Instruction::EnterScope { name: program.name.clone() }, Vec::new(), None);
+
     for statement in &program.statements {
         match statement {
             Statement::Binding { name, value } => {
@@ -304,6 +306,8 @@ fn lower_parsed(program: &ParsedProgram) -> Result<TypedSemanticGraph, CompileEr
             }
         }
     }
+
+    compiler.emit(Instruction::ExitScope { name: program.name.clone() }, Vec::new(), None);
 
     let graph = TypedSemanticGraph {
         function_name: program.name.clone(), entry: 0,
