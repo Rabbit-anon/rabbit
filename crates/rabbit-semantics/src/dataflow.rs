@@ -78,6 +78,7 @@ impl AbstractState {
                         ownership: a.ownership.join(b.ownership),
                         definitely_defined: a.definitely_defined && b.definitely_defined,
                         region: a.region.clone(),
+                        definition_site: a.definition_site,
                     });
                 }
                 (Some(a), None) | (None, Some(a)) => {
@@ -100,6 +101,7 @@ impl AbstractState {
                     joined.borrows.insert(id, Borrow {
                         owner: a.owner.clone(), kind: a.kind,
                         certainty: a.certainty.join(b.certainty),
+                        creation_site: a.creation_site,
                     });
                 }
                 (Some(a), None) | (None, Some(a)) => {
