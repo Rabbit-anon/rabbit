@@ -117,7 +117,7 @@ impl TypedSemanticGraph {
 
         for (index, value) in self.values.iter().enumerate() {
             if !dominance.is_reachable(value.defining_block)
-                && matches!(value.kind, TypedValueKind::Phi { .. }) {
+                && matches!(&value.kind, TypedValueKind::Phi { .. }) {
                 return Err(ValueGraphError::InvalidUnreachablePhi(value.id));
             }
             match &value.kind {
