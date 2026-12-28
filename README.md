@@ -37,15 +37,15 @@ Features are implemented only when source code and tests demonstrate them. A des
 - [Execution Model](spec/EXECUTION_MODEL.md) — proposed language-owned execution pipeline, explicit/intent modes, and safety invariants.
 - [Computational Foundations](spec/COMPUTATIONAL_FOUNDATIONS.md) — proposed value, memory/resource, concurrency, type, and error semantics.
 - [Formal Core Semantics](spec/FORMAL_SEMANTICS.md) — proposed typing/effect judgments, ownership and region rules, evaluation, task transitions, cleanup, failure aggregation, and conformance obligations. Draft only; unresolved decisions block a normative freeze.
-- [Core Language Draft](spec/CORE_LANGUAGE.md) — current narrow syntax and semantic experiment.
+- [Core Language Draft](spec/CORE_LANGUAGE.md) — current narrow syntax and semantic experiment.\n- [Conformance Format](spec/CONFORMANCE_FORMAT.md) — machine-readable test format and Genesis 0 profile.\n- [Formal Core Semantics](spec/FORMAL_SEMANTICS.md) — formal rules and resolved Genesis 0 decisions; still non-normative outside the executable subset.
 - [Research Hypotheses](research/HYPOTHESES.md) — falsifiable research directions, not established results.
 
 ## Repository layout
 
 - `spec/` — normative and proposed language/semantics documents.
 - `research/` — hypotheses, prior-art notes, algorithm proposals, and experiment protocols.
-- `crates/` — current bootstrap implementation.
-- `tests/` — conformance and regression suites as they are introduced.
+- `crates/` — current bootstrap parser and reference evaluator for the Genesis integer subset.
+- `tests/` — versioned JSON conformance suites and their schema.
 - `benchmarks/` — reproducible performance and resource experiments.
 
 ## Genesis non-goals
