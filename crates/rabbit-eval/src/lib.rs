@@ -71,7 +71,7 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
 
     const MAX_BLOCK_STEPS: usize = 1_000_000;
     let blocks: HashMap<u32, _> = graph.blocks.iter().map(|block| (block.id, block)).collect();
-    let mut cache = HashMap::<ValueId, i64>::new();
+    let mut cache = HashMap::<ValueId, RuntimeValue>::new();
     let mut predecessors = HashMap::<u32, u32>::new();
     let mut output = Vec::new();
     let mut current = graph.entry;
@@ -226,7 +226,7 @@ fn evaluate_value(
                 return Err(Diagnostic::runtime_error("InvalidOperandType", "comparison operands must be Int"));
             };
             let result = match op {
-                rabbit_syntax::CompareOp::Equal => lhs == rhs,
+                rabbit_semantics::compiler::CompareOp::Equal => lhs == rhs,
                 rabbit_syntax::CompareOp::NotEqual => lhs != rhs,
                 rabbit_syntax::CompareOp::Less => lhs < rhs,
                 rabbit_syntax::CompareOp::LessEqual => lhs <= rhs,
@@ -347,7 +347,7 @@ mod tests {
     fn test_value(id: u32, block: u32, kind: TypedValueKind) -> rabbit_semantics::compiler::TypedValue {
         rabbit_semantics::compiler::TypedValue {
             id: ValueId(id),
-            ty: if matches!(kind, TypedValueKind::Boolean(_) | TypedValueKind::Compare { .. }) { SemanticType::Bool } else { SemanticType::Int },
+            ty: if matches!(&kind, TypedValueKind::Boolean(_) | TypedValueKind::Compare { .. }) { SemanticType::Bool } else { SemanticType::Int },
             defining_block: block, kind,
         }
     }
