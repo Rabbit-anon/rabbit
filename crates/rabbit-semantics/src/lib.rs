@@ -457,4 +457,6 @@ mod tests {
 
 
 pub mod cfg;
+pub mod compiler;
+pub mod dataflow;
 pub mod source;

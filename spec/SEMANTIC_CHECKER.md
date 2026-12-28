@@ -4,31 +4,46 @@
 
 ## Purpose
 
-The `rabbit-semantics` crate provides an executable checker over a typed semantic instruction stream. This keeps semantic validation independent from the experimental source grammar: no syntax was added to express ownership, borrowing, regions, effects, or capabilities.
+The `rabbit-semantics` crate provides an executable compiler pipeline for the supported Genesis source subset. Parsing is lowered into a compiler-owned typed semantic graph, then projected into a control-flow graph consumed by the semantic dataflow solver. The source grammar is unchanged; ownership, borrowing, regions, effects, and capabilities remain semantic IR concepts rather than new source constructs.
 
 ## Implemented checks
 
 - **Ownership:** affine move for identity/resource values, use-after-move rejection, move-while-borrowed rejection. Plain Copy values remain usable after a move operation.
-- **Borrowing:** multiple shared borrows may coexist; exclusive borrowing conflicts with every active borrow; exclusive borrows block ordinary use; every borrow must be explicitly ended before program completion.
+- **Borrowing:** multiple shared borrows may coexist; exclusive borrowing conflicts with every active borrow; exclusive borrows block ordinary use; every possibly active borrow must be ended before a return.
 - **Regions:** region nesting is checked; region-bound values cannot be accessed after region exit; explicit copy-out creates an independent plain Copy binding; identity and resource values cannot escape.
 - **Effects:** an operation's effect must be declared by the enclosing policy.
 - **Capabilities:** the environment must explicitly map each effect to its required capability, the instruction must request that exact capability, and the capability must be granted. A declaration does not itself grant authority.
 
-## Current abstraction and limitations
+## CFG dataflow model
 
-The checker now has two layers. The base checker analyzes a straight-line instruction stream. The CFG layer explores every reachable path in an acyclic graph and checks each complete path independently; therefore a use after a move on even one branch is rejected at a later join. This is conservative path enumeration, not a merged-state fixed-point dataflow solver. A source adapter now parses the supported Genesis AST and lowers its expressions/bindings into a single-block CFG, then invokes the same semantic checker. The current source grammar has no branch or loop constructs, so this adapter cannot yet produce multi-block source CFGs. The adapter is an early compiler pipeline integration point, not yet a full compiler-owned typed semantic graph. It does not yet implement:
+The canonical CFG entry point is a forward worklist solver; path enumeration and the 4,096-path cutoff have been removed.
 
-- loop fixed-point analysis (reachable cycles are explicitly rejected with `LoopAnalysisNotImplemented`), CFG state merging, or function/module boundaries;
-- scalable symbolic path analysis beyond the fixed 4,096 path limit;
-- lifetime inference, reborrowing, reference escape analysis, or borrow checking across suspension;
-- region promotion as a value-producing typed operation;
-- task/actor isolation, concurrency, cancellation, cleanup, or runtime capability revocation;
-- type inference, generic constraints, unsafe blocks, or ABI/FFI validation.
+- Each reachable block has an abstract input state. Instructions apply transfer functions, and outgoing states are propagated to successors.
+- At joins, ownership is joined into `MaybeMoved` when predecessors disagree; bindings that are not defined on every predecessor become possibly undefined; borrows are joined as `Must` or `May` active.
+- Region stacks must agree exactly at a join. Incompatible binding/borrow identities are rejected rather than silently merged. Static definition/borrow sites are retained so unrelated branch-local declarations are not mistaken for one shared value.
+- The state domain is finite for a finite CFG and finite instruction set. The worklist repeats a block when its joined input changes, so reachable cycles are analyzed to a fixed point rather than rejected merely for being cycles.
+- All CFG edges are considered feasible. There is no condition-based path pruning, symbolic execution, or constant propagation.
 
-`CopyOut` creates an abstract destination binding only in the checker model. It is not yet a runtime memory copy or a lowering operation; the future typed semantic graph must implement and verify that operation.
+This is a conservative abstract interpretation, not an executable proof of full RABBIT soundness. It may reject valid programs when the current IR cannot express a safe merge or lexical lifetime precisely. A diagnostic must never be suppressed just to make a graph pass.
+
+## Compiler-owned typed graph
+
+`compiler::compile_source` parses the existing Genesis grammar and lowers it into `TypedSemanticGraph`, whose nodes carry stable semantic node IDs, typed result metadata, operations, block terminators, and a value-type environment. `compile_and_check` sends that graph's CFG projection directly to `check_dataflow`. The source-facing `check_source` entry point uses this same pipeline; it no longer uses a separate path-enumerating adapter.
+
+The current parser supports only a single function with integer bindings, integer expressions, and output. Consequently, parsed source currently produces a one-block graph. Multi-block and loop behavior is exercised by direct typed-CFG construction; no branch or loop syntax has been introduced.
+
+## Explicit limitations
+
+- No parser syntax for branches, loops, functions with parameters, or user-defined types.
+- The typed graph currently models the supported `Int` subset; general type inference, generic constraints, and typed phi/value nodes are not implemented.
+- Lexical scope exit and per-iteration local reset are not yet modeled. A declaration re-executed by a loop is conservatively rejected; loop-carried values must be represented by definitions outside the loop until scope/SSA semantics are specified.
+- No lifetime inference, reborrowing, reference escape analysis, or borrow checking across suspension.
+- `CopyOut` creates an abstract destination binding only in the checker model; it is not a runtime memory copy or lowering operation.
+- No task/actor isolation, concurrency, cancellation, cleanup, runtime capability revocation, code generation, ABI, or FFI validation.
+- This crate and its build currently use Rust as temporary bootstrap implementation infrastructure. That is not a RABBIT user requirement or permanent toolchain design; the staged self-hosting policy remains in `BOOTSTRAP_AND_SELF_HOSTING.md`.
 
 ## Acceptance evidence
 
-Unit tests cover accepted and rejected ownership, shared/exclusive borrow combinations, moves while borrowed, region escape and expired-region access, undeclared effects, missing capabilities, and effect/capability mismatches. CFG tests cover valid branch paths, a move on only one branch followed by a use at the join, a borrow left active on one branch, missing targets, and explicit rejection of cycles. Source-adapter tests cover valid parsed source, undefined names, duplicate bindings, and preserved parser errors. The required CI workflow runs `cargo test --workspace`.
+Tests cover straight-line semantic rules, branch joins, branch-specific borrow states, incompatible region states, valid loop convergence, and a move that becomes unsafe after a loop back-edge is merged. Compiler tests verify typed graph creation, type metadata, undefined-name rejection, and parser error preservation. The required CI workflow runs `cargo test --workspace`.
 
 A passing suite demonstrates only these modeled rules. It does not prove type soundness, memory safety of generated machine code, correctness of a runtime, or full RABBIT conformance.
