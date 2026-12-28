@@ -131,11 +131,11 @@ fn evaluate_graph_with_branch_decisions(
             }
         }
 
-        match block.terminator {
+        match &block.terminator {
             rabbit_semantics::cfg::Terminator::Return => return Ok(output),
             rabbit_semantics::cfg::Terminator::Jump { target } => {
                 predecessor = Some(current);
-                current = target;
+                current = *target;
             }
             rabbit_semantics::cfg::Terminator::Branch { then_target, else_target } => {
                 let visit = branch_visits.entry(current).or_insert(0);
@@ -148,7 +148,7 @@ fn evaluate_graph_with_branch_decisions(
                     ));
                 };
                 predecessor = Some(current);
-                current = if take_then { then_target } else { else_target };
+                current = if take_then { *then_target } else { *else_target };
             }
         }
     }
