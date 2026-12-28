@@ -8,7 +8,7 @@ RABBIT explores a hybrid of explicit programming and typed, contract-constrained
 
 **Genesis / research prototype — not production-ready.**
 
-The current executable artifact is a small Rust-based lexer/parser experiment. Rust is temporary implementation infrastructure: it is not required by RABBIT programs and does not define RABBIT's syntax, type system, memory model, runtime, compiler architecture, or long-term implementation language.
+The current executable artifacts are a Rust-based lexer/parser and a reference evaluator for the Genesis integer subset. Rust is temporary implementation infrastructure: it is not required by RABBIT programs and does not define RABBIT's syntax, type system, memory model, runtime, compiler architecture, or long-term implementation language.
 
 The project is working toward:
 
@@ -20,6 +20,18 @@ The project is working toward:
 6. Experimental research with prior-art review, falsifiable hypotheses, reproducible measurements, and published negative results.
 
 Features are implemented only when source code and tests demonstrate them. A design document is not an implementation.
+
+## Run the Genesis 0 reference evaluator
+
+With a stable Rust toolchain installed:
+
+```sh
+cargo run -p rabbit-eval -- path/to/program.rabbit
+cargo run -p rabbit-eval -- -
+cargo test --workspace
+```
+
+The hyphen reads source from standard input. The evaluator prints one line per echo statement and reports structured phase/code diagnostics on standard error. It supports only the syntax listed in [Conformance Format](spec/CONFORMANCE_FORMAT.md).
 
 ## Design commitments
 
