@@ -328,8 +328,12 @@ mod tests {
                 op: rabbit_semantics::compiler::BinaryOp::Divide, left: ValueId(1), right: ValueId(2),
             }),
             test_value(4, 3, TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(3))] }),
-        ], vec![TypedStatement::Output { block: 3, value: ValueId(4) }]);
-        assert_eq!(evaluate_graph(&graph).unwrap(), vec!["11"]);
+        ], vec![
+            TypedStatement::Output { block: 1, value: ValueId(0) },
+            TypedStatement::Output { block: 2, value: ValueId(3) },
+            TypedStatement::Output { block: 3, value: ValueId(4) },
+        ]);
+        assert_eq!(evaluate_graph(&graph).unwrap(), vec!["11", "11"]);
     }
 
     #[test]
