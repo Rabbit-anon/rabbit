@@ -55,6 +55,7 @@ struct AbstractState {
     bindings: BTreeMap<String, Binding>,
     borrows: BTreeMap<String, Borrow>,
     regions: Vec<String>,
+    region_scopes: BTreeMap<String, Option<String>>,
     scopes: Vec<String>,
 }
 
@@ -66,14 +67,14 @@ impl AbstractState {
                 "control-flow predecessors disagree about the active lexical scope stack",
             ));
         }
-        if self.regions != other.regions {
+        if self.regions != other.regions || self.region_scopes != other.region_scopes {
             return Err(graph_error(
                 "IncompatibleRegionStateAtJoin", block,
                 "control-flow predecessors disagree about the active region stack",
             ));
         }
 
-        let mut joined = Self { regions: self.regions.clone(), scopes: self.scopes.clone(), ..Self::default() };
+        let mut joined = Self { regions: self.regions.clone(), region_scopes: self.region_scopes.clone(), scopes: self.scopes.clone(), ..Self::default() };
         let names: BTreeSet<_> = self.bindings.keys().chain(other.bindings.keys()).cloned().collect();
         for name in names {
             match (self.bindings.get(&name), other.bindings.get(&name)) {
@@ -190,6 +191,10 @@ fn transfer(
                 return Err(semantic_error("ScopeHasLiveBorrow", index,
                     format!("scope '{name}' contains a possibly live borrow"), block));
             }
+            if state.region_scopes.values().any(|scope| scope.as_deref() == Some(name)) {
+                return Err(semantic_error("ScopeHasActiveRegion", index,
+                    format!("scope '{name}' contains a region that has not been exited"), block));
+            }
             if state.bindings.values().any(|binding| binding.scope.as_deref() == Some(name) &&
                 binding.kind == ValueKind::Resource && binding.ownership != Ownership::Moved) {
                 return Err(semantic_error("LiveResourceAtScopeExit", index,
@@ -204,6 +209,7 @@ fn transfer(
                     format!("region '{name}' is already active"), block));
             }
             state.regions.push(name.clone());
+            state.region_scopes.insert(name.clone(), state.scopes.last().cloned());
         }
         Instruction::ExitRegion { name } => {
             if state.regions.last() != Some(name) {
@@ -216,6 +222,7 @@ fn transfer(
                     format!("region '{name}' contains a possibly live borrow"), block));
             }
             state.regions.pop();
+            state.region_scopes.remove(name);
         }
         Instruction::Declare { name, kind, region } => {
             if state.bindings.contains_key(name) {
