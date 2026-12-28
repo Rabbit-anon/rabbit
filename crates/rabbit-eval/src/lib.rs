@@ -59,18 +59,9 @@ pub fn run(source: &str) -> Result<Vec<String>, Diagnostic> {
     evaluate_graph(&graph)
 }
 
+/// Execute the typed CFG using the condition value attached to each branch block.
+/// Genesis 0 source lowering remains a single block; synthetic typed CFG tests exercise branches.
 fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic> {
-    let mut no_branch_decisions = |_block: u32, _visit: usize| None;
-    evaluate_graph_with_branch_decisions(graph, &mut no_branch_decisions)
-}
-
-/// Execute a typed CFG. The branch callback is an internal execution-driver seam:
-/// Genesis source currently has no branch syntax, so only synthetic IR tests use it.
-/// A future conditional terminator will supply the decision from its typed condition.
-fn evaluate_graph_with_branch_decisions(
-    graph: &TypedSemanticGraph,
-    decide_branch: &mut impl FnMut(u32, usize) -> Option<bool>,
-) -> Result<Vec<String>, Diagnostic> {
     graph.validate_values().map_err(|error| {
         Diagnostic::type_error("InvalidTypedGraph", format!("typed value graph is invalid: {error:?}"))
     })?;
@@ -79,7 +70,6 @@ fn evaluate_graph_with_branch_decisions(
     let blocks: HashMap<u32, _> = graph.blocks.iter().map(|block| (block.id, block)).collect();
     let mut cache = HashMap::<ValueId, i64>::new();
     let mut predecessors = HashMap::<u32, u32>::new();
-    let mut branch_visits = HashMap::<u32, usize>::new();
     let mut output = Vec::new();
     let mut current = graph.entry;
 
@@ -105,17 +95,15 @@ fn evaluate_graph_with_branch_decisions(
         // that defines its value. This is sufficient for the present IR tests and the
         // single-block Genesis 0 compiler; future lowering should store statement blocks.
         for statement in &graph.statements {
-            let value_id = match statement {
-                TypedStatement::Binding { value, .. } | TypedStatement::Output { value } => *value,
+            let (statement_block, value_id) = match statement {
+                TypedStatement::Binding { block, value, .. } | TypedStatement::Output { block, value } => (*block, *value),
             };
+            if statement_block != current { continue; }
             let Some(value) = graph.values.iter().find(|value| value.id == value_id) else {
                 return Err(Diagnostic::runtime_error(
                     "InvalidValueReference", format!("statement references missing SSA value {}", value_id.0),
                 ));
             };
-            if value.defining_block != current {
-                continue;
-            }
             match statement {
                 TypedStatement::Binding { .. } => {
                     evaluate_value(value_id, graph, &mut cache, &predecessors)?;
@@ -133,15 +121,11 @@ fn evaluate_graph_with_branch_decisions(
                 current = *target;
             }
             rabbit_semantics::cfg::Terminator::Branch { then_target, else_target } => {
-                let visit = branch_visits.entry(current).or_insert(0);
-                let visit_index = *visit;
-                *visit += 1;
-                let Some(take_then) = decide_branch(current, visit_index) else {
-                    return Err(Diagnostic::runtime_error(
-                        "MissingBranchDecision",
-                        format!("no branch decision supplied for block {current} visit {visit_index}"),
-                    ));
-                };
+                let condition = block.branch_condition.ok_or_else(|| Diagnostic::runtime_error(
+                    "MissingBranchCondition",
+                    format!("branch block {current} has no typed condition value"),
+                ))?;
+                let take_then = evaluate_value(condition, graph, &mut cache, &predecessors)? != 0;
                 let target = if take_then { *then_target } else { *else_target };
                 prepare_phi_edge(target, current, graph, &mut cache, &mut predecessors)?;
                 current = target;
@@ -304,7 +288,15 @@ mod tests {
     }
 
     fn test_block(id: u32, terminator: rabbit_semantics::cfg::Terminator) -> rabbit_semantics::compiler::TypedBasicBlock {
-        rabbit_semantics::compiler::TypedBasicBlock { id, operations: vec![], terminator }
+        rabbit_semantics::compiler::TypedBasicBlock { id, operations: vec![], branch_condition: None, terminator }
+    }
+
+    fn test_branch_block(id: u32, condition: ValueId, then_target: u32, else_target: u32)
+        -> rabbit_semantics::compiler::TypedBasicBlock {
+        rabbit_semantics::compiler::TypedBasicBlock {
+            id, operations: vec![], branch_condition: Some(condition),
+            terminator: rabbit_semantics::cfg::Terminator::Branch { then_target, else_target },
+        }
     }
 
     fn test_graph(
@@ -323,11 +315,12 @@ mod tests {
     fn executes_diamond_phi_from_the_taken_edge_only() {
         use rabbit_semantics::cfg::Terminator;
         let graph = test_graph(0, vec![
-            test_block(0, Terminator::Branch { then_target: 1, else_target: 2 }),
+            test_branch_block(0, ValueId(10), 1, 2),
             test_block(1, Terminator::Jump { target: 3 }),
             test_block(2, Terminator::Jump { target: 3 }),
             test_block(3, Terminator::Return),
         ], vec![
+            test_value(10, 0, TypedValueKind::Integer(1)),
             test_value(0, 1, TypedValueKind::Integer(11)),
             test_value(1, 2, TypedValueKind::Integer(0)),
             test_value(2, 2, TypedValueKind::Integer(0)),
@@ -336,13 +329,7 @@ mod tests {
             }),
             test_value(4, 3, TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(3))] }),
         ], vec![TypedStatement::Output { value: ValueId(4) }]);
-        let mut take_left = |block, _visit| (block == 0).then_some(true);
-        assert_eq!(evaluate_graph_with_branch_decisions(&graph, &mut take_left).unwrap(), vec!["11"]);
-        let mut take_right = |_block, _visit| Some(false);
-        assert_eq!(
-            evaluate_graph_with_branch_decisions(&graph, &mut take_right).unwrap_err().code,
-            "DivisionByZero",
-        );
+        assert_eq!(evaluate_graph(&graph).unwrap(), vec!["11"]);
     }
 
     #[test]
@@ -350,12 +337,14 @@ mod tests {
         use rabbit_semantics::cfg::Terminator;
         let graph = test_graph(0, vec![
             test_block(0, Terminator::Branch { then_target: 1, else_target: 2 }),
-            test_block(1, Terminator::Branch { then_target: 3, else_target: 4 }),
+            test_branch_block(1, ValueId(11), 3, 4),
             test_block(2, Terminator::Jump { target: 5 }),
             test_block(3, Terminator::Jump { target: 5 }),
             test_block(4, Terminator::Jump { target: 5 }),
             test_block(5, Terminator::Return),
         ], vec![
+            test_value(10, 0, TypedValueKind::Integer(1)),
+            test_value(11, 1, TypedValueKind::Integer(0)),
             test_value(0, 2, TypedValueKind::Integer(20)),
             test_value(1, 3, TypedValueKind::Integer(30)),
             test_value(2, 4, TypedValueKind::Integer(40)),
@@ -363,20 +352,7 @@ mod tests {
                 incoming: vec![(2, ValueId(0)), (3, ValueId(1)), (4, ValueId(2))],
             }),
         ], vec![TypedStatement::Output { value: ValueId(3) }]);
-        let mut choose_nested_else = |block, _visit| match block {
-            0 => Some(true),
-            1 => Some(false),
-            _ => None,
-        };
-        assert_eq!(
-            evaluate_graph_with_branch_decisions(&graph, &mut choose_nested_else).unwrap(),
-            vec!["40"],
-        );
-        let mut choose_outer_else = |block, _visit| (block == 0).then_some(false);
-        assert_eq!(
-            evaluate_graph_with_branch_decisions(&graph, &mut choose_outer_else).unwrap(),
-            vec!["20"],
-        );
+        assert_eq!(evaluate_graph(&graph).unwrap(), vec!["40"]);
     }
 
     #[test]
@@ -384,38 +360,21 @@ mod tests {
         use rabbit_semantics::cfg::Terminator;
         let graph = test_graph(0, vec![
             test_block(0, Terminator::Jump { target: 1 }),
-            test_block(1, Terminator::Branch { then_target: 2, else_target: 3 }),
+            test_branch_block(1, ValueId(1), 2, 3),
             test_block(2, Terminator::Jump { target: 1 }),
             test_block(3, Terminator::Return),
         ], vec![
-            test_value(0, 0, TypedValueKind::Integer(0)),
+            test_value(0, 0, TypedValueKind::Integer(1)),
             test_value(1, 1, TypedValueKind::Phi { incoming: vec![(0, ValueId(0)), (2, ValueId(3))] }),
             test_value(2, 2, TypedValueKind::Integer(1)),
             test_value(3, 2, TypedValueKind::Binary {
-                op: rabbit_semantics::compiler::BinaryOp::Add, left: ValueId(1), right: ValueId(2),
+                op: rabbit_semantics::compiler::BinaryOp::Subtract, left: ValueId(1), right: ValueId(2),
             }),
             test_value(4, 3, TypedValueKind::ReadBinding { name: "result".into(), source: ValueId(1) }),
         ], vec![TypedStatement::Output { value: ValueId(4) }]);
-        let mut continue_twice = |block, visit| (block == 1).then_some(visit < 2);
-        assert_eq!(
-            evaluate_graph_with_branch_decisions(&graph, &mut continue_twice).unwrap(),
-            vec!["2"],
-        );
+        assert_eq!(evaluate_graph(&graph).unwrap(), vec!["0"]);
     }
 
-    #[test]
-    fn rejects_branch_execution_without_a_decision() {
-        use rabbit_semantics::cfg::Terminator;
-        let graph = test_graph(0, vec![
-            test_block(0, Terminator::Branch { then_target: 1, else_target: 2 }),
-            test_block(1, Terminator::Return),
-            test_block(2, Terminator::Return),
-        ], vec![], vec![]);
-        let mut no_decision = |_block, _visit| None;
-        assert_eq!(
-            evaluate_graph_with_branch_decisions(&graph, &mut no_decision).unwrap_err().code,
-            "MissingBranchDecision",
-        );
-    }
+
 
 }
