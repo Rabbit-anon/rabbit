@@ -85,7 +85,7 @@ fn evaluate_value(
     if value.ty != SemanticType::Int {
         return Err(Diagnostic::runtime_error("UnsupportedType", "the Genesis evaluator supports Int only"));
     }
-    match &value.kind {
+    let result = match &value.kind {
         TypedValueKind::Integer(number) => *number,
         TypedValueKind::ReadBinding { source, .. } => evaluate_value(*source, graph, cache)?,
         TypedValueKind::Binary { op, left, right } => {
