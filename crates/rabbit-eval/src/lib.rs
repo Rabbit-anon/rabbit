@@ -64,8 +64,8 @@ pub fn run(source: &str) -> Result<Vec<String>, Diagnostic> {
     evaluate_graph(&graph)
 }
 
-/// Execute the typed CFG using the condition value attached to each branch block.
-/// Genesis 0 source lowering remains a single block; synthetic typed CFG tests exercise branches.
+/// Execute the typed CFG using typed Bool conditions and actual predecessor edges.
+/// Genesis 0 remains a single-block program; Genesis 1 source lowers if/range control flow.
 fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic> {
     graph.validate_values().map_err(|error| {
         Diagnostic::type_error("InvalidTypedGraph", format!("typed value graph is invalid: {error:?}"))
@@ -97,8 +97,7 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
         }
 
         // Statements carry an explicit block identity. Only statements in the
-        // selected block execute; source lowering currently assigns all Genesis 0
-        // statements to its single entry block.
+        // selected block execute; structured source lowering assigns them during CFG construction.
         for statement in &graph.statements {
             let (statement_block, value_id) = match statement {
                 TypedStatement::Binding { block, value, .. } | TypedStatement::Output { block, value } => (*block, *value),
