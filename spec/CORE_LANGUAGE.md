@@ -58,7 +58,7 @@ For integer values:
 - `a * b` is integer multiplication.
 - `a / b` is integer division, truncating toward zero.
 - Division by zero is a runtime error.
-- Arithmetic overflow behavior is not yet frozen; the prototype must use checked operations and report overflow rather than wrap.
+- `Int` is signed 64-bit two's-complement. Arithmetic is checked on every target; overflow is a runtime `ArithmeticOverflow` failure and never wraps implicitly.
 
 An identifier resolves to the nearest preceding binding in its lexical block. Duplicate bindings in the same block are rejected. Use-before-definition is rejected.
 

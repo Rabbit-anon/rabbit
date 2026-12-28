@@ -43,6 +43,10 @@ The hyphen reads source from standard input. The evaluator prints one line per e
 - **Vendor neutrality:** model providers and cloud platforms are optional adapters.
 - **Evidence before novelty:** new names do not establish originality. Research claims require prior-art review and reproducible evidence.
 
+## Semantic checker prototype
+
+The `rabbit-semantics` crate checks a typed semantic instruction stream for affine moves, borrow conflicts, region escape, declared effects, and granted capabilities. It does not yet consume parsed RABBIT source or implement control-flow-sensitive analysis; it is an executable research prototype, not a production safety guarantee. See [Semantic Checker](spec/SEMANTIC_CHECKER.md).
+
 ## Architecture documents
 
 - [Independence Charter](spec/INDEPENDENCE_CHARTER.md)
