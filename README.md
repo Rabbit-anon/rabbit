@@ -8,7 +8,7 @@ RABBIT explores a hybrid of explicit programming and typed, contract-constrained
 
 **Genesis / research prototype — not production-ready.**
 
-The current executable artifacts are a Rust-based lexer/parser and a reference evaluator for the Genesis integer subset. Rust is temporary implementation infrastructure: it is not required by RABBIT programs and does not define RABBIT's syntax, type system, memory model, runtime, compiler architecture, or long-term implementation language.
+The current executable artifacts include a Rust-based lexer/parser, a compiler-owned typed SSA value graph, a fixed-point semantic CFG checker, and a reference evaluator for the Genesis integer subset. The evaluator consumes the compiler graph; it does not maintain a separate parser/type-checker pipeline. Rust is temporary implementation infrastructure: it is not required by RABBIT programs and does not define RABBIT's syntax, type system, memory model, runtime, compiler architecture, or long-term implementation language.
 
 The project is working toward:
 
