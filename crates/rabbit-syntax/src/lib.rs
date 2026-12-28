@@ -38,7 +38,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
             i += 1;
             while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') { i += 1; }
             let kind = match &source[start..i] {
-                "genesis" => TokenKind::Genesis, "sprout" => TokenKind::Sprout, "seed" => TokenKind::Seed, "echo" => TokenKind::Echo",
+                "genesis" => TokenKind::Genesis, "sprout" => TokenKind::Sprout, "seed" => TokenKind::Seed, "echo" => TokenKind::Echo,
                 "if" => TokenKind::If, "else" => TokenKind::Else, "for" => TokenKind::For, "in" => TokenKind::In,
                 "Int" => TokenKind::IntType, "Bool" => TokenKind::BoolType,
                 "true" => TokenKind::True, "false" => TokenKind::False,
