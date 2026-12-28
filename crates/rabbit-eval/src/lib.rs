@@ -1,8 +1,13 @@
-//! Small reference evaluator for the currently implemented RABBIT Genesis subset.
-//! It is intentionally not a compiler or a full implementation of the formal semantics.
+//! Reference evaluator for the compiler-owned Genesis typed semantic graph.
+//! Parsing, name/type checking, and CFG semantic checks are performed by
+//! rabbit-semantics; evaluation consumes that same graph without reparsing.
 
-use rabbit_syntax::{parse, BinaryOp, Expr, ParseError, Program, Statement};
-use std::collections::{HashMap, HashSet};
+use rabbit_semantics::{
+    compiler::{compile_and_check, CompileCheckError, CompileError, SemanticType, TypedSemanticGraph,
+        TypedStatement, TypedValueKind, ValueId},
+    Policy,
+};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase { Parse, Type, Runtime }
@@ -22,9 +27,6 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    fn parse(error: ParseError) -> Self {
-        Self { phase: Phase::Parse, code: "ParseError", message: error.message, byte_offset: Some(error.offset) }
-    }
     fn type_error(code: &'static str, message: impl Into<String>) -> Self {
         Self { phase: Phase::Type, code, message: message.into(), byte_offset: None }
     }
@@ -33,79 +35,78 @@ impl Diagnostic {
     }
 }
 
-/// Parse, statically validate, and evaluate one Genesis program.
+fn compile_error(error: CompileCheckError) -> Diagnostic {
+    match error {
+        CompileCheckError::Compile(CompileError::Parse(error)) => Diagnostic {
+            phase: Phase::Parse, code: "ParseError", message: error.message,
+            byte_offset: Some(error.offset),
+        },
+        CompileCheckError::Compile(CompileError::UndefinedName(name)) =>
+            Diagnostic::type_error("UndefinedName", format!("name '{name}' is not defined before this use")),
+        CompileCheckError::Compile(CompileError::TypeMismatch { expected, actual }) =>
+            Diagnostic::type_error("TypeMismatch", format!("expected {expected:?}, found {actual:?}")),
+        CompileCheckError::ValueGraph(error) =>
+            Diagnostic::type_error("InvalidTypedGraph", format!("typed value graph is invalid: {error:?}")),
+        CompileCheckError::Semantic(error) =>
+            Diagnostic::type_error(error.code, error.message),
+    }
+}
+
+/// Compile, validate, and evaluate one Genesis program using a single typed graph.
 /// Returns one decimal string for each echo statement, in source order.
 pub fn run(source: &str) -> Result<Vec<String>, Diagnostic> {
-    let program = parse(source).map_err(Diagnostic::parse)?;
-    type_check(&program)?;
-    evaluate(&program)
+    let graph = compile_and_check(source, &Policy::default()).map_err(compile_error)?;
+    evaluate_graph(&graph)
 }
 
-fn type_check(program: &Program) -> Result<(), Diagnostic> {
-    let mut declared = HashSet::new();
-    for statement in &program.statements {
-        match statement {
-            Statement::Binding { name, value } => {
-                check_expression(value, &declared)?;
-                if !declared.insert(name.as_str()) {
-                    return Err(Diagnostic::type_error("DuplicateBinding",
-                        format!("binding '{name}' is already declared in this scope")));
-                }
-            }
-            Statement::Output(value) => check_expression(value, &declared)?,
-        }
-    }
-    Ok(())
-}
-
-fn check_expression(expression: &Expr, declared: &HashSet<&str>) -> Result<(), Diagnostic> {
-    match expression {
-        Expr::Integer(_) => Ok(()),
-        Expr::Name(name) if declared.contains(name.as_str()) => Ok(()),
-        Expr::Name(name) => Err(Diagnostic::type_error("UndefinedName",
-            format!("name '{name}' is not defined before this use"))),
-        Expr::Binary { left, right, .. } => {
-            check_expression(left, declared)?;
-            check_expression(right, declared)
-        }
-    }
-}
-
-fn evaluate(program: &Program) -> Result<Vec<String>, Diagnostic> {
-    let mut values = HashMap::<String, i64>::new();
+fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic> {
+    let mut evaluated_values = HashMap::<ValueId, i64>::new();
     let mut output = Vec::new();
-    for statement in &program.statements {
+    for statement in &graph.statements {
         match statement {
-            Statement::Binding { name, value } => {
-                let result = evaluate_expression(value, &values)?;
-                values.insert(name.clone(), result);
+            TypedStatement::Binding { name: _, value } => {
+                let evaluated = evaluate_value(*value, graph, &mut evaluated_values)?;
+                evaluated_values.insert(*value, evaluated);
             }
-            Statement::Output(expression) => output.push(evaluate_expression(expression, &values)?.to_string()),
+            TypedStatement::Output { value } =>
+                output.push(evaluate_value(*value, graph, &mut evaluated_values)?.to_string()),
         }
     }
     Ok(output)
 }
 
-fn evaluate_expression(expression: &Expr, values: &HashMap<String, i64>) -> Result<i64, Diagnostic> {
-    match expression {
-        Expr::Integer(value) => Ok(*value),
-        Expr::Name(name) => values.get(name).copied().ok_or_else(|| {
-            Diagnostic::runtime_error("InternalInvariant", format!("type checker missed name '{name}'"))
-        }),
-        Expr::Binary { op, left, right } => {
-            // Evaluate the left operand completely before evaluating the right operand.
-            let lhs = evaluate_expression(left, values)?;
-            let rhs = evaluate_expression(right, values)?;
-            let result = match op {
-                BinaryOp::Add => lhs.checked_add(rhs),
-                BinaryOp::Subtract => lhs.checked_sub(rhs),
-                BinaryOp::Multiply => lhs.checked_mul(rhs),
-                BinaryOp::Divide if rhs == 0 => return Err(Diagnostic::runtime_error("DivisionByZero", "integer division by zero")),
-                BinaryOp::Divide => lhs.checked_div(rhs),
-            };
-            result.ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "checked Int arithmetic overflowed"))
-        }
+fn evaluate_value(
+    id: ValueId, graph: &TypedSemanticGraph, cache: &mut HashMap<ValueId, i64>,
+) -> Result<i64, Diagnostic> {
+    let value = graph.values.iter().find(|value| value.id == id).ok_or_else(|| {
+        Diagnostic::runtime_error("InvalidValueReference", format!("SSA value {} is missing", id.0))
+    })?;
+    if let Some(cached) = cache.get(&id) { return Ok(*cached); }
+    if value.ty != SemanticType::Int {
+        return Err(Diagnostic::runtime_error("UnsupportedType", "the Genesis evaluator supports Int only"));
     }
+    let result = match &value.kind {
+        TypedValueKind::Integer(number) => *number,
+        TypedValueKind::ReadBinding { source, .. } => evaluate_value(*source, graph, cache)?,
+        TypedValueKind::Binary { op, left, right } => {
+            let lhs = evaluate_value(*left, graph, cache)?;
+            let rhs = evaluate_value(*right, graph, cache)?;
+            let result = match op {
+                rabbit_semantics::compiler::BinaryOp::Add => lhs.checked_add(rhs),
+                rabbit_semantics::compiler::BinaryOp::Subtract => lhs.checked_sub(rhs),
+                rabbit_semantics::compiler::BinaryOp::Multiply => lhs.checked_mul(rhs),
+                rabbit_semantics::compiler::BinaryOp::Divide if rhs == 0 =>
+                    return Err(Diagnostic::runtime_error("DivisionByZero", "integer division by zero")),
+                rabbit_semantics::compiler::BinaryOp::Divide => lhs.checked_div(rhs),
+            };
+            result.ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "checked Int arithmetic overflowed"))?
+        }
+        TypedValueKind::Phi { .. } => return Err(Diagnostic::runtime_error(
+            "UnsupportedControlFlow", "the Genesis source subset has no control-flow constructs",
+        )),
+    };
+    cache.insert(id, result);
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -155,5 +156,15 @@ mod tests {
     #[test]
     fn subtraction_is_left_associative() {
         assert_eq!(run("sprout main() { echo(20 - 5 - 3); }").unwrap(), vec!["12"]);
+    }
+
+    #[test]
+    fn evaluator_uses_compiler_owned_ssa_graph() {
+        let graph = rabbit_semantics::compiler::compile_and_check(
+            "sprout main() { seed n: Int = 8 * (3 + 1); echo(n - 2); }",
+            &rabbit_semantics::Policy::default(),
+        ).unwrap();
+        assert!(graph.values.len() >= 6);
+        assert_eq!(evaluate_graph(&graph).unwrap(), vec!["30"]);
     }
 }

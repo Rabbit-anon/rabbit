@@ -18,6 +18,8 @@ impl Ownership {
     fn join(self, other: Self) -> Self {
         if self == other { self } else { Self::MaybeMoved }
     }
+
+
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -442,4 +444,178 @@ mod tests {
         assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code,
             "IncompatibleRegionStateAtJoin");
     }
+    fn abstract_binding(ownership: Ownership) -> AbstractState {
+        let mut state = AbstractState::default();
+        state.bindings.insert("resource".into(), Binding {
+            kind: ValueKind::Resource,
+            ownership,
+            definitely_defined: true,
+            region: None,
+            definition_site: (7, 0),
+        });
+        state
+    }
+
+    fn represented_ownership(value: Ownership) -> Vec<Ownership> {
+        match value {
+            Ownership::Available => vec![Ownership::Available],
+            Ownership::Moved => vec![Ownership::Moved],
+            Ownership::MaybeMoved => vec![Ownership::Available, Ownership::Moved],
+        }
+    }
+
+    #[test]
+    fn ownership_join_is_idempotent_commutative_and_associative() {
+        let values = [Ownership::Available, Ownership::Moved, Ownership::MaybeMoved];
+        for a in values {
+            assert_eq!(a.join(a), a);
+            for b in values {
+                assert_eq!(a.join(b), b.join(a));
+                for c in values {
+                    assert_eq!(a.join(b).join(c), a.join(b.join(c)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ownership_join_overapproximates_both_concrete_inputs() {
+        let values = [Ownership::Available, Ownership::Moved, Ownership::MaybeMoved];
+        for a in values {
+            for b in values {
+                let joined = a.join(b);
+                let represented = represented_ownership(joined);
+                for concrete in represented_ownership(a).into_iter().chain(represented_ownership(b)) {
+                    assert!(represented.contains(&concrete));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn certainty_join_obeys_lattice_laws() {
+        let values = [Certainty::Must, Certainty::May];
+        for a in values {
+            assert_eq!(a.join(a), a);
+            for b in values {
+                assert_eq!(a.join(b), b.join(a));
+                for c in values {
+                    assert_eq!(a.join(b).join(c), a.join(b.join(c)));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compatible_abstract_state_join_is_associative() {
+        let mut available = abstract_binding(Ownership::Available);
+        let mut moved = abstract_binding(Ownership::Moved);
+        let maybe = abstract_binding(Ownership::MaybeMoved);
+        available.borrows.insert("shared".into(), Borrow {
+            owner: "resource".into(), kind: BorrowKind::Shared,
+            certainty: Certainty::Must, creation_site: (8, 0),
+        });
+        moved.borrows.insert("shared".into(), Borrow {
+            owner: "resource".into(), kind: BorrowKind::Shared,
+            certainty: Certainty::Must, creation_site: (8, 0),
+        });
+        let left = available.join(&moved, 9).unwrap().join(&maybe, 9).unwrap();
+        let right = available.join(&moved.join(&maybe, 9).unwrap(), 9).unwrap();
+        assert_eq!(left, right);
+        assert_eq!(left.bindings["resource"].ownership, Ownership::MaybeMoved);
+    }
+
+    #[test]
+    fn join_with_missing_binding_marks_it_possibly_undefined() {
+        let present = abstract_binding(Ownership::Available);
+        let absent = AbstractState::default();
+        let joined = present.join(&absent, 10).unwrap();
+        assert!(!joined.bindings["resource"].definitely_defined);
+    }
+
+    #[test]
+    fn join_with_missing_borrow_marks_it_maybe_active() {
+        let mut active = AbstractState::default();
+        active.borrows.insert("loan".into(), Borrow {
+            owner: "resource".into(), kind: BorrowKind::Shared,
+            certainty: Certainty::Must, creation_site: (2, 0),
+        });
+        let joined = active.join(&AbstractState::default(), 11).unwrap();
+        assert_eq!(joined.borrows["loan"].certainty, Certainty::May);
+    }
+
+
+    #[test]
+    fn branch_local_move_is_rejected_after_join() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, vec![Instruction::Declare {
+                    name: "file".into(), kind: ValueKind::Resource, region: None,
+                }], Terminator::Branch { then_target: 1, else_target: 2 }),
+                block(1, vec![Instruction::Move { from: "file".into(), to: "owned".into() }],
+                    Terminator::Jump { target: 3 }),
+                block(2, vec![], Terminator::Jump { target: 3 }),
+                block(3, vec![Instruction::Use { name: "file".into() }], Terminator::Return),
+            ],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code, "PossiblyMoved");
+    }
+
+    #[test]
+    fn branch_local_definition_is_not_visible_after_join() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, vec![], Terminator::Branch { then_target: 1, else_target: 2 }),
+                block(1, vec![Instruction::Declare {
+                    name: "maybe".into(), kind: ValueKind::Copy, region: None,
+                }], Terminator::Jump { target: 3 }),
+                block(2, vec![], Terminator::Jump { target: 3 }),
+                block(3, vec![Instruction::Use { name: "maybe".into() }], Terminator::Return),
+            ],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code, "PossiblyUndefinedName");
+    }
+
+    #[test]
+    fn conditional_borrow_cannot_be_unconditionally_ended() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, vec![Instruction::Declare {
+                    name: "value".into(), kind: ValueKind::Identity, region: None,
+                }], Terminator::Branch { then_target: 1, else_target: 2 }),
+                block(1, vec![Instruction::Borrow {
+                    name: "value".into(), borrow_id: "loan".into(), kind: BorrowKind::Shared,
+                }], Terminator::Jump { target: 3 }),
+                block(2, vec![], Terminator::Jump { target: 3 }),
+                block(3, vec![Instruction::EndBorrow { borrow_id: "loan".into() }],
+                    Terminator::Return),
+            ],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code,
+            "BorrowNotDefinitelyActive");
+    }
+
+    #[test]
+    fn unended_borrow_on_a_loop_back_edge_is_rejected() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, vec![Instruction::Declare {
+                    name: "value".into(), kind: ValueKind::Identity, region: None,
+                }], Terminator::Jump { target: 1 }),
+                block(1, vec![], Terminator::Branch { then_target: 2, else_target: 3 }),
+                block(2, vec![Instruction::Borrow {
+                    name: "value".into(), borrow_id: "loop-loan".into(), kind: BorrowKind::Shared,
+                }], Terminator::Jump { target: 1 }),
+                block(3, vec![], Terminator::Return),
+            ],
+        };
+        let error = check_dataflow(&graph, &Policy::default()).unwrap_err();
+        assert!(matches!(error.code, "DuplicateBorrowId" | "BorrowNotEnded"));
+    }
+
+
 }
