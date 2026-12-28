@@ -135,9 +135,6 @@ impl TypedSemanticGraph {
                     }
                 }
                 TypedValueKind::Phi { incoming } => {
-                    if incoming.len() < 2 {
-                        return Err(ValueGraphError::PhiNeedsMultipleInputs(value.id));
-                    }
                     let mut incoming_blocks = BTreeSet::new();
                     for (predecessor, operand) in incoming {
                         if !incoming_blocks.insert(*predecessor) {
@@ -164,6 +161,9 @@ impl TypedSemanticGraph {
                     }
                     if incoming_blocks != predecessors.get(&value.defining_block).cloned().unwrap_or_default() {
                         return Err(ValueGraphError::IncompletePhi { value: value.id });
+                    }
+                    if incoming.len() < 2 {
+                        return Err(ValueGraphError::PhiNeedsMultipleInputs(value.id));
                     }
                 }
             }
