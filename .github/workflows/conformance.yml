@@ -1,0 +1,15 @@
+name: RABBIT Genesis conformance
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  genesis-conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run workspace tests and Genesis 0 conformance suite
+        run: cargo test --workspace
