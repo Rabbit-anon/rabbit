@@ -13,7 +13,7 @@ Rust is the temporary host implementation. RABBIT's rules—not Rust's borrow ch
 - Immutable `Copy` values are duplicable and cannot be moved.
 - `Identity` and `Resource` values have one owning place. Move invalidates the source and creates one destination.
 - Resources must be explicitly released before their region exits. Release is valid exactly once and only without active borrows.
-- Multiple shared borrows may coexist; an exclusive borrow conflicts with every other borrow.
+- Multiple shared borrows may coexist; an exclusive borrow conflicts with every other borrow and cannot be taken on an immutable `Copy` place.
 - Reads are allowed during shared borrows, but not exclusive borrows. Writes, moves and release are rejected during any borrow.
 - Borrows must end before the borrow region or owner region exits and before program completion.
 - Reborrowing, field-sensitive borrowing, variance, pinning and suspension/task operations are not modeled.
