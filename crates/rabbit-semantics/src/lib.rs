@@ -55,6 +55,8 @@ pub struct Policy {
     pub declared_effects: BTreeSet<String>,
     /// Capabilities granted by the execution environment.
     pub granted_capabilities: BTreeSet<String>,
+    /// Environment policy mapping each effect to the capability required to invoke it.
+    pub effect_capabilities: BTreeMap<String, String>,
 }
 
 impl Policy {
@@ -65,6 +67,11 @@ impl Policy {
 
     pub fn with_capabilities(mut self, capabilities: &[&str]) -> Self {
         self.granted_capabilities.extend(capabilities.iter().map(|v| (*v).to_owned()));
+        self
+    }
+
+    pub fn authorize_effect(mut self, effect: &str, capability: &str) -> Self {
+        self.effect_capabilities.insert(effect.to_owned(), capability.to_owned());
         self
     }
 }
@@ -244,8 +251,14 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 if !policy.declared_effects.contains(effect) {
                     return Err(fail("UndeclaredEffect", format!("effect '{effect}' is not declared by the contract")));
                 }
-                if !policy.granted_capabilities.contains(capability) {
-                    return Err(fail("CapabilityDenied", format!("capability '{capability}' was not granted")));
+                let required = policy.effect_capabilities.get(effect).ok_or_else(|| {
+                    fail("EffectCapabilityUnmapped", format!("effect '{effect}' has no capability mapping in the environment policy"))
+                })?;
+                if required != capability {
+                    return Err(fail("CapabilityMismatch", format!("effect '{effect}' requires capability '{required}', not '{capability}'")));
+                }
+                if !policy.granted_capabilities.contains(required) {
+                    return Err(fail("CapabilityDenied", format!("capability '{required}' was not granted")));
                 }
             }
         }
@@ -341,13 +354,17 @@ mod tests {
         let undeclared = program(vec![Instruction::Perform {
             effect: "fs.read".into(), capability: "filesystem.read".into(),
         }]);
-        let policy = Policy::default().with_capabilities(&["filesystem.read"]);
+        let policy = Policy::default()
+            .with_capabilities(&["filesystem.read"])
+            .authorize_effect("fs.read", "filesystem.read");
         assert_eq!(check(&undeclared, &policy).unwrap_err().code, "UndeclaredEffect");
 
         let missing = program(vec![Instruction::Perform {
             effect: "fs.read".into(), capability: "filesystem.read".into(),
         }]);
-        let policy = Policy::default().with_effects(&["fs.read"]);
+        let policy = Policy::default()
+            .with_effects(&["fs.read"])
+            .authorize_effect("fs.read", "filesystem.read");
         assert_eq!(check(&missing, &policy).unwrap_err().code, "CapabilityDenied");
     }
 
@@ -358,7 +375,8 @@ mod tests {
         }]);
         let policy = Policy::default()
             .with_effects(&["fs.read"])
-            .with_capabilities(&["filesystem.read"]);
+            .with_capabilities(&["filesystem.read"])
+            .authorize_effect("fs.read", "filesystem.read");
         assert_eq!(check(&p, &policy), Ok(()));
     }
 
