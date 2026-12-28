@@ -30,7 +30,7 @@ For borrow liveness, the concrete state is active or inactive. The abstract doma
 
 An abstract binding also carries its value kind, region identity, and static definition site. Those fields are not joined by guessing: if incoming paths disagree about kind, region, or definition identity, the join reports an incompatible-state diagnostic. This is a deliberate conservative rejection, not a complete lattice element for arbitrary programs.
 
-The borrow map similarly retains owner, kind, and static creation site. Different borrow identities cannot be merged by name alone. Region and lexical scope stacks are exact: unequal stacks are rejected.
+The borrow map similarly retains owner, kind, and static creation site. Different borrow identities cannot be merged by name alone. Region and lexical scope stacks are exact: unequal stacks are rejected. Region-to-scope ownership must also agree at joins. A region cannot outlive its creating scope, although an outer region may remain active while an inner scope exits.
 
 ## 2. Abstract state and join
 
@@ -38,7 +38,8 @@ An abstract state is the product of:
 - a finite map from source binding names to abstract binding facts;
 - a finite map from borrow IDs to abstract borrow facts;
 - an exact stack of active region identities;
-- an exact stack of active lexical scope identities.
+- an exact stack of active lexical scope identities;
+- a mapping from each active region to the scope that created it.
 
 For a binding present on both incoming edges, join combines ownership and definition certainty and requires the identity metadata to match. A binding present on only one edge is retained with definitely_defined = false. A borrow present on only one edge is retained with certainty = May.
 
@@ -71,7 +72,7 @@ All CFG edges are considered feasible. The analysis does not use branch predicat
 
 The compiler IR assigns a unique ValueId to every typed value definition. Integer constants, binding reads, and binary operations are explicit value definitions. Phi is an explicit merge node carrying (predecessor block, incoming ValueId) pairs. Typed statements refer to values by ID, and typed semantic operations retain input/output value references alongside the checker instruction.
 
-Each compiled Genesis function is now wrapped in an explicit lexical scope. Scope entry/exit are semantic IR instructions, not new source syntax. Scope exit removes local bindings, rejects borrows that cross the scope boundary, and conservatively rejects live Resource values until runtime cleanup exists. A loop-body scope can therefore reset local names on each back-edge. The current Genesis source grammar lowers to one block and therefore emits no phi nodes. Explicit phi values are tested with multi-block typed graphs. The validator checks unique IDs, existing blocks, typed operands, direct predecessor membership, exactly one phi input per predecessor, and that each phi input is defined in its stated predecessor. Ordinary same-block operands must be defined earlier. Full dominance-frontier construction, cross-block dominance, and source-to-SSA lowering remain unimplemented; this is an initial SSA value graph, not a complete optimizer-grade SSA implementation.
+Each compiled Genesis function is now wrapped in an explicit lexical scope. Scope entry/exit are semantic IR instructions, not new source syntax. Scope exit removes local bindings, rejects borrows and regions that cross the scope boundary, and conservatively rejects live Resource values until runtime cleanup exists. A loop-body scope can therefore reset local names on each back-edge. The current Genesis source grammar lowers to one block and therefore emits no phi nodes. Explicit phi values are tested with multi-block typed graphs. The validator checks unique IDs, existing blocks, typed operands, direct predecessor membership, exactly one phi input per predecessor, and that each phi input is defined in its stated predecessor. Ordinary same-block operands must be defined earlier. Full dominance-frontier construction, cross-block dominance, and source-to-SSA lowering remain unimplemented; this is an initial SSA value graph, not a complete optimizer-grade SSA implementation.
 
 ## 6. Evaluator integration
 
@@ -87,4 +88,4 @@ The test suite must cover:
 - malformed SSA IDs, missing operands, type mismatches, and invalid phi inputs;
 - evaluator output and diagnostics against the versioned Genesis 0 conformance fixture.
 
-The finite-domain tests are exhaustive for the modeled scalar lattices. Scope tests cover loop-local redeclaration, out-of-scope access, borrow escape, resource abandonment, and mismatched scope joins. CFG tests are selected regression cases, not exhaustive over all graphs. No formal theorem prover, refinement proof, native backend, or runtime memory-safety proof is claimed.
+The finite-domain tests are exhaustive for the modeled scalar lattices. Scope tests cover loop-local redeclaration, out-of-scope access, borrow escape, region escape, resource abandonment, and mismatched scope joins. CFG tests are selected regression cases, not exhaustive over all graphs. No formal theorem prover, refinement proof, native backend, or runtime memory-safety proof is claimed.
