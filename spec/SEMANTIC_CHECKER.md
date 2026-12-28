@@ -30,7 +30,7 @@ This is a conservative abstract interpretation, not an executable proof of full 
 
 `compiler::compile_source` parses the existing Genesis grammar and lowers it into `TypedSemanticGraph`. The graph has unique `ValueId` definitions for integer constants, binding reads, and binary operations; typed statements refer to those values, and semantic operations retain their value inputs/outputs. The IR also defines explicit `Phi` merge values with predecessor/value pairs and validates IDs, references, and type agreement. `compile_and_check` sends the graph's CFG projection directly to `check_dataflow`.
 
-The current parser supports only a single function with integer bindings, integer expressions, and output. Consequently, parsed source currently produces a one-block graph and does not emit phi values. Explicit phi nodes are currently exercised through direct typed-graph construction; full CFG predecessor/dominance validation and source-to-SSA lowering are not yet implemented. Multi-block and loop behavior is exercised by direct typed-CFG construction; no branch or loop syntax has been introduced.
+The current parser supports only a single function with integer bindings, integer expressions, and output. Consequently, parsed source currently produces a one-block graph and does not emit phi values. Explicit phi nodes are currently exercised through direct typed-graph construction; full cross-block dominance analysis and source-to-SSA lowering are not yet implemented. The current validator checks direct predecessor membership, complete phi inputs, and that each phi input is defined in its predecessor. Multi-block and loop behavior is exercised by direct typed-CFG construction; no branch or loop syntax has been introduced.
 
 ## Explicit limitations
 
