@@ -347,6 +347,29 @@ mod tests {
         assert_eq!(run("genesis 1; sprout main() { if true { seed local: Int = 4; echo(local); } echo(local); }").unwrap_err().code, "UndefinedName");
     }
 
+
+    #[test]
+    fn supports_all_integer_comparison_operators() {
+        let source = "genesis 1; sprout main() {
+            if 2 == 2 { echo(1); }
+            if 2 != 2 { echo(0); } else { echo(2); }
+            if 2 <= 2 { echo(3); }
+            if 2 >= 2 { echo(4); }
+            if 3 > 2 { echo(5); }
+            if 1 < 2 { echo(6); }
+        }";
+        assert_eq!(run(source).unwrap(), vec!["1", "2", "3", "4", "5", "6"]);
+    }
+
+    #[test]
+    fn loop_variable_shadowing_does_not_mutate_outer_binding() {
+        assert_eq!(run("genesis 1; sprout main() {
+            seed index: Int = 9;
+            for index in 0..2 { echo(index); }
+            echo(index);
+        }").unwrap(), vec!["0", "1", "9"]);
+    }
+
     #[test]
     fn rejects_integer_as_if_condition() {
         let error = run("genesis 1; sprout main() { if 1 { echo(1); } }").unwrap_err();
