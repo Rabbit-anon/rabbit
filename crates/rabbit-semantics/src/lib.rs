@@ -27,6 +27,8 @@ pub enum BorrowKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Instruction {
+    EnterScope { name: String },
+    ExitScope { name: String },
     EnterRegion { name: String },
     ExitRegion { name: String },
     Declare { name: String, kind: ValueKind, region: Option<String> },
@@ -86,6 +88,7 @@ pub struct Diagnostic {
 #[derive(Debug, Clone)]
 struct Binding {
     kind: ValueKind,
+    scope: Option<String>,
     ownership: Ownership,
     region: Option<String>,
     shared_borrows: BTreeSet<String>,
@@ -93,9 +96,10 @@ struct Binding {
 }
 
 impl Binding {
-    fn new(kind: ValueKind, region: Option<String>) -> Self {
+    fn new(kind: ValueKind, region: Option<String>, scope: Option<String>) -> Self {
         Self {
             kind,
+            scope,
             ownership: Ownership::Available,
             region,
             shared_borrows: BTreeSet::new(),
@@ -112,6 +116,8 @@ impl Binding {
 struct State {
     bindings: BTreeMap<String, Binding>,
     borrows: BTreeMap<String, String>,
+    borrow_scopes: BTreeMap<String, Option<String>>,
+    scopes: Vec<String>,
     regions: Vec<String>,
 }
 
@@ -130,6 +136,27 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
         };
 
         match instruction {
+            Instruction::EnterScope { name } => {
+                if state.scopes.iter().any(|active| active == name) {
+                    return Err(fail("DuplicateScope", format!("scope '{name}' is already active")));
+                }
+                state.scopes.push(name.clone());
+            }
+            Instruction::ExitScope { name } => {
+                if state.scopes.last() != Some(name) {
+                    return Err(fail("ScopeNesting", format!("scope '{name}' is not the innermost active scope")));
+                }
+                if state.borrow_scopes.values().any(|scope| scope.as_deref() == Some(name)) ||
+                    state.bindings.values().any(|binding| binding.scope.as_deref() == Some(name) && binding.is_borrowed()) {
+                    return Err(fail("ScopeHasLiveBorrow", format!("scope '{name}' contains a live borrow")));
+                }
+                if state.bindings.values().any(|binding| binding.scope.as_deref() == Some(name) &&
+                    binding.kind == ValueKind::Resource && binding.ownership == Ownership::Available) {
+                    return Err(fail("LiveResourceAtScopeExit", format!("scope '{name}' contains an owned resource that was not transferred or released")));
+                }
+                state.bindings.retain(|_, binding| binding.scope.as_deref() != Some(name));
+                state.scopes.pop();
+            }
             Instruction::EnterRegion { name } => {
                 if state.regions.iter().any(|active| active == name) {
                     return Err(fail("DuplicateRegion", format!("region '{name}' is already active")));
@@ -156,7 +183,7 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                         return Err(fail("InactiveRegion", format!("region '{region_name}' is not active")));
                     }
                 }
-                state.bindings.insert(name.clone(), Binding::new(*kind, region.clone()));
+                state.bindings.insert(name.clone(), Binding::new(*kind, region.clone(), state.scopes.last().cloned()));
             }
             Instruction::Use { name } => {
                 let binding = state.bindings.get(name).ok_or_else(|| {
@@ -188,7 +215,7 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 if binding.is_borrowed() {
                     return Err(fail("MoveWhileBorrowed", format!("binding '{from}' cannot move while borrowed")));
                 }
-                let transferred = Binding::new(binding.kind, binding.region.clone());
+                let transferred = Binding::new(binding.kind, binding.region.clone(), state.scopes.last().cloned());
                 if binding.kind != ValueKind::Copy {
                     binding.ownership = Ownership::Moved;
                 }
@@ -222,11 +249,13 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                     }
                 }
                 state.borrows.insert(borrow_id.clone(), name.clone());
+                state.borrow_scopes.insert(borrow_id.clone(), state.scopes.last().cloned());
             }
             Instruction::EndBorrow { borrow_id } => {
                 let name = state.borrows.remove(borrow_id).ok_or_else(|| {
                     fail("UnknownBorrow", format!("borrow id '{borrow_id}' is not active"))
                 })?;
+                state.borrow_scopes.remove(borrow_id);
                 let binding = state.bindings.get_mut(&name).expect("borrow owner must exist");
                 if binding.exclusive_borrow.as_deref() == Some(borrow_id.as_str()) {
                     binding.exclusive_borrow = None;
@@ -253,7 +282,7 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 if binding.kind != ValueKind::Copy {
                     return Err(fail("RegionEscape", format!("non-Copy value '{from}' cannot be copied out of region '{region_name}'")));
                 }
-                state.bindings.insert(to.clone(), Binding::new(ValueKind::Copy, None));
+                state.bindings.insert(to.clone(), Binding::new(ValueKind::Copy, None, state.scopes.last().cloned()));
             }
             Instruction::Perform { effect, capability } => {
                 if !policy.declared_effects.contains(effect) {
@@ -272,6 +301,13 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
         }
     }
 
+    if let Some(scope) = state.scopes.last() {
+        return Err(Diagnostic {
+            code: "ScopeNotExited",
+            instruction_index: program.instructions.len(),
+            message: format!("scope '{scope}' remains active at end of program"),
+        });
+    }
     if let Some((borrow_id, name)) = state.borrows.iter().next() {
         return Err(Diagnostic {
             code: "BorrowNotEnded",
