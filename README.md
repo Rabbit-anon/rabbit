@@ -1,61 +1,62 @@
 # RABBIT
 
-**RABBIT** is an experimental general-purpose programming language project exploring a hybrid of explicit programming and contract-driven intent computation.
+**RABBIT** is an independent, experimental general-purpose programming language and computational system. Its identity is defined by its own semantics, execution model, type/effect rules, safety guarantees, and developer-facing behavior—not by the language used to bootstrap its compiler.
 
-This repository is the implementation home of RABBIT. It is not a language wrapper, prompt collection, or claim that a new paradigm has already been proven.
+RABBIT explores a hybrid of explicit programming and typed, contract-constrained intent computation. This is a research direction, not a claim that a new paradigm or algorithm has already been proven.
 
 ## Project status
 
 **Genesis / research prototype — not production-ready.**
 
-The repository is initially being built around four deliverables:
+The current executable artifact is a small Rust-based lexer/parser experiment. Rust is temporary implementation infrastructure: it is not required by RABBIT programs and does not define RABBIT's syntax, type system, memory model, runtime, compiler architecture, or long-term implementation language.
 
-1. A precise language definition: grammar, types, effects, evaluation rules, and error semantics.
-2. An executable reference implementation: lexer, parser, semantic checks, and deterministic interpreter.
-3. A compiler path: typed intermediate representations and a native code-generation backend, introduced only after the semantics are stable.
-4. Experimental research: measurable hypotheses, baseline comparisons, reproducible benchmarks, and documented negative results.
+The project is working toward:
 
-Features are considered implemented only when source code and tests demonstrate them.
+1. A precise, versioned language definition.
+2. An executable reference implementation with diagnostics, semantic checks, and a deterministic interpreter.
+3. A language-owned, target-independent execution representation.
+4. Verified compiler backends and a permissioned runtime.
+5. A staged self-hosting compiler, once the language is capable of expressing and validating its own compiler.
+6. Experimental research with prior-art review, falsifiable hypotheses, reproducible measurements, and published negative results.
+
+Features are implemented only when source code and tests demonstrate them. A design document is not an implementation.
 
 ## Design commitments
 
-- **Hybrid execution:** ordinary explicit code remains predictable; intent computation is expressed through typed contracts and bounded plans.
-- **Balanced optimization:** performance, memory, energy, and reliability are treated as a multi-objective problem. Correctness and safety are hard constraints, not weights to trade away.
+- **Independent identity:** RABBIT's specification is the authority. Bootstrap language and backend choices are replaceable implementation decisions.
+- **Hybrid execution:** explicit computation remains predictable; intent computation is bounded by typed contracts, constraints, permissions, and verification obligations.
+- **Balanced optimization:** latency, memory, energy, and reliability are considered together. Correctness and safety are hard constraints.
 - **Strict safety:** effects and authority are explicit. External I/O, process execution, filesystem writes, network access, and model/tool invocation require declared capabilities.
-- **Deterministic core:** the language's core semantics must be testable without network services or an AI provider.
-- **Vendor neutrality:** model providers and cloud platforms are optional adapters, never language-runtime requirements.
-- **Evidence before novelty claims:** proposed algorithms must be compared with prior art and strong baselines before being described as original contributions.
+- **Deterministic core:** the language core must be testable offline without hosted services or AI providers.
+- **Vendor neutrality:** model providers and cloud platforms are optional adapters.
+- **Evidence before novelty:** new names do not establish originality. Research claims require prior-art review and reproducible evidence.
 
-## Initial implementation sequence
+## Architecture documents
 
-1. Freeze a minimal, testable core language specification.
-2. Implement lexer, parser, AST, diagnostics, and a small interpreter.
-3. Add static type checking and explicit effect/capability checking.
-4. Define typed HIR and MIR with semantic-preservation invariants.
-5. Prototype hybrid plan synthesis behind an experimental boundary.
-6. Add native compilation and then a WebAssembly target.
-7. Develop AI/agent capabilities as a permissioned standard library and runtime subsystem.
+- [Independence Charter](spec/INDEPENDENCE_CHARTER.md) — identity, design authority, implementation independence, and quality gates.
+- [Execution Model](spec/EXECUTION_MODEL.md) — proposed language-owned execution pipeline, explicit/intent modes, and safety invariants.
+- [Core Language Draft](spec/CORE_LANGUAGE.md) — current narrow syntax and semantic experiment.
+- [Research Hypotheses](research/HYPOTHESES.md) — falsifiable research directions, not established results.
 
 ## Repository layout
 
-The implementation is being organized into:
-
-- `spec/` — normative language and semantics documents.
+- `spec/` — normative and proposed language/semantics documents.
 - `research/` — hypotheses, prior-art notes, algorithm proposals, and experiment protocols.
-- `crates/` — compiler, runtime, and command-line implementation.
-- `tests/` — conformance and regression suites.
+- `crates/` — current bootstrap implementation.
+- `tests/` — conformance and regression suites as they are introduced.
 - `benchmarks/` — reproducible performance and resource experiments.
 
-## Non-goals for the Genesis phase
+## Genesis non-goals
 
-- Claiming RABBIT is faster than Rust, C++, Go, or other established languages without benchmark evidence.
-- Treating natural-language prompts as executable code without typed contracts and validation.
-- Hiding nondeterministic behavior behind apparently deterministic syntax.
-- Requiring cloud accounts, proprietary model APIs, or network access to compile and run core programs.
-- Shipping an unverified compiler or unsafe runtime as production-ready.
+- Defining RABBIT as a competitor or clone of another language.
+- Rejecting established techniques merely to appear novel.
+- Claiming universal superiority, speed, or safety without evidence.
+- Treating natural-language prompts as executable code without typed contracts and explicit authority.
+- Requiring cloud accounts, proprietary model APIs, or network access to compile and run the deterministic core.
+- Shipping an unverified compiler or runtime as production-ready.
 
-## Contributing and status
+## Engineering policy
 
-The formal specification is authoritative over implementation behavior. If code and specification disagree, the discrepancy must be recorded and resolved with tests. Experimental features must be clearly marked and must not silently become stable language guarantees.
+The versioned specification and conformance tests define expected behavior. If implementation and specification disagree, record and resolve the discrepancy. Experimental features must remain clearly marked until their relevant specification, safety, and conformance gates are met.
 
-See the files under `spec/` and `research/` as they are added for the evolving Genesis design.
+See [CONTRIBUTING.md](CONTRIBUTING.md) when available; repository workflow documentation is still being established.
