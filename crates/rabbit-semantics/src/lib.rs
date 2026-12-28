@@ -381,6 +381,29 @@ mod tests {
     }
 
     #[test]
+    fn rejects_access_after_region_exit() {
+        let p = program(vec![
+            Instruction::EnterRegion { name: "temp".into() },
+            Instruction::Declare { name: "local".into(), kind: ValueKind::Copy, region: Some("temp".into()) },
+            Instruction::ExitRegion { name: "temp".into() },
+            Instruction::Use { name: "local".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "RegionExpired");
+    }
+
+    #[test]
+    fn rejects_effect_capability_mismatch() {
+        let p = program(vec![Instruction::Perform {
+            effect: "fs.read".into(), capability: "network.connect".into(),
+        }]);
+        let policy = Policy::default()
+            .with_effects(&["fs.read"])
+            .with_capabilities(&["network.connect"])
+            .authorize_effect("fs.read", "filesystem.read");
+        assert_eq!(check(&p, &policy).unwrap_err().code, "CapabilityMismatch");
+    }
+
+    #[test]
     fn rejects_region_escape_for_resource_even_if_copy_out_would_be_requested() {
         let p = program(vec![
             Instruction::EnterRegion { name: "arena".into() },
