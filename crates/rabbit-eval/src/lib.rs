@@ -328,7 +328,7 @@ mod tests {
                 op: rabbit_semantics::compiler::BinaryOp::Divide, left: ValueId(1), right: ValueId(2),
             }),
             test_value(4, 3, TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(3))] }),
-        ], vec![TypedStatement::Output { value: ValueId(4) }]);
+        ], vec![TypedStatement::Output { block: 3, value: ValueId(4) }]);
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["11"]);
     }
 
@@ -336,7 +336,7 @@ mod tests {
     fn executes_nested_branch_phi_using_the_immediate_predecessor() {
         use rabbit_semantics::cfg::Terminator;
         let graph = test_graph(0, vec![
-            test_block(0, Terminator::Branch { then_target: 1, else_target: 2 }),
+            test_branch_block(0, ValueId(10), 1, 2),
             test_branch_block(1, ValueId(11), 3, 4),
             test_block(2, Terminator::Jump { target: 5 }),
             test_block(3, Terminator::Jump { target: 5 }),
@@ -351,7 +351,7 @@ mod tests {
             test_value(3, 5, TypedValueKind::Phi {
                 incoming: vec![(2, ValueId(0)), (3, ValueId(1)), (4, ValueId(2))],
             }),
-        ], vec![TypedStatement::Output { value: ValueId(3) }]);
+        ], vec![TypedStatement::Output { block: 5, value: ValueId(3) }]);
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["40"]);
     }
 
@@ -371,7 +371,7 @@ mod tests {
                 op: rabbit_semantics::compiler::BinaryOp::Subtract, left: ValueId(1), right: ValueId(2),
             }),
             test_value(4, 3, TypedValueKind::ReadBinding { name: "result".into(), source: ValueId(1) }),
-        ], vec![TypedStatement::Output { value: ValueId(4) }]);
+        ], vec![TypedStatement::Output { block: 3, value: ValueId(4) }]);
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["0"]);
     }
 
