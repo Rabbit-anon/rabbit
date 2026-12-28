@@ -25,7 +25,7 @@ pub enum SemanticType { Int }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypedValueKind {
     Integer(i64),
-    ReadBinding(String),
+    ReadBinding { name: String, source: ValueId },
     Binary { op: BinaryOp, left: ValueId, right: ValueId },
     /// Explicit control-flow merge. Each predecessor contributes exactly one value.
     Phi { incoming: Vec<(u32, ValueId)> },
@@ -112,7 +112,15 @@ impl TypedSemanticGraph {
 
         for (index, value) in self.values.iter().enumerate() {
             match &value.kind {
-                TypedValueKind::Integer(_) | TypedValueKind::ReadBinding(_) => {}
+                TypedValueKind::Integer(_) => {},
+                TypedValueKind::ReadBinding { source, .. } => {
+                    let Some(definition_index) = definitions.get(source).copied() else {
+                        return Err(ValueGraphError::UnknownValue { value: value.id, operand: *source });
+                    };
+                    if definition_index >= index || self.values[definition_index].ty != value.ty {
+                        return Err(ValueGraphError::NonDominatingValue { value: value.id, operand: *source });
+                    }
+                }
                 TypedValueKind::Binary { left, right, .. } => {
                     for operand in [*left, *right] {
                         let Some(definition_index) = definitions.get(&operand).copied() else {
@@ -127,6 +135,9 @@ impl TypedSemanticGraph {
                     }
                 }
                 TypedValueKind::Phi { incoming } => {
+                    if incoming.len() < 2 {
+                        return Err(ValueGraphError::PhiNeedsMultipleInputs(value.id));
+                    }
                     let mut incoming_blocks = BTreeSet::new();
                     for (predecessor, operand) in incoming {
                         if !incoming_blocks.insert(*predecessor) {
@@ -215,6 +226,7 @@ struct Compiler {
     next_node: u32,
     next_value: u32,
     value_types: BTreeMap<String, SemanticType>,
+    binding_values: BTreeMap<String, ValueId>,
     operations: Vec<TypedOperation>,
     values: Vec<TypedValue>,
     statements: Vec<TypedStatement>,
@@ -240,7 +252,9 @@ impl Compiler {
             Expr::Name(name) => {
                 let ty = self.value_types.get(name).copied()
                     .ok_or_else(|| CompileError::UndefinedName(name.clone()))?;
-                let id = self.define_value(ty, TypedValueKind::ReadBinding(name.clone()));
+                let source = self.binding_values.get(name).copied()
+                    .ok_or_else(|| CompileError::UndefinedName(name.clone()))?;
+                let id = self.define_value(ty, TypedValueKind::ReadBinding { name: name.clone(), source });
                 self.emit(Instruction::Use { name: name.clone() }, Vec::new(), Some(id));
                 Ok(id)
             }
@@ -269,7 +283,7 @@ pub fn compile_source(source: &str) -> Result<TypedSemanticGraph, CompileError> 
 fn lower_parsed(program: &ParsedProgram) -> Result<TypedSemanticGraph, CompileError> {
     let mut compiler = Compiler {
         next_node: 0, next_value: 0, value_types: BTreeMap::new(),
-        operations: Vec::new(), values: Vec::new(), statements: Vec::new(),
+        binding_values: BTreeMap::new(), operations: Vec::new(), values: Vec::new(), statements: Vec::new(),
     };
 
     for statement in &program.statements {
@@ -281,6 +295,7 @@ fn lower_parsed(program: &ParsedProgram) -> Result<TypedSemanticGraph, CompileEr
                     name: name.clone(), kind: ValueKind::Copy, region: None,
                 }, vec![value_id], None);
                 compiler.value_types.insert(name.clone(), ty);
+                compiler.binding_values.insert(name.clone(), value_id);
                 compiler.statements.push(TypedStatement::Binding { name: name.clone(), value: value_id });
             }
             Statement::Output(value) => {
