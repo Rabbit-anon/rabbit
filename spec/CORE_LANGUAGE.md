@@ -4,6 +4,8 @@
 
 ## 1. Design boundary
 
+RABBIT's semantics are independent of its bootstrap implementation. The current Rust parser is a temporary implementation artifact; Rust does not define the source language, type system, memory model, execution representation, or runtime. See the [Independence Charter](INDEPENDENCE_CHARTER.md) and [Execution Model](EXECUTION_MODEL.md).
+
 RABBIT has two distinct computation modes:
 
 - **Explicit computation**: the programmer specifies operations and control flow. Its semantics must be deterministic unless a construct explicitly declares an effect.
