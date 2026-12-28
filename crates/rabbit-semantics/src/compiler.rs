@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use rabbit_syntax::{parse, Expr, ParseError, Program as ParsedProgram, Statement};
+use rabbit_syntax::{parse, BinaryOp, Expr, ParseError, Program as ParsedProgram, Statement};
 
 use crate::cfg::{BasicBlock, ControlFlowGraph, Terminator};
 use crate::{Instruction, Policy, ValueKind};
@@ -19,6 +19,20 @@ pub struct SemanticNodeId(pub u32);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SemanticType {
     Int,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypedExpressionKind {
+    Integer(i64),
+    Name(String),
+    Binary { op: BinaryOp, left: Box<TypedExpression>, right: Box<TypedExpression> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypedExpression {
+    pub id: SemanticNodeId,
+    pub ty: SemanticType,
+    pub kind: TypedExpressionKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +55,7 @@ pub struct TypedSemanticGraph {
     pub function_name: String,
     pub entry: u32,
     pub blocks: Vec<TypedBasicBlock>,
+    pub expressions: Vec<TypedExpression>,
     pub value_types: BTreeMap<String, SemanticType>,
 }
 
@@ -69,6 +84,7 @@ struct Compiler {
     next_node: u32,
     value_types: BTreeMap<String, SemanticType>,
     operations: Vec<TypedOperation>,
+    expressions: Vec<TypedExpression>,
 }
 
 impl Compiler {
@@ -78,24 +94,29 @@ impl Compiler {
         self.operations.push(TypedOperation { id, operation, result_type });
     }
 
-    fn expression(&mut self, expression: &Expr) -> Result<SemanticType, CompileError> {
-        match expression {
-            Expr::Integer(_) => Ok(SemanticType::Int),
+    fn expression(&mut self, expression: &Expr) -> Result<TypedExpression, CompileError> {
+        let (ty, kind) = match expression {
+            Expr::Integer(value) => (SemanticType::Int, TypedExpressionKind::Integer(*value)),
             Expr::Name(name) => {
                 let ty = self.value_types.get(name).copied()
                     .ok_or_else(|| CompileError::UndefinedName(name.clone()))?;
                 self.emit(Instruction::Use { name: name.clone() }, Some(ty));
-                Ok(ty)
+                (ty, TypedExpressionKind::Name(name.clone()))
             }
-            Expr::Binary { left, right, .. } => {
-                let left_type = self.expression(left)?;
-                let right_type = self.expression(right)?;
-                if left_type != SemanticType::Int || right_type != SemanticType::Int {
-                    return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual: right_type });
+            Expr::Binary { op, left, right } => {
+                let left = self.expression(left)?;
+                let right = self.expression(right)?;
+                if left.ty != SemanticType::Int || right.ty != SemanticType::Int {
+                    return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual: right.ty });
                 }
-                Ok(SemanticType::Int)
+                (SemanticType::Int, TypedExpressionKind::Binary {
+                    op: *op, left: Box::new(left), right: Box::new(right),
+                })
             }
-        }
+        };
+        let id = SemanticNodeId(self.next_node);
+        self.next_node += 1;
+        Ok(TypedExpression { id, ty, kind })
     }
 }
 
@@ -110,19 +131,23 @@ fn lower_parsed(program: &ParsedProgram) -> Result<TypedSemanticGraph, CompileEr
         next_node: 0,
         value_types: BTreeMap::new(),
         operations: Vec::new(),
+        expressions: Vec::new(),
     };
 
     for statement in &program.statements {
         match statement {
             Statement::Binding { name, value } => {
-                let ty = compiler.expression(value)?;
+                let typed_value = compiler.expression(value)?;
+                let ty = typed_value.ty;
+                compiler.expressions.push(typed_value);
                 compiler.value_types.insert(name.clone(), ty);
                 compiler.emit(Instruction::Declare {
                     name: name.clone(), kind: ValueKind::Copy, region: None,
                 }, Some(ty));
             }
             Statement::Output(value) => {
-                compiler.expression(value)?;
+                let typed_value = compiler.expression(value)?;
+                compiler.expressions.push(typed_value);
             }
         }
     }
@@ -130,6 +155,7 @@ fn lower_parsed(program: &ParsedProgram) -> Result<TypedSemanticGraph, CompileEr
     Ok(TypedSemanticGraph {
         function_name: program.name.clone(),
         entry: 0,
+        expressions: compiler.expressions,
         blocks: vec![TypedBasicBlock {
             id: 0,
             operations: compiler.operations,
@@ -168,6 +194,7 @@ mod tests {
         assert_eq!(graph.function_name, "main");
         assert_eq!(graph.value_types.get("count"), Some(&SemanticType::Int));
         assert!(graph.blocks[0].operations.iter().any(|n| n.result_type == Some(SemanticType::Int)));
+        assert!(graph.expressions.iter().any(|expr| matches!(expr.kind, TypedExpressionKind::Binary { .. })));
     }
 
     #[test]
