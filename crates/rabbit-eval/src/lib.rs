@@ -60,37 +60,126 @@ pub fn run(source: &str) -> Result<Vec<String>, Diagnostic> {
 }
 
 fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic> {
-    let mut evaluated_values = HashMap::<ValueId, i64>::new();
+    let mut no_branch_decisions = |_block: u32, _visit: usize| None;
+    evaluate_graph_with_branch_decisions(graph, &mut no_branch_decisions)
+}
+
+/// Execute a typed CFG. The branch callback is an internal execution-driver seam:
+/// Genesis source currently has no branch syntax, so only synthetic IR tests use it.
+/// A future conditional terminator will supply the decision from its typed condition.
+fn evaluate_graph_with_branch_decisions(
+    graph: &TypedSemanticGraph,
+    decide_branch: &mut impl FnMut(u32, usize) -> Option<bool>,
+) -> Result<Vec<String>, Diagnostic> {
+    graph.validate_values().map_err(|error| {
+        Diagnostic::type_error("InvalidTypedGraph", format!("typed value graph is invalid: {error:?}"))
+    })?;
+
+    const MAX_BLOCK_STEPS: usize = 1_000_000;
+    let blocks: HashMap<u32, _> = graph.blocks.iter().map(|block| (block.id, block)).collect();
+    let mut cache = HashMap::<ValueId, i64>::new();
+    let mut predecessors = HashMap::<u32, u32>::new();
+    let mut branch_visits = HashMap::<u32, usize>::new();
     let mut output = Vec::new();
-    for statement in &graph.statements {
-        match statement {
-            TypedStatement::Binding { name: _, value } => {
-                let evaluated = evaluate_value(*value, graph, &mut evaluated_values)?;
-                evaluated_values.insert(*value, evaluated);
+    let mut current = graph.entry;
+    let mut predecessor = None;
+
+    for _ in 0..MAX_BLOCK_STEPS {
+        let block = blocks.get(&current).ok_or_else(|| {
+            Diagnostic::runtime_error("InvalidControlFlow", format!("block {current} does not exist"))
+        })?;
+
+        // A block can execute repeatedly in a loop. Its SSA definitions therefore
+        // need fresh dynamic values on every visit; definitions in other blocks remain.
+        for value in graph.values.iter().filter(|value| value.defining_block == current) {
+            cache.remove(&value.id);
+        }
+        if let Some(from) = predecessor {
+            predecessors.insert(current, from);
+        }
+
+        // Phi nodes are evaluated at block entry, after recording the actual edge.
+        // evaluate_value follows exactly one incoming edge and never evaluates siblings.
+        for value in graph.values.iter().filter(|value| {
+            value.defining_block == current && matches!(&value.kind, TypedValueKind::Phi { .. })
+        }) {
+            evaluate_value(value.id, graph, &mut cache, &predecessors)?;
+        }
+
+        // The current graph representation associates each statement with the block
+        // that defines its value. This is sufficient for the present IR tests and the
+        // single-block Genesis 0 compiler; future lowering should store statement blocks.
+        for statement in &graph.statements {
+            let value_id = match statement {
+                TypedStatement::Binding { value, .. } | TypedStatement::Output { value } => *value,
+            };
+            let Some(value) = graph.values.iter().find(|value| value.id == value_id) else {
+                return Err(Diagnostic::runtime_error(
+                    "InvalidValueReference", format!("statement references missing SSA value {}", value_id.0),
+                ));
+            };
+            if value.defining_block != current {
+                continue;
             }
-            TypedStatement::Output { value } =>
-                output.push(evaluate_value(*value, graph, &mut evaluated_values)?.to_string()),
+            match statement {
+                TypedStatement::Binding { .. } => {
+                    evaluate_value(value_id, graph, &mut cache, &predecessors)?;
+                }
+                TypedStatement::Output { .. } => {
+                    output.push(evaluate_value(value_id, graph, &mut cache, &predecessors)?.to_string());
+                }
+            }
+        }
+
+        match block.terminator {
+            rabbit_semantics::cfg::Terminator::Return => return Ok(output),
+            rabbit_semantics::cfg::Terminator::Jump { target } => {
+                predecessor = Some(current);
+                current = target;
+            }
+            rabbit_semantics::cfg::Terminator::Branch { then_target, else_target } => {
+                let visit = branch_visits.entry(current).or_insert(0);
+                let visit_index = *visit;
+                *visit += 1;
+                let Some(take_then) = decide_branch(current, visit_index) else {
+                    return Err(Diagnostic::runtime_error(
+                        "MissingBranchDecision",
+                        format!("no branch decision supplied for block {current} visit {visit_index}"),
+                    ));
+                };
+                predecessor = Some(current);
+                current = if take_then { then_target } else { else_target };
+            }
         }
     }
-    Ok(output)
+
+    Err(Diagnostic::runtime_error(
+        "ExecutionStepLimit",
+        format!("execution exceeded the {MAX_BLOCK_STEPS}-block safety limit"),
+    ))
 }
 
 fn evaluate_value(
-    id: ValueId, graph: &TypedSemanticGraph, cache: &mut HashMap<ValueId, i64>,
+    id: ValueId,
+    graph: &TypedSemanticGraph,
+    cache: &mut HashMap<ValueId, i64>,
+    predecessors: &HashMap<u32, u32>,
 ) -> Result<i64, Diagnostic> {
     let value = graph.values.iter().find(|value| value.id == id).ok_or_else(|| {
         Diagnostic::runtime_error("InvalidValueReference", format!("SSA value {} is missing", id.0))
     })?;
-    if let Some(cached) = cache.get(&id) { return Ok(*cached); }
+    if let Some(cached) = cache.get(&id) {
+        return Ok(*cached);
+    }
     if value.ty != SemanticType::Int {
         return Err(Diagnostic::runtime_error("UnsupportedType", "the Genesis evaluator supports Int only"));
     }
     let result = match &value.kind {
         TypedValueKind::Integer(number) => *number,
-        TypedValueKind::ReadBinding { source, .. } => evaluate_value(*source, graph, cache)?,
+        TypedValueKind::ReadBinding { source, .. } => evaluate_value(*source, graph, cache, predecessors)?,
         TypedValueKind::Binary { op, left, right } => {
-            let lhs = evaluate_value(*left, graph, cache)?;
-            let rhs = evaluate_value(*right, graph, cache)?;
+            let lhs = evaluate_value(*left, graph, cache, predecessors)?;
+            let rhs = evaluate_value(*right, graph, cache, predecessors)?;
             let result = match op {
                 rabbit_semantics::compiler::BinaryOp::Add => lhs.checked_add(rhs),
                 rabbit_semantics::compiler::BinaryOp::Subtract => lhs.checked_sub(rhs),
@@ -101,9 +190,20 @@ fn evaluate_value(
             };
             result.ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "checked Int arithmetic overflowed"))?
         }
-        TypedValueKind::Phi { .. } => return Err(Diagnostic::runtime_error(
-            "UnsupportedControlFlow", "the Genesis source subset has no control-flow constructs",
-        )),
+        TypedValueKind::Phi { incoming } => {
+            let predecessor = predecessors.get(&value.defining_block).copied().ok_or_else(|| {
+                Diagnostic::runtime_error(
+                    "MissingPhiPredecessor",
+                    format!("phi value {} entered without a predecessor for block {}", id.0, value.defining_block),
+                )
+            })?;
+            let selected = incoming.iter().find(|(from, _)| *from == predecessor).map(|(_, input)| *input)
+                .ok_or_else(|| Diagnostic::runtime_error(
+                    "InvalidPhiEdge",
+                    format!("phi value {} has no input for predecessor block {predecessor}", id.0),
+                ))?;
+            evaluate_value(selected, graph, cache, predecessors)?
+        }
     };
     cache.insert(id, result);
     Ok(result)
@@ -167,4 +267,126 @@ mod tests {
         assert!(graph.values.len() >= 6);
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["30"]);
     }
+
+    fn test_value(id: u32, block: u32, kind: TypedValueKind) -> rabbit_semantics::compiler::TypedValue {
+        rabbit_semantics::compiler::TypedValue {
+            id: ValueId(id), ty: SemanticType::Int, defining_block: block, kind,
+        }
+    }
+
+    fn test_block(id: u32, terminator: rabbit_semantics::cfg::Terminator) -> rabbit_semantics::compiler::TypedBasicBlock {
+        rabbit_semantics::compiler::TypedBasicBlock { id, operations: vec![], terminator }
+    }
+
+    fn test_graph(
+        entry: u32,
+        blocks: Vec<rabbit_semantics::compiler::TypedBasicBlock>,
+        values: Vec<rabbit_semantics::compiler::TypedValue>,
+        statements: Vec<TypedStatement>,
+    ) -> TypedSemanticGraph {
+        TypedSemanticGraph {
+            function_name: "cfg_test".into(), entry, blocks, values, statements,
+            value_types: std::collections::BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn executes_diamond_phi_from_the_taken_edge_only() {
+        use rabbit_semantics::cfg::Terminator;
+        let graph = test_graph(0, vec![
+            test_block(0, Terminator::Branch { then_target: 1, else_target: 2 }),
+            test_block(1, Terminator::Jump { target: 3 }),
+            test_block(2, Terminator::Jump { target: 3 }),
+            test_block(3, Terminator::Return),
+        ], vec![
+            test_value(0, 1, TypedValueKind::Integer(11)),
+            test_value(1, 2, TypedValueKind::Integer(0)),
+            test_value(2, 2, TypedValueKind::Integer(0)),
+            test_value(3, 2, TypedValueKind::Binary {
+                op: rabbit_semantics::compiler::BinaryOp::Divide, left: ValueId(1), right: ValueId(2),
+            }),
+            test_value(4, 3, TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(3))] }),
+        ], vec![TypedStatement::Output { value: ValueId(4) }]);
+        let mut take_left = |block, _visit| (block == 0).then_some(true);
+        assert_eq!(evaluate_graph_with_branch_decisions(&graph, &mut take_left).unwrap(), vec!["11"]);
+        let mut take_right = |_block, _visit| Some(false);
+        assert_eq!(
+            evaluate_graph_with_branch_decisions(&graph, &mut take_right).unwrap_err().code,
+            "DivisionByZero",
+        );
+    }
+
+    #[test]
+    fn executes_nested_branch_phi_using_the_immediate_predecessor() {
+        use rabbit_semantics::cfg::Terminator;
+        let graph = test_graph(0, vec![
+            test_block(0, Terminator::Branch { then_target: 1, else_target: 2 }),
+            test_block(1, Terminator::Branch { then_target: 3, else_target: 4 }),
+            test_block(2, Terminator::Jump { target: 5 }),
+            test_block(3, Terminator::Jump { target: 5 }),
+            test_block(4, Terminator::Jump { target: 5 }),
+            test_block(5, Terminator::Return),
+        ], vec![
+            test_value(0, 2, TypedValueKind::Integer(20)),
+            test_value(1, 3, TypedValueKind::Integer(30)),
+            test_value(2, 4, TypedValueKind::Integer(40)),
+            test_value(3, 5, TypedValueKind::Phi {
+                incoming: vec![(2, ValueId(0)), (3, ValueId(1)), (4, ValueId(2))],
+            }),
+        ], vec![TypedStatement::Output { value: ValueId(3) }]);
+        let mut choose_nested_else = |block, _visit| match block {
+            0 => Some(true),
+            1 => Some(false),
+            _ => None,
+        };
+        assert_eq!(
+            evaluate_graph_with_branch_decisions(&graph, &mut choose_nested_else).unwrap(),
+            vec!["40"],
+        );
+        let mut choose_outer_else = |block, _visit| (block == 0).then_some(false);
+        assert_eq!(
+            evaluate_graph_with_branch_decisions(&graph, &mut choose_outer_else).unwrap(),
+            vec!["20"],
+        );
+    }
+
+    #[test]
+    fn executes_loop_carried_phi_with_fresh_values_on_each_iteration() {
+        use rabbit_semantics::cfg::Terminator;
+        let graph = test_graph(0, vec![
+            test_block(0, Terminator::Jump { target: 1 }),
+            test_block(1, Terminator::Branch { then_target: 2, else_target: 3 }),
+            test_block(2, Terminator::Jump { target: 1 }),
+            test_block(3, Terminator::Return),
+        ], vec![
+            test_value(0, 0, TypedValueKind::Integer(0)),
+            test_value(1, 1, TypedValueKind::Phi { incoming: vec![(0, ValueId(0)), (2, ValueId(3))] }),
+            test_value(2, 2, TypedValueKind::Integer(1)),
+            test_value(3, 2, TypedValueKind::Binary {
+                op: rabbit_semantics::compiler::BinaryOp::Add, left: ValueId(1), right: ValueId(2),
+            }),
+            test_value(4, 3, TypedValueKind::ReadBinding { name: "result".into(), source: ValueId(1) }),
+        ], vec![TypedStatement::Output { value: ValueId(4) }]);
+        let mut continue_twice = |block, visit| (block == 1).then_some(visit < 2);
+        assert_eq!(
+            evaluate_graph_with_branch_decisions(&graph, &mut continue_twice).unwrap(),
+            vec!["2"],
+        );
+    }
+
+    #[test]
+    fn rejects_branch_execution_without_a_decision() {
+        use rabbit_semantics::cfg::Terminator;
+        let graph = test_graph(0, vec![
+            test_block(0, Terminator::Branch { then_target: 1, else_target: 2 }),
+            test_block(1, Terminator::Return),
+            test_block(2, Terminator::Return),
+        ], vec![], vec![]);
+        let mut no_decision = |_block, _visit| None;
+        assert_eq!(
+            evaluate_graph_with_branch_decisions(&graph, &mut no_decision).unwrap_err().code,
+            "MissingBranchDecision",
+        );
+    }
+
 }
