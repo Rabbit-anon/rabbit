@@ -114,11 +114,13 @@ mod tests {
     use serde::Deserialize;
 
     #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
     struct Suite { format_version: u32, language_version: String, cases: Vec<Case> }
     #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
     struct Case { id: String, source: String, expected: Expected }
     #[derive(Debug, Deserialize)]
-    #[serde(tag = "status", rename_all = "snake_case")]
+    #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
     enum Expected {
         Success { stdout: Vec<String> },
         Error { phase: String, code: String },
@@ -130,7 +132,9 @@ mod tests {
             .expect("conformance fixture must be valid JSON");
         assert_eq!(suite.format_version, 1);
         assert_eq!(suite.language_version, "genesis-0");
+        let mut ids = std::collections::HashSet::new();
         for case in suite.cases {
+            assert!(ids.insert(case.id.clone()), "duplicate conformance id {}", case.id);
             let actual = run(&case.source);
             match (case.expected, actual) {
                 (Expected::Success { stdout }, Ok(actual_stdout)) => assert_eq!(actual_stdout, stdout, "case {}", case.id),
