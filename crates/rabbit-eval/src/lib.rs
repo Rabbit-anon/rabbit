@@ -46,8 +46,6 @@ fn compile_error(error: CompileCheckError) -> Diagnostic {
         },
         CompileCheckError::Compile(CompileError::UndefinedName(name)) =>
             Diagnostic::type_error("UndefinedName", format!("name '{name}' is not defined before this use")),
-        CompileCheckError::Compile(CompileError::DuplicateName(name)) =>
-            Diagnostic::type_error("DuplicateBinding", format!("name '{name}' is already defined in this scope")),
         CompileCheckError::Compile(CompileError::InvalidGraph(error)) =>
             Diagnostic::type_error("InvalidTypedGraph", format!("compiler emitted an invalid graph: {error:?}")),
         CompileCheckError::Compile(CompileError::TypeMismatch { expected, actual }) =>
