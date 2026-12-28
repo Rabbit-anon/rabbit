@@ -436,6 +436,56 @@ mod tests {
     }
 
     #[test]
+    fn accepts_phi_inputs_from_a_common_dominator_on_each_incoming_edge() {
+        let graph = TypedSemanticGraph {
+            function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
+            values: vec![
+                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
+                    kind: TypedValueKind::Integer(41) },
+                TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 3,
+                    kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(0))] } },
+            ],
+            statements: vec![], value_types: BTreeMap::new(),
+        };
+        assert_eq!(graph.validate_values(), Ok(()));
+    }
+
+    #[test]
+    fn rejects_value_from_one_branch_used_in_the_other_branch() {
+        let graph = TypedSemanticGraph {
+            function_name: "test".into(), entry: 0,
+            blocks: vec![
+                TypedBasicBlock { id: 0, operations: vec![],
+                    terminator: Terminator::Branch { then_target: 1, else_target: 2 } },
+                TypedBasicBlock { id: 1, operations: vec![], terminator: Terminator::Jump { target: 3 } },
+                TypedBasicBlock { id: 2, operations: vec![], terminator: Terminator::Jump { target: 3 } },
+                TypedBasicBlock { id: 3, operations: vec![], terminator: Terminator::Return },
+            ],
+            values: vec![
+                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1,
+                    kind: TypedValueKind::Integer(7) },
+                TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 2,
+                    kind: TypedValueKind::Binary { op: BinaryOp::Add, left: ValueId(0), right: ValueId(0) } },
+            ],
+            statements: vec![], value_types: BTreeMap::new(),
+        };
+        assert!(matches!(graph.validate_values(),
+            Err(ValueGraphError::NonDominatingValue { value: ValueId(1), operand: ValueId(0) })));
+    }
+
+    #[test]
+    fn rejects_malformed_cfg_before_value_validation() {
+        let graph = TypedSemanticGraph {
+            function_name: "test".into(), entry: 0,
+            blocks: vec![TypedBasicBlock { id: 0, operations: vec![],
+                terminator: Terminator::Jump { target: 99 } }],
+            values: vec![], statements: vec![], value_types: BTreeMap::new(),
+        };
+        assert!(matches!(graph.validate_values(),
+            Err(ValueGraphError::InvalidControlFlow(DominanceError::MissingTarget { from: 0, target: 99 }))));
+    }
+
+    #[test]
     fn preserves_parser_errors() {
         let error = compile_and_check("sprout main() { seed x: Int = 1 }", &Policy::default()).unwrap_err();
         assert!(matches!(error, CompileCheckError::Compile(CompileError::Parse(_))));
