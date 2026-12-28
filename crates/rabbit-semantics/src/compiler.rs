@@ -194,7 +194,7 @@ mod tests {
         assert_eq!(graph.function_name, "main");
         assert_eq!(graph.value_types.get("count"), Some(&SemanticType::Int));
         assert!(graph.blocks[0].operations.iter().any(|n| n.result_type == Some(SemanticType::Int)));
-        assert!(graph.expressions.iter().any(|expr| matches!(expr.kind, TypedExpressionKind::Binary { .. })));
+        assert!(graph.expressions.iter().any(|expr| matches!(&expr.kind, TypedExpressionKind::Binary { .. })));
     }
 
     #[test]
