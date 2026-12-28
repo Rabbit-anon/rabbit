@@ -24,7 +24,7 @@ Rust is the temporary host implementation. RABBIT's rules—not Rust's borrow ch
 - A reference from source region S may be stored in destination D only if S is an ancestor of D (S outlives D).
 - Explicit copy-out creates a distinct immutable `Copy` value in an active ancestor region.
 - Identity and resource values cannot be promoted by copy-out.
-- Region exit invalidates local non-resource places. Live resources block exit.
+- Region exit invalidates local non-resource places. Live resources block exit. Every nested region must be exited, and every resource must be released, before the checked program ends.
 
 ## Effects and capabilities
 
