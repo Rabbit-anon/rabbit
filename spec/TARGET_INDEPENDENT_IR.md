@@ -37,15 +37,12 @@ A graph that violates these invariants is rejected before evaluation or backend 
 
 ## 4. Dominance analysis
 
-For reachable block (b), (Dom(b)) is the set of blocks that occur on every path from the entry to (b). The entry dominates itself. The implementation computes the least fixed point:
+For each reachable block, its dominator set contains the blocks that occur on every path from the entry to that block. The entry block dominates only itself. The fixed-point equations are:
 
-[
-Dom(entry)={entry}
-]
-
-[
-Dom(b)={b}cupigcap_{pin Pred(b)}Dom(p)
-]
+```text
+Dom(entry) = {entry}
+Dom(block) = {block} union intersection(Dom(pred) for pred in reachable_predecessors(block))
+```
 
 The implementation also derives the immediate dominator and dominance frontier. Unreachable blocks are excluded from this analysis. Missing entries, duplicate block identities, and dangling edges are structural errors, not silently ignored.
 
