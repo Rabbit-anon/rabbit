@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rabbit-anon.github.io/rabbit/schema/conformance-v1.schema.json",
+  "title": "RABBIT Conformance Suite",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format_version", "language_version", "cases"],
+  "properties": {
+    "format_version": {"const": 1},
+    "language_version": {"type": "string", "minLength": 1},
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "source", "expected"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[A-Z][A-Z0-9-]+$"},
+          "source": {"type": "string"},
+          "expected": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["status", "stdout"],
+                "properties": {
+                  "status": {"const": "success"},
+                  "stdout": {"type": "array", "items": {"type": "string"}}
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["status", "phase", "code"],
+                "properties": {
+                  "status": {"const": "error"},
+                  "phase": {"enum": ["parse", "type", "runtime"]},
+                  "code": {"type": "string", "minLength": 1}
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
