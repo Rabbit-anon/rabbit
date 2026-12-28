@@ -86,7 +86,7 @@ fn evaluate_value(
     }
     match &value.kind {
         TypedValueKind::Integer(number) => Ok(*number),
-        TypedValueKind::ReadBinding(name) => bindings.get(name).copied().ok_or_else(|| {
+        TypedValueKind::ReadBinding { name, .. } => bindings.get(name).copied().ok_or_else(|| {
             Diagnostic::runtime_error("InternalInvariant", format!("compiler graph reads unavailable binding '{name}'"))
         }),
         TypedValueKind::Binary { op, left, right } => {
