@@ -34,7 +34,7 @@ pub enum Instruction {
     Move { from: String, to: String },
     Borrow { name: String, borrow_id: String, kind: BorrowKind },
     EndBorrow { borrow_id: String },
-    EscapeRegion { name: String },
+    CopyOut { from: String, to: String },
     Perform { effect: String, capability: String },
 }
 
@@ -234,22 +234,26 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                     binding.shared_borrows.remove(borrow_id);
                 }
             }
-            Instruction::EscapeRegion { name } => {
-                let binding = state.bindings.get(name).ok_or_else(|| {
-                    fail("UndefinedName", format!("binding '{name}' does not exist"))
+            Instruction::CopyOut { from, to } => {
+                if state.bindings.contains_key(to) {
+                    return Err(fail("DuplicateBinding", format!("destination binding '{to}' already exists")));
+                }
+                let binding = state.bindings.get(from).ok_or_else(|| {
+                    fail("UndefinedName", format!("binding '{from}' does not exist"))
                 })?;
                 if binding.ownership == Ownership::Moved {
-                    return Err(fail("UseAfterMove", format!("binding '{name}' was moved")));
+                    return Err(fail("UseAfterMove", format!("binding '{from}' was moved")));
                 }
-                if let Some(region_name) = &binding.region {
-                    if !state.regions.contains(region_name) {
-                        return Err(fail("RegionExpired", format!("binding '{name}' belongs to an exited region")));
-                    }
-                    if binding.kind != ValueKind::Copy {
-                        return Err(fail("RegionEscape", format!("non-Copy value '{name}' cannot escape region '{region_name}'")));
-                    }
-                    // Copy-out is allowed only as an explicit operation. The source remains in its region.
+                let region_name = binding.region.as_ref().ok_or_else(|| {
+                    fail("NotRegionBound", format!("binding '{from}' is not allocated in a region"))
+                })?;
+                if !state.regions.contains(region_name) {
+                    return Err(fail("RegionExpired", format!("binding '{from}' belongs to an exited region")));
                 }
+                if binding.kind != ValueKind::Copy {
+                    return Err(fail("RegionEscape", format!("non-Copy value '{from}' cannot be copied out of region '{region_name}'")));
+                }
+                state.bindings.insert(to.clone(), Binding::new(ValueKind::Copy, None));
             }
             Instruction::Perform { effect, capability } => {
                 if !policy.declared_effects.contains(effect) {
@@ -353,13 +357,13 @@ mod tests {
     }
 
     #[test]
-    fn permits_copy_out_but_rejects_identity_region_escape() {
+    fn permits_copy_out_but_rejects_identity_copy_out() {
         let p = program(vec![
             Instruction::EnterRegion { name: "scratch".into() },
             Instruction::Declare { name: "number".into(), kind: ValueKind::Copy, region: Some("scratch".into()) },
-            Instruction::EscapeRegion { name: "number".into() },
+            Instruction::CopyOut { from: "number".into(), to: "number_out".into() },
             Instruction::Declare { name: "object".into(), kind: ValueKind::Identity, region: Some("scratch".into()) },
-            Instruction::EscapeRegion { name: "object".into() },
+            Instruction::CopyOut { from: "object".into(), to: "object_out".into() },
         ]);
         assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "RegionEscape");
     }
@@ -400,7 +404,7 @@ mod tests {
         let p = program(vec![
             Instruction::EnterRegion { name: "temp".into() },
             Instruction::Declare { name: "local".into(), kind: ValueKind::Copy, region: Some("temp".into()) },
-            Instruction::EscapeRegion { name: "local".into() },
+            Instruction::CopyOut { from: "local".into(), to: "local_out".into() },
             Instruction::ExitRegion { name: "temp".into() },
         ]);
         assert_eq!(check(&p, &Policy::default()), Ok(()));
@@ -430,11 +434,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_region_escape_for_resource_even_if_copy_out_would_be_requested() {
+    fn rejects_resource_copy_out() {
         let p = program(vec![
             Instruction::EnterRegion { name: "arena".into() },
             Instruction::Declare { name: "file".into(), kind: ValueKind::Resource, region: Some("arena".into()) },
-            Instruction::EscapeRegion { name: "file".into() },
+            Instruction::CopyOut { from: "file".into(), to: "file_out".into() },
         ]);
         assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "RegionEscape");
     }
