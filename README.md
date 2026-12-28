@@ -8,7 +8,7 @@ RABBIT explores a hybrid of explicit programming and typed, contract-constrained
 
 **Genesis / research prototype — not production-ready.**
 
-The current executable artifact is a small Rust-based lexer/parser experiment. Rust is temporary implementation infrastructure: it is not required by RABBIT programs and does not define RABBIT's syntax, type system, memory model, runtime, compiler architecture, or long-term implementation language.
+The current executable artifacts are a Rust-based lexer/parser and a reference evaluator for the Genesis integer subset. Rust is temporary implementation infrastructure: it is not required by RABBIT programs and does not define RABBIT's syntax, type system, memory model, runtime, compiler architecture, or long-term implementation language.
 
 The project is working toward:
 
@@ -20,6 +20,18 @@ The project is working toward:
 6. Experimental research with prior-art review, falsifiable hypotheses, reproducible measurements, and published negative results.
 
 Features are implemented only when source code and tests demonstrate them. A design document is not an implementation.
+
+## Run the Genesis 0 reference evaluator
+
+With a stable Rust toolchain installed:
+
+```sh
+cargo run -p rabbit-eval -- path/to/program.rabbit
+cargo run -p rabbit-eval -- -
+cargo test --workspace
+```
+
+The hyphen reads source from standard input. The evaluator prints one line per echo statement and reports structured phase/code diagnostics on standard error. It supports only the syntax listed in [Conformance Format](spec/CONFORMANCE_FORMAT.md).
 
 ## Design commitments
 
@@ -36,16 +48,17 @@ Features are implemented only when source code and tests demonstrate them. A des
 - [Independence Charter](spec/INDEPENDENCE_CHARTER.md) — identity, design authority, implementation independence, and quality gates.
 - [Execution Model](spec/EXECUTION_MODEL.md) — proposed language-owned execution pipeline, explicit/intent modes, and safety invariants.
 - [Computational Foundations](spec/COMPUTATIONAL_FOUNDATIONS.md) — proposed value, memory/resource, concurrency, type, and error semantics.
-- [Formal Core Semantics](spec/FORMAL_SEMANTICS.md) — proposed typing/effect judgments, ownership and region rules, evaluation, task transitions, cleanup, failure aggregation, and conformance obligations. Draft only; unresolved decisions block a normative freeze.
 - [Core Language Draft](spec/CORE_LANGUAGE.md) — current narrow syntax and semantic experiment.
+- [Conformance Format](spec/CONFORMANCE_FORMAT.md) — machine-readable test format and Genesis 0 profile.
+- [Formal Core Semantics](spec/FORMAL_SEMANTICS.md) — formal rules and resolved Genesis 0 decisions; still non-normative outside the executable subset.
 - [Research Hypotheses](research/HYPOTHESES.md) — falsifiable research directions, not established results.
 
 ## Repository layout
 
 - `spec/` — normative and proposed language/semantics documents.
 - `research/` — hypotheses, prior-art notes, algorithm proposals, and experiment protocols.
-- `crates/` — current bootstrap implementation.
-- `tests/` — conformance and regression suites as they are introduced.
+- `crates/` — current bootstrap parser and reference evaluator for the Genesis integer subset.
+- `tests/` — versioned JSON conformance suites and their schema.
 - `benchmarks/` — reproducible performance and resource experiments.
 
 ## Genesis non-goals

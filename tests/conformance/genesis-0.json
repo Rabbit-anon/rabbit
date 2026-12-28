@@ -1,0 +1,118 @@
+{
+  "format_version": 1,
+  "language_version": "genesis-0",
+  "cases": [
+    {
+      "id": "PARSE-001",
+      "source": "sprout main() { seed total: Int = 2 + 3 * 4; echo(total); }",
+      "expected": {
+        "status": "success",
+        "stdout": [
+          "14"
+        ]
+      }
+    },
+    {
+      "id": "EVAL-001",
+      "source": "sprout main() { echo(20 - 5 - 3); }",
+      "expected": {
+        "status": "success",
+        "stdout": [
+          "12"
+        ]
+      }
+    },
+    {
+      "id": "EVAL-002",
+      "source": "sprout main() { echo((0 - 7) / 2); }",
+      "expected": {
+        "status": "success",
+        "stdout": [
+          "-3"
+        ]
+      }
+    },
+    {
+      "id": "EVAL-003",
+      "source": "sprout main() { seed first: Int = 8; seed second: Int = first * 3; echo(second); }",
+      "expected": {
+        "status": "success",
+        "stdout": [
+          "24"
+        ]
+      }
+    },
+    {
+      "id": "TYPE-001",
+      "source": "sprout main() { seed value: Int = 1; seed value: Int = 2; }",
+      "expected": {
+        "status": "error",
+        "phase": "type",
+        "code": "DuplicateBinding"
+      }
+    },
+    {
+      "id": "TYPE-002",
+      "source": "sprout main() { echo(missing); }",
+      "expected": {
+        "status": "error",
+        "phase": "type",
+        "code": "UndefinedName"
+      }
+    },
+    {
+      "id": "TYPE-003",
+      "source": "sprout main() { echo(later); seed later: Int = 1; }",
+      "expected": {
+        "status": "error",
+        "phase": "type",
+        "code": "UndefinedName"
+      }
+    },
+    {
+      "id": "RUNTIME-001",
+      "source": "sprout main() { echo(10 / 0); }",
+      "expected": {
+        "status": "error",
+        "phase": "runtime",
+        "code": "DivisionByZero"
+      }
+    },
+    {
+      "id": "RUNTIME-002",
+      "source": "sprout main() { echo(9223372036854775807 + 1); }",
+      "expected": {
+        "status": "error",
+        "phase": "runtime",
+        "code": "ArithmeticOverflow"
+      }
+    },
+    {
+      "id": "PARSE-002",
+      "source": "sprout main() { seed value: Int = 1 }",
+      "expected": {
+        "status": "error",
+        "phase": "parse",
+        "code": "ParseError"
+      }
+    },
+    {
+      "id": "PARSE-003",
+      "source": "sprout main() { echo(9223372036854775808); }",
+      "expected": {
+        "status": "error",
+        "phase": "parse",
+        "code": "ParseError"
+      }
+    },
+    {
+      "id": "RUNTIME-003",
+      "source": "sprout main() { echo(((0 - 1) - 9223372036854775807) / (0 - 1)); }",
+      "expected": {
+        "status": "error",
+        "phase": "runtime",
+        "code": "ArithmeticOverflow"
+      }
+    }
+  ]
+}
