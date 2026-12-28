@@ -123,9 +123,17 @@ impl Parser {
         else { Err(error(self.current().offset, message)) }
     }
     fn identifier(&mut self, message: &str) -> Result<String, ParseError> {
-        match self.advance().kind {
+        let token = self.advance();
+        match token.kind {
             TokenKind::Ident(name) => Ok(name),
-            _ => Err(error(self.current().offset, message)),
+            kind if self.language_version == 0 => match kind {
+                TokenKind::Genesis => Ok("genesis".into()), TokenKind::If => Ok("if".into()),
+                TokenKind::Else => Ok("else".into()), TokenKind::For => Ok("for".into()),
+                TokenKind::In => Ok("in".into()), TokenKind::BoolType => Ok("Bool".into()),
+                TokenKind::True => Ok("true".into()), TokenKind::False => Ok("false".into()),
+                _ => Err(error(token.offset, message)),
+            },
+            _ => Err(error(token.offset, message)),
         }
     }
     fn program(mut self) -> Result<Program, ParseError> {
@@ -248,6 +256,17 @@ impl Parser {
             TokenKind::Integer(value) => Ok(Expr::Integer(value)),
             TokenKind::True if self.language_version >= 1 => Ok(Expr::Boolean(true)),
             TokenKind::False if self.language_version >= 1 => Ok(Expr::Boolean(false)),
+            TokenKind::True if self.language_version == 0 => Ok(Expr::Name("true".into())),
+            TokenKind::False if self.language_version == 0 => Ok(Expr::Name("false".into())),
+            TokenKind::If | TokenKind::Else | TokenKind::For | TokenKind::In | TokenKind::BoolType | TokenKind::Genesis
+                if self.language_version == 0 => {
+                    let name = match token.kind {
+                        TokenKind::If => "if", TokenKind::Else => "else", TokenKind::For => "for",
+                        TokenKind::In => "in", TokenKind::BoolType => "Bool", TokenKind::Genesis => "genesis",
+                        _ => unreachable!(),
+                    };
+                    Ok(Expr::Name(name.into()))
+                }
             TokenKind::True | TokenKind::False => Err(error(token.offset, "Boolean literals require the Genesis 1 profile; add 'genesis 1;'")),
             TokenKind::Ident(name) => Ok(Expr::Name(name)),
             TokenKind::LeftParen => {
@@ -300,6 +319,11 @@ mod tests {
     fn genesis_one_profile_is_explicit() {
         assert_eq!(parse("genesis 1; sprout main() {}").unwrap().language_version, 1);
         assert_eq!(parse("sprout main() {}").unwrap().language_version, 0);
+    }
+    #[test]
+    fn genesis_zero_keeps_new_keyword_spellings_available_as_identifiers() {
+        assert!(parse("sprout main() { seed if: Int = 3; echo(if); }").is_ok());
+        assert!(parse("sprout main() { seed true: Int = 3; echo(true); }").is_ok());
     }
     #[test]
     fn rejects_unexpected_character() { assert!(lex("sprout main() { @ }").is_err()); }
