@@ -451,6 +451,28 @@ mod tests {
     }
 
     #[test]
+    fn accepts_ordinary_use_from_a_dominating_block() {
+        let graph = TypedSemanticGraph {
+            function_name: "test".into(), entry: 0,
+            blocks: vec![
+                TypedBasicBlock { id: 0, operations: vec![],
+                    terminator: Terminator::Branch { then_target: 1, else_target: 2 } },
+                TypedBasicBlock { id: 1, operations: vec![], terminator: Terminator::Jump { target: 3 } },
+                TypedBasicBlock { id: 2, operations: vec![], terminator: Terminator::Jump { target: 3 } },
+                TypedBasicBlock { id: 3, operations: vec![], terminator: Terminator::Return },
+            ],
+            values: vec![
+                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
+                    kind: TypedValueKind::Integer(7) },
+                TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 1,
+                    kind: TypedValueKind::Binary { op: BinaryOp::Add, left: ValueId(0), right: ValueId(0) } },
+            ],
+            statements: vec![], value_types: BTreeMap::new(),
+        };
+        assert_eq!(graph.validate_values(), Ok(()));
+    }
+
+    #[test]
     fn rejects_value_from_one_branch_used_in_the_other_branch() {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), entry: 0,
