@@ -1461,7 +1461,7 @@ mod tests {
         let mut graph = simple_positioned_graph();
         graph.values[1].position = BlockPosition::body(0);
         assert!(matches!(graph.validate_values(),
-            Err(ValueGraphError::DuplicatePosition { block: 0, position: BlockPosition::Body { ordinal: 0 } })));
+            Err(ValueGraphError::DuplicatePosition { block: 0, position: BlockPosition { phase: PositionPhase::Body, ordinal: 0 } })));
     }
 
     #[test]
