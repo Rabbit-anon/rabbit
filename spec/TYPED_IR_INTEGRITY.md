@@ -118,6 +118,7 @@ Construct graphs directly and assert stable validator error variants/codes for a
 - operation/statement position collision;
 - non-dense or invalid position ordinal;
 - phi placed in the body phase;
+- phi placed in the entry block, which has no runtime predecessor on initial entry;
 - non-phi value placed in the entry phase;
 - same-block operand defined after its user despite a lower vector index;
 - same-block statement referencing a value defined later;
