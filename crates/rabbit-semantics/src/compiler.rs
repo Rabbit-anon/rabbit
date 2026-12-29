@@ -113,10 +113,14 @@ impl TypedSemanticGraph {
     pub fn control_flow_graph(&self) -> ControlFlowGraph {
         ControlFlowGraph {
             entry: self.entry,
-            blocks: self.blocks.iter().map(|block| BasicBlock {
-                id: block.id,
-                instructions: block.operations.iter().map(|node| node.operation.clone()).collect(),
-                terminator: block.terminator.clone(),
+            blocks: self.blocks.iter().map(|block| {
+                let mut operations: Vec<_> = block.operations.iter().collect();
+                operations.sort_by_key(|operation| operation.position);
+                BasicBlock {
+                    id: block.id,
+                    instructions: operations.into_iter().map(|node| node.operation.clone()).collect(),
+                    terminator: block.terminator.clone(),
+                }
             }).collect(),
         }
     }
@@ -1424,6 +1428,155 @@ mod tests {
             graph.validate_values(),
             Err(ValueGraphError::UnknownStatementBlock { value: ValueId(0), block: 99 }),
         );
+    }
+
+    fn simple_positioned_graph() -> TypedSemanticGraph {
+        TypedSemanticGraph {
+            function_name: "positions".into(),
+            entry: 0,
+            blocks: vec![TypedBasicBlock {
+                id: 0, operations: vec![], branch_condition: None, terminator: Terminator::Return,
+            }],
+            values: vec![
+                TypedValue {
+                    id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
+                    position: BlockPosition::body(0), kind: TypedValueKind::Integer(4),
+                },
+                TypedValue {
+                    id: ValueId(1), ty: SemanticType::Int, defining_block: 0,
+                    position: BlockPosition::body(1),
+                    kind: TypedValueKind::Binary { op: BinaryOp::Add, left: ValueId(0), right: ValueId(0) },
+                },
+            ],
+            statements: vec![TypedStatement::Output {
+                block: 0, position: BlockPosition::body(2), value: ValueId(1),
+            }],
+            bindings: vec![],
+            value_types: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn rejects_duplicate_positions_across_typed_values() {
+        let mut graph = simple_positioned_graph();
+        graph.values[1].position = BlockPosition::body(0);
+        assert!(matches!(graph.validate_values(),
+            Err(ValueGraphError::DuplicatePosition { block: 0, position: BlockPosition::Body { ordinal: 0 } })));
+    }
+
+    #[test]
+    fn rejects_value_and_statement_position_collision() {
+        let mut graph = simple_positioned_graph();
+        graph.statements[0] = TypedStatement::Output {
+            block: 0, position: BlockPosition::body(1), value: ValueId(1),
+        };
+        assert!(matches!(graph.validate_values(), Err(ValueGraphError::DuplicatePosition { block: 0, .. })));
+    }
+
+    #[test]
+    fn rejects_non_dense_block_positions() {
+        let mut graph = simple_positioned_graph();
+        graph.statements[0] = TypedStatement::Output {
+            block: 0, position: BlockPosition::body(4), value: ValueId(1),
+        };
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::NonDensePositions {
+            block: 0, phase: PositionPhase::Body,
+        }));
+    }
+
+    #[test]
+    fn rejects_same_block_use_when_definition_position_is_later() {
+        let mut graph = simple_positioned_graph();
+        graph.values[0].position = BlockPosition::body(2);
+        graph.values[1].position = BlockPosition::body(1);
+        graph.statements[0] = TypedStatement::Output {
+            block: 0, position: BlockPosition::body(3), value: ValueId(1),
+        };
+        assert!(matches!(graph.validate_values(),
+            Err(ValueGraphError::NonDominatingValue { value: ValueId(1), operand: ValueId(0) })));
+    }
+
+    #[test]
+    fn graph_value_vector_order_does_not_define_ssa_order() {
+        let mut graph = simple_positioned_graph();
+        graph.values.reverse();
+        assert_eq!(graph.validate_values(), Ok(()));
+    }
+
+    #[test]
+    fn rejects_non_phi_value_in_entry_position() {
+        let mut graph = simple_positioned_graph();
+        graph.values[0].position = BlockPosition::entry(0);
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::InvalidValuePosition(ValueId(0))));
+    }
+
+    #[test]
+    fn rejects_operation_attached_to_the_wrong_block() {
+        let mut graph = simple_positioned_graph();
+        graph.blocks[0].operations.push(TypedOperation {
+            id: SemanticNodeId(7), block: 9, position: BlockPosition::body(3),
+            operation: Instruction::EnterScope { name: "wrong".into() },
+            input_values: vec![], output_value: None,
+        });
+        assert!(matches!(graph.validate_values(),
+            Err(ValueGraphError::UnknownOperationBlock { operation: SemanticNodeId(7), block: 9 })));
+    }
+
+    #[test]
+    fn rejects_operation_input_defined_after_the_operation() {
+        let mut graph = simple_positioned_graph();
+        graph.blocks[0].operations.push(TypedOperation {
+            id: SemanticNodeId(8), block: 0, position: BlockPosition::body(1),
+            operation: Instruction::Declare { name: "later".into(), kind: ValueKind::Copy, region: None },
+            input_values: vec![ValueId(1)], output_value: None,
+        });
+        graph.values[1].position = BlockPosition::body(2);
+        graph.statements[0] = TypedStatement::Output {
+            block: 0, position: BlockPosition::body(3), value: ValueId(1),
+        };
+        assert!(matches!(graph.validate_values(),
+            Err(ValueGraphError::OperationInputNotAvailable { operation: SemanticNodeId(8), value: ValueId(1) })));
+    }
+
+    #[test]
+    fn rejects_operation_instruction_input_arity_mismatch() {
+        let mut graph = simple_positioned_graph();
+        graph.blocks[0].operations.push(TypedOperation {
+            id: SemanticNodeId(9), block: 0, position: BlockPosition::body(3),
+            operation: Instruction::Declare { name: "x".into(), kind: ValueKind::Copy, region: None },
+            input_values: vec![], output_value: None,
+        });
+        assert!(matches!(graph.validate_values(),
+            Err(ValueGraphError::OperationInputCountMismatch { operation: SemanticNodeId(9), expected: 1, actual: 0 })));
+    }
+
+    #[test]
+    fn rejects_duplicate_operation_identity() {
+        let mut graph = simple_positioned_graph();
+        graph.blocks[0].operations = vec![
+            TypedOperation {
+                id: SemanticNodeId(10), block: 0, position: BlockPosition::body(3),
+                operation: Instruction::EnterScope { name: "a".into() },
+                input_values: vec![], output_value: None,
+            },
+            TypedOperation {
+                id: SemanticNodeId(10), block: 0, position: BlockPosition::body(4),
+                operation: Instruction::ExitScope { name: "a".into() },
+                input_values: vec![], output_value: None,
+            },
+        ];
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::DuplicateOperation(SemanticNodeId(10))));
+    }
+
+    #[test]
+    fn rejects_unexpected_operation_output() {
+        let mut graph = simple_positioned_graph();
+        graph.blocks[0].operations.push(TypedOperation {
+            id: SemanticNodeId(11), block: 0, position: BlockPosition::body(3),
+            operation: Instruction::EnterScope { name: "unexpected".into() },
+            input_values: vec![], output_value: Some(ValueId(1)),
+        });
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::OperationOutputMismatch(SemanticNodeId(11))));
     }
 
     #[test]
