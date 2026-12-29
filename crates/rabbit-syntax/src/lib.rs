@@ -77,7 +77,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
             while i < bytes.len() && bytes[i].is_ascii_digit() { i += 1; }
             let value = source[start..i].parse::<i64>()
                 .map_err(|_| error_span(SourceSpan::new(start, i), "integer literal is out of range"))?;
-            tokens.push(Token { kind: TokenKind::Integer(value), offset: start });
+            tokens.push(Token { kind: TokenKind::Integer(value), offset: start, span: SourceSpan::new(start, i) });
             continue;
         }
         let (kind, width) = match b {
@@ -179,7 +179,7 @@ impl Parser {
                 TokenKind::True => Ok("true".into()), TokenKind::False => Ok("false".into()),
                 _ => Err(error_span(token.span, message)),
             },
-            _ => Err(error(token.offset, message)),
+            _ => Err(error_span(token.span, message)),
         }
     }
     fn program(mut self) -> Result<Program, ParseError> {
@@ -188,8 +188,8 @@ impl Parser {
             self.advance();
             let version = match self.advance().kind {
                 TokenKind::Integer(1) => 1,
-                TokenKind::Integer(_) => return Err(error(self.current().offset, "only Genesis 1 is currently supported as an explicit profile")),
-                _ => return Err(error(self.current().offset, "expected language version after 'genesis'")),
+                TokenKind::Integer(_) => return Err(error_span(self.current().span, "only Genesis 1 is currently supported as an explicit profile")),
+                _ => return Err(error_span(self.current().span, "expected language version after 'genesis'")),
             };
             self.consume(TokenKind::Semicolon, "expected ';' after language version")?;
             self.language_version = version;
@@ -200,7 +200,7 @@ impl Parser {
         self.consume(TokenKind::RightParen, "expected ')' (parameters are not supported yet)")?;
         let statements = self.block_body("expected '{' to begin function body")?;
         if !matches!(self.current().kind, TokenKind::Eof) {
-            return Err(error(self.current().offset, "unexpected tokens after function"));
+            return Err(error_span(self.current().span, "unexpected tokens after function"));
         }
         let program_end = self.tokens[self.current.saturating_sub(1)].span.end_byte;
         Ok(Program { span: SourceSpan::new(program_start, program_end), language_version: self.language_version, name, statements })
@@ -226,7 +226,7 @@ impl Parser {
             TokenKind::Seed | TokenKind::Let => {
                 let mutable = matches!(self.current().kind, TokenKind::Let);
                 if mutable && self.language_version < 1 {
-                    return Err(error(self.current().offset, "mutable bindings require the Genesis 1 profile; add 'genesis 1;'"));
+                    return Err(error_span(self.current().span, "mutable bindings require the Genesis 1 profile; add 'genesis 1;'"));
                 }
                 self.advance();
                 if mutable {
@@ -237,8 +237,8 @@ impl Parser {
                 let ty = match self.advance().kind {
                     TokenKind::IntType => TypeName::Int,
                     TokenKind::BoolType if self.language_version >= 1 => TypeName::Bool,
-                    TokenKind::BoolType => return Err(error(self.current().offset, "Bool requires the Genesis 1 profile; add 'genesis 1;'")),
-                    _ => return Err(error(self.current().offset, "expected type 'Int' or 'Bool'")),
+                    TokenKind::BoolType => return Err(error_span(self.current().span, "Bool requires the Genesis 1 profile; add 'genesis 1;'")),
+                    _ => return Err(error_span(self.current().span, "expected type 'Int' or 'Bool'")),
                 };
                 self.consume(TokenKind::Equal, "expected '=' in binding")?;
                 let value = self.expression()?;
@@ -247,7 +247,7 @@ impl Parser {
             }
             TokenKind::Ident(_) if matches!(self.tokens.get(self.current + 1).map(|t| &t.kind), Some(TokenKind::Equal)) => {
                 if self.language_version < 1 {
-                    return Err(error(self.current().offset, "assignment requires the Genesis 1 profile; add 'genesis 1;'"));
+                    return Err(error_span(self.current().span, "assignment requires the Genesis 1 profile; add 'genesis 1;'"));
                 }
                 let name = match self.advance().kind {
                     TokenKind::Ident(name) => name,
@@ -267,7 +267,7 @@ impl Parser {
                 Ok(Statement::Output(value))
             }
             TokenKind::If => {
-                if self.language_version < 1 { return Err(error(self.current().offset, "if requires the Genesis 1 profile; add 'genesis 1;'")); }
+                if self.language_version < 1 { return Err(error_span(self.current().span, "if requires the Genesis 1 profile; add 'genesis 1;'")); }
                 self.advance();
                 let condition = self.expression()?;
                 let then_body = self.block_body("expected '{' after if condition")?;
@@ -278,7 +278,7 @@ impl Parser {
                 Ok(Statement::If { condition, then_body, else_body })
             }
             TokenKind::For => {
-                if self.language_version < 1 { return Err(error(self.current().offset, "for requires the Genesis 1 profile; add 'genesis 1;'")); }
+                if self.language_version < 1 { return Err(error_span(self.current().span, "for requires the Genesis 1 profile; add 'genesis 1;'")); }
                 self.advance();
                 let name = self.identifier("expected loop variable after 'for'")?;
                 self.consume(TokenKind::In, "expected 'in' after loop variable")?;
@@ -289,31 +289,31 @@ impl Parser {
                 Ok(Statement::ForRange { name, start, end, body })
             }
             TokenKind::While => {
-                if self.language_version < 1 { return Err(error(self.current().offset, "while requires the Genesis 1 profile; add 'genesis 1;'")); }
+                if self.language_version < 1 { return Err(error_span(self.current().span, "while requires the Genesis 1 profile; add 'genesis 1;'")); }
                 self.advance();
                 let condition = self.expression()?;
                 let body = self.block_body("expected '{' after while condition")?;
                 Ok(Statement::While { condition, body })
             }
             TokenKind::Loop => {
-                if self.language_version < 1 { return Err(error(self.current().offset, "loop requires the Genesis 1 profile; add 'genesis 1;'")); }
+                if self.language_version < 1 { return Err(error_span(self.current().span, "loop requires the Genesis 1 profile; add 'genesis 1;'")); }
                 self.advance();
                 let body = self.block_body("expected '{' after loop")?;
                 Ok(Statement::Loop { body })
             }
             TokenKind::Break => {
-                if self.language_version < 1 { return Err(error(self.current().offset, "break requires the Genesis 1 profile; add 'genesis 1;'")); }
+                if self.language_version < 1 { return Err(error_span(self.current().span, "break requires the Genesis 1 profile; add 'genesis 1;'")); }
                 self.advance();
                 self.consume(TokenKind::Semicolon, "expected ';' after break")?;
                 Ok(Statement::Break)
             }
             TokenKind::Continue => {
-                if self.language_version < 1 { return Err(error(self.current().offset, "continue requires the Genesis 1 profile; add 'genesis 1;'")); }
+                if self.language_version < 1 { return Err(error_span(self.current().span, "continue requires the Genesis 1 profile; add 'genesis 1;'")); }
                 self.advance();
                 self.consume(TokenKind::Semicolon, "expected ';' after continue")?;
                 Ok(Statement::Continue)
             }
-            _ => Err(error(self.current().offset, "expected 'seed', 'let mut', assignment, 'echo', 'if', 'for', 'while', 'loop', 'break', or 'continue' statement")),
+            _ => Err(error_span(self.current().span, "expected 'seed', 'let mut', assignment, 'echo', 'if', 'for', 'while', 'loop', 'break', or 'continue' statement")),
         }
     }
     fn expression(&mut self) -> Result<Expr, ParseError> { self.parse_precedence(0) }
@@ -350,7 +350,7 @@ impl Parser {
                 TokenKind::Less | TokenKind::LessEqual |
                 TokenKind::Greater | TokenKind::GreaterEqual
             ) {
-                return Err(error(self.current().offset, "Boolean and comparison operators require the Genesis 1 profile; add 'genesis 1;'"));
+                return Err(error_span(self.current().span, "Boolean and comparison operators require the Genesis 1 profile; add 'genesis 1;'"));
             }
             let token = self.advance();
             let right = self.parse_precedence(precedence + 1)?;
@@ -363,7 +363,7 @@ impl Parser {
                     if matches!(self.current().kind,
                         TokenKind::EqualEqual | TokenKind::BangEqual | TokenKind::Less |
                         TokenKind::LessEqual | TokenKind::Greater | TokenKind::GreaterEqual) {
-                        return Err(error(self.current().offset, "chained comparisons are not supported"));
+                        return Err(error_span(self.current().span, "chained comparisons are not supported"));
                     }
                     let op = match operator {
                         2 => CompareOp::Equal, 3 => CompareOp::NotEqual, 4 => CompareOp::Less,
@@ -395,7 +395,7 @@ impl Parser {
         let token = self.advance();
         if token.kind == TokenKind::Bang {
             if self.language_version < 1 {
-                return Err(error(token.offset, "Boolean operators require the Genesis 1 profile; add 'genesis 1;'"));
+                return Err(error_span(token.span, "Boolean operators require the Genesis 1 profile; add 'genesis 1;'"));
             }
             return Ok(Expr::Not(Box::new(self.parse_precedence(5)?)));
         }
@@ -417,14 +417,14 @@ impl Parser {
                     };
                     Ok(Expr::Name(name.into()))
                 }
-            TokenKind::True | TokenKind::False => Err(error(token.offset, "Boolean literals require the Genesis 1 profile; add 'genesis 1;'")),
+            TokenKind::True | TokenKind::False => Err(error_span(token.span, "Boolean literals require the Genesis 1 profile; add 'genesis 1;'")),
             TokenKind::Ident(name) => Ok(Expr::Name(name)),
             TokenKind::LeftParen => {
                 let expr = self.expression()?;
                 self.consume(TokenKind::RightParen, "expected ')'")?;
                 Ok(expr)
             }
-            _ => Err(error(token.offset, "expected integer, Boolean, identifier, or parenthesized expression")),
+            _ => Err(error_span(token.span, "expected integer, Boolean, identifier, or parenthesized expression")),
         }
     }
 }
