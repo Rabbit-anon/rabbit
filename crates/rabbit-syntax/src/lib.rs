@@ -116,7 +116,7 @@ pub struct Program { pub span: SourceSpan, pub language_version: u32, pub name: 
 pub enum Statement {
     Located { span: SourceSpan, statement: Box<Statement> },
     Binding { name: String, ty: TypeName, value: Expr, mutable: bool },
-    Assignment { name: String, value: Expr },
+    Assignment { name: String, target_span: SourceSpan, value: Expr },
     Output(Expr),
     If { condition: Expr, then_body: Vec<Statement>, else_body: Vec<Statement> },
     ForRange { name: String, start: Expr, end: Expr, body: Vec<Statement> },
@@ -267,14 +267,16 @@ impl Parser {
                 if self.language_version < 1 {
                     return Err(error_span(self.current().span, "assignment requires the Genesis 1 profile; add 'genesis 1;'"));
                 }
-                let name = match self.advance().kind {
+                let name_token = self.advance();
+                let target_span = name_token.span;
+                let name = match name_token.kind {
                     TokenKind::Ident(name) => name,
                     _ => unreachable!(),
                 };
                 self.consume(TokenKind::Equal, "expected '=' in assignment")?;
                 let value = self.expression()?;
                 self.consume(TokenKind::Semicolon, "expected ';' after assignment")?;
-                Ok(Statement::Assignment { name, value })
+                Ok(Statement::Assignment { name, target_span, value })
             }
             TokenKind::Echo => {
                 self.advance();
@@ -504,6 +506,16 @@ mod tests {
         assert!(matches!(program.statements[0].unspanned(), Statement::Binding { mutable: true, name, .. } if name == "count"));
         assert!(matches!(program.statements[1].unspanned(), Statement::Assignment { name, .. } if name == "count"));
     }
+    #[test]
+    fn preserves_assignment_target_identifier_span() {
+        let source = "genesis 1; sprout main() { missing = 2; }";
+        let program = parse(source).unwrap();
+        let Statement::Assignment { target_span, .. } = program.statements[0].unspanned() else {
+            panic!("expected assignment");
+        };
+        assert_eq!(&source[target_span.start_byte..target_span.end_byte], "missing");
+    }
+
     #[test]
     fn rejects_mutable_syntax_in_genesis_zero() {
         assert!(parse("sprout main() { let mut count: Int = 0; }").is_err());
