@@ -741,7 +741,7 @@ impl Compiler {
                         }
                     }
 
-                    self.value_types = outer_types;
+                    self.value_types = outer_types.clone();
                     self.binding_values = outer_bindings;
                     self.binding_ids = outer_ids;
                     self.binding_mutability = outer_mutability;
