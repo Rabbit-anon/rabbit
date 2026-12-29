@@ -215,3 +215,61 @@ The remaining acceptance actions are:
 The candidate is not accepted and must not be described as stable. The outstanding independent review and explicit owner acceptance are hard gates, not paperwork that can be replaced by assistant self-review or passing CI.
 
 The fixed-point analyzer still lacks a mechanized semantic-soundness proof; tests are evidence, not proof. Resource destruction/cleanup remains deferred by contract. Native code generation, production runtime, standard library, package manager, and self-hosting remain outside Genesis 1 acceptance. PR #25 remains open and draft; no merge or deployment has occurred; `main` remains untouched.
+
+
+## 9. Repository-wide stacked implementation review (2026-12-29)
+
+This section records the current integrated candidate after a repository-wide review of the Genesis implementation, the evaluator/compiler path, the .rt convention, VS Code support, and the source-location foundation. It supersedes the older candidate SHAs and workflow snapshots in sections 1–8 for the current stack, but it does not supersede the independent-review or owner-acceptance gates.
+
+### Candidate and branch topology
+
+The source-location, semantic, toolchain, and packaging candidate validated in this section is 0ca80ec27ff186f473f4d64382f79216c82d2e0f. It includes the final source-location fixes, the explicit Rust 1.101.0 toolchain with Clippy installed, and the package metadata with no license selected. The audit document is refreshed in a documentation-only commit on top of this verified candidate.
+
+The review confirmed this stacked dependency order:
+
+1. PR #25 — typed-IR integrity and source spans, based on PR #24.
+2. PR #26 — simultaneous loop-phi evaluation, based on PR #25.
+3. PR #27 — official .rt extension, based on PR #26.
+4. PR #28 — declarative VS Code support, based on PR #27.
+5. PR #29 — UTF-8-byte to UTF-16 LSP source mapping and diagnostic foundation, based on PR #28.
+
+PRs #25–#29 are still open, draft, and unmerged. main has not been changed. No deployment has occurred.
+
+### Confirmed defects fixed during this review
+
+- Duplicate source-location models: PR #29's parallel source-span/token/AST mapping layer was removed. It now uses the canonical source spans already present on the PR #25 lexer, AST, and typed compiler. This prevents two incompatible span types and two competing AST location sources.
+- Line-ending coordinate bug: byte positions on either byte of CRLF previously risked counting the carriage return as a visible UTF-16 column. The source map now handles LF, CRLF, and standalone CR, and maps CRLF bytes consistently to the previous line's content end.
+- Diagnostic precision: assignment target tokens retain their own spans. Undefined assignment targets now identify only the target identifier. Type mismatch checks now identify the actual invalid expression/operand across binding initializers, assignments, output, arithmetic, comparisons, Boolean operators, conditions, and range bounds.
+- Runtime/semantic resource boundary: both the CFG fixed-point checker and the direct straight-line checker reject an owned Resource still live at function/program return. The test for loop fixed-point convergence now uses a Copy binding, and the ownership join regression uses an Identity binding, so those tests exercise their intended invariants rather than being pre-empted by resource cleanup checks.
+- Exclusive-borrow consistency: CopyOut now rejects copying a binding while it has an active exclusive borrow in both checker entry paths.
+- Compiler lint and reproducibility: strict Clippy is enforced; a committed Cargo.lock is used with --locked for both Clippy and tests. rust-toolchain.toml pins Rust 1.101.0 and installs Clippy explicitly.
+- CI configuration: GitHub Actions are pinned to immutable commit SHAs, use Node 24 for the editor workflow, have read-only repository token permissions, and use an explicit Ubuntu runner image. The VSIX packaging CLI is pinned to @vscode/vsce 4.1.1.
+- Editor packaging: VSIX packaging is part of editor CI. No project license has been selected; the repository has no LICENSE file or license package metadata. The packager reports the missing-license warning and still creates the VSIX. This remains an explicit project decision.
+- Documentation: stale README, semantic-checker, and abstract-state-analysis statements that described only an integer, single-block evaluator or claimed phi execution was unsupported were corrected. A broken Genesis 1 specification link was repaired.
+
+### Exact-head verification
+
+For the integrated candidate 0ca80ec27ff186f473f4d64382f79216c82d2e0f:
+
+- GitHub Actions workspace runs [#52578805429](https://github.com/Rabbit-anon/rabbit/actions/runs/52578805429) and [#52578808496](https://github.com/Rabbit-anon/rabbit/actions/runs/52578808496) succeeded for the exact integrated candidate. Both installed Rust 1.101.0 with Clippy, passed strict cargo clippy --workspace --all-targets --locked -- -D warnings, and passed cargo test --workspace --locked.
+- GitHub Actions VS Code run [#52578808500](https://github.com/Rabbit-anon/rabbit/actions/runs/52578808500) succeeded for the exact integrated candidate. All five Node tests passed, and the workflow built a seven-file VSIX package using the pinned @vscode/vsce 4.1.1 CLI. vsce reports a missing-LICENSE warning because no license has been selected; the warning is not suppressed.
+- The implementation candidate's 18 Markdown files were scanned for relative local links; no broken local links were found. The abstract-state-analysis document was subsequently corrected, and its local links are included in the current recheck.
+- No local Cargo run is claimed. CI is the available exact-head verification.
+
+The tests covering exact nested AST ranges, undefined-name spans, operand-specific type mismatch spans, and Unicode-aware UTF-16 positions all passed as part of the exact-head workspace run. The four previously stated prerequisites for starting LSP implementation are therefore met. The LSP implementation itself has not started.
+
+### Remaining risks and work not verified
+
+- Independent review: GitHub still reports no submitted formal independent contributor review for PR #25 or this stack. Assistant-performed source inspection and passing CI are not a substitute.
+- Pre-1.0 API surface: the public AST/parser model now includes source-location structure. Downstream Rust code that constructs these public AST types directly may need source changes. This API surface needs review before any stable public crate release.
+- Licensing: no license has been selected. Do not distribute the repository or VSIX under an assumed MIT or other grant; the packager's missing-license warning remains visible until the project owner decides.
+- Dependency security: a committed lockfile makes resolution reproducible; it does not prove dependencies are vulnerability-free. No cargo audit or Dependabot advisory review is claimed.
+- Editor behavior: the extension's metadata, grammar, snippets, tests, and VSIX packaging pass. A manual VS Code Extension Host UI session has not been performed.
+- Semantic assurance: the abstract dataflow analyzer has no mechanized soundness proof. Tests validate modeled cases, not full language soundness or memory safety.
+- Deferred facilities: deterministic resource destruction/cleanup, ownership constructs in RABBIT source syntax, full effects/capabilities in source syntax, native code generation, a production runtime, standard library, package manager, and self-hosting remain outside this milestone.
+
+### Current decision
+
+Implementation/test evidence for the current candidate: PASS. Genesis 1 acceptance: BLOCKED.
+
+Do not describe Genesis 1 as accepted or stable. The stack still requires a formal review by someone other than the PR author, resolution of any review findings with exact-head revalidation, and explicit owner acceptance. PRs #25–#29 remain draft and unmerged; no deployment has occurred; main remains untouched.

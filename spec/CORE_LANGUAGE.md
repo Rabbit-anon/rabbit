@@ -1,6 +1,6 @@
 # RABBIT Core Language — Genesis Draft 0
 
-**Status:** experimental, versioned language specification. Genesis 0 remains the compatibility baseline; the implemented Genesis 1 subset is defined in [Genesis 1 Boolean and Structured Control-Flow Semantics](GENESIS_1_CONTROL_FLOW.md).
+**Status:** experimental, versioned language specification. Genesis 0 remains the compatibility baseline; the implemented Genesis 1 subset is defined in [Genesis 1 Boolean and Structured Control-Flow Semantics](GENESIS_1_STATE_AND_CONTROL_FLOW.md).
 
 ## 1. Design boundary
 

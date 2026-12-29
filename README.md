@@ -8,7 +8,7 @@ RABBIT explores a hybrid of explicit programming and typed, contract-constrained
 
 **Genesis / research prototype — not production-ready.**
 
-The current executable artifacts include a Rust-based lexer/parser, a compiler-owned typed SSA value graph, a fixed-point semantic CFG checker, and a reference evaluator for the Genesis integer subset. The evaluator consumes the compiler graph; it does not maintain a separate parser/type-checker pipeline. Rust is temporary implementation infrastructure: it is not required by RABBIT programs and does not define RABBIT's syntax, type system, memory model, runtime, compiler architecture, or long-term implementation language.
+The current executable artifacts include a Rust-based lexer/parser, a compiler-owned typed SSA value graph, a fixed-point semantic CFG checker, and a reference evaluator for the implemented Genesis 0 and Genesis 1 source subset. The evaluator consumes the compiler graph; it does not maintain a separate parser/type-checker pipeline. Rust is temporary implementation infrastructure: it is not required by RABBIT programs and does not define RABBIT's syntax, type system, memory model, runtime, compiler architecture, or long-term implementation language.
 
 The project is working toward:
 
@@ -25,7 +25,7 @@ Features are implemented only when source code and tests demonstrate them. A des
 
 The official RABBIT source-file extension is `.rt`, for example `hello.rt`. The earlier `.rabbit` extension remains accepted for compatibility; new examples and projects should use `.rt`. A preview Visual Studio Code language extension is available in [`editors/vscode`](editors/vscode/README.md), with syntax highlighting and basic editor configuration.
 
-## Run the Genesis 0 reference evaluator
+## Run the reference evaluator
 
 With a stable Rust toolchain installed:
 
@@ -35,7 +35,7 @@ cargo run -p rabbit-eval -- -
 cargo test --workspace
 ```
 
-The hyphen reads source from standard input. The evaluator prints one line per echo statement and reports structured phase/code diagnostics on standard error. It supports only the syntax listed in [Conformance Format](spec/CONFORMANCE_FORMAT.md).
+The hyphen reads source from standard input. The evaluator prints one line per echo statement and reports structured phase/code diagnostics on standard error. Genesis 0 remains the default; a source file beginning with `genesis 1;` selects the implemented Genesis 1 profile. The current grammar and conformance fixtures are documented in [Conformance Format](spec/CONFORMANCE_FORMAT.md) and [Genesis 1 State and Control-Flow Semantics](spec/GENESIS_1_STATE_AND_CONTROL_FLOW.md).
 
 ## Design commitments
 
@@ -49,7 +49,7 @@ The hyphen reads source from standard input. The evaluator prints one line per e
 
 ## Semantic checker prototype
 
-The `rabbit-semantics` crate checks a typed semantic instruction stream for affine moves, borrow conflicts, region escape, declared effects, and granted capabilities. It does not yet consume parsed RABBIT source or implement control-flow-sensitive analysis; it is an executable research prototype, not a production safety guarantee. See [Semantic Checker](spec/SEMANTIC_CHECKER.md).
+The `rabbit-semantics` crate lowers the implemented Genesis source subset into a compiler-owned typed SSA graph, validates CFG/phi/definition-order invariants, and runs a fixed-point dataflow checker over reachable control flow. Its lower-level model also includes ownership, borrow, region, effect, and capability rules, but the current source language does not yet expose every one of those facilities. It is an executable research prototype, not a production safety guarantee or a mechanized proof. See [Semantic Checker](spec/SEMANTIC_CHECKER.md).
 
 ## Architecture documents
 
@@ -66,9 +66,8 @@ The `rabbit-semantics` crate checks a typed semantic instruction stream for affi
 
 - `spec/` — normative and proposed language/semantics documents.
 - `research/` — hypotheses, prior-art notes, algorithm proposals, and experiment protocols.
-- `crates/` — current bootstrap parser and reference evaluator for the Genesis integer subset.
+- `crates/` — temporary Rust bootstrap parser, typed compiler/semantic analysis, and reference evaluator for the executable Genesis 0/1 subset.
 - `tests/` — versioned JSON conformance suites and their schema.
-- `benchmarks/` — reproducible performance and resource experiments.
 
 ## Genesis non-goals
 
@@ -83,4 +82,4 @@ The `rabbit-semantics` crate checks a typed semantic instruction stream for affi
 
 The versioned specification and conformance tests define expected behavior. If implementation and specification disagree, record and resolve the discrepancy. Experimental features must remain clearly marked until their relevant specification, safety, and conformance gates are met.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) when available; repository workflow documentation is still being established.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the implementation, validation, and review workflow.

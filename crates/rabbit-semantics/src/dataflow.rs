@@ -216,7 +216,7 @@ fn transfer(
                 return Err(semantic_error("RegionNesting", index,
                     format!("region '{name}' is not the innermost active region"), block));
             }
-            if state.borrows.values().any(|b| b.owner != "" &&
+            if state.borrows.values().any(|b| !b.owner.is_empty() &&
                 state.bindings.get(&b.owner).is_some_and(|v| v.region.as_deref() == Some(name))) {
                 return Err(semantic_error("RegionHasLiveBorrow", index,
                     format!("region '{name}' contains a possibly live borrow"), block));
@@ -300,6 +300,10 @@ fn transfer(
             let source = require_binding(state, from, index, block)?;
             let region = source.region.as_ref().ok_or_else(|| semantic_error(
                 "NotRegionBound", index, format!("binding '{from}' is not region-bound"), block))?;
+            if state.borrows.values().any(|borrow| borrow.owner == *from && borrow.kind == BorrowKind::Exclusive) {
+                return Err(semantic_error("UseDuringExclusiveBorrow", index,
+                    format!("binding '{from}' cannot be copied out while exclusively borrowed"), block));
+            }
             if source.kind != ValueKind::Copy {
                 return Err(semantic_error("RegionEscape", index,
                     format!("non-Copy value '{from}' cannot be copied out of region '{region}'"), block));
@@ -388,6 +392,12 @@ pub fn check_dataflow(
                 return Err(semantic_error("RegionNotExited", block.instructions.len(),
                     format!("region '{region}' remains active at return"), id));
             }
+            if let Some((name, _binding)) = state.bindings.iter().find(|(_, binding)| {
+                binding.kind == ValueKind::Resource && binding.ownership != Ownership::Moved
+            }) {
+                return Err(semantic_error("LiveResourceAtReturn", block.instructions.len(),
+                    format!("resource '{name}' remains owned at function return"), id));
+            }
         }
 
         for target in successors(block) {
@@ -430,7 +440,9 @@ mod tests {
             entry: 0,
             blocks: vec![
                 block(0, vec![Instruction::Declare {
-                    name: "item".into(), kind: ValueKind::Resource, region: None,
+                    // This test covers fixed-point convergence, not resource
+                    // cleanup. A Copy value may remain live at function return.
+                    name: "item".into(), kind: ValueKind::Copy, region: None,
                 }], Terminator::Jump { target: 1 }),
                 block(1, vec![], Terminator::Branch { then_target: 2, else_target: 3 }),
                 block(2, vec![Instruction::Use { name: "item".into() }], Terminator::Jump { target: 1 }),
@@ -446,7 +458,7 @@ mod tests {
             entry: 0,
             blocks: vec![
                 block(0, vec![Instruction::Declare {
-                    name: "socket".into(), kind: ValueKind::Resource, region: None,
+                    name: "socket".into(), kind: ValueKind::Identity, region: None,
                 }], Terminator::Jump { target: 1 }),
                 block(1, vec![], Terminator::Branch { then_target: 2, else_target: 3 }),
                 block(2, vec![Instruction::Move {
@@ -732,6 +744,34 @@ mod tests {
             ], Terminator::Return)],
         };
         assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code, "ScopeHasLiveBorrow");
+    }
+
+    #[test]
+    fn rejects_copy_out_during_exclusive_borrow_in_cfg() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::EnterRegion { name: "scratch".into() },
+                Instruction::Declare { name: "number".into(), kind: ValueKind::Copy, region: Some("scratch".into()) },
+                Instruction::Borrow { name: "number".into(), borrow_id: "write".into(), kind: BorrowKind::Exclusive },
+                Instruction::CopyOut { from: "number".into(), to: "escaped".into() },
+            ], Terminator::Return)],
+        };
+        let error = check_dataflow(&graph, &Policy::default()).unwrap_err();
+        assert_eq!(error.code, "UseDuringExclusiveBorrow");
+    }
+
+    #[test]
+    fn rejects_unscoped_live_resource_at_function_return() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::Declare { name: "socket".into(), kind: ValueKind::Resource, region: None },
+            ], Terminator::Return)],
+        };
+        let error = check_dataflow(&graph, &Policy::default()).unwrap_err();
+        assert_eq!(error.code, "LiveResourceAtReturn");
+        assert!(error.message.contains("socket"));
     }
 
     #[test]

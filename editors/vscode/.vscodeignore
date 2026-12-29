@@ -1,2 +1,6 @@
 test/**
 **/*.test.js
+.vscode/**
+.github/**
+node_modules/**
+*.vsix

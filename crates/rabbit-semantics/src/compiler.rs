@@ -159,7 +159,7 @@ impl TypedSemanticGraph {
                 };
                 (statement_block == block
                     && statement_binding == binding
-                    && position.map_or(true, |limit| statement_position < limit))
+                    && position.is_none_or(|limit| statement_position < limit))
                     .then_some((statement_position, value))
             }).max_by_key(|(statement_position, _)| *statement_position).map(|(_, value)| value);
             if local_definition.is_some() { return local_definition; }
@@ -734,6 +734,18 @@ impl CompileError {
     }
 }
 
+fn type_mismatch_for_expression(
+    expected: SemanticType,
+    actual: SemanticType,
+    expression: &Expr,
+) -> CompileError {
+    let error = CompileError::TypeMismatch { expected, actual };
+    match expression {
+        Expr::Located { span, .. } => error.with_span(*span),
+        _ => error,
+    }
+}
+
 impl Compiler {
     fn allocate_position(&mut self, block: u32, phase: PositionPhase) -> BlockPosition {
         let counters = match phase {
@@ -870,10 +882,10 @@ impl Compiler {
                 let left_ty = self.type_of(left_id);
                 let right_ty = self.type_of(right_id);
                 if left_ty != SemanticType::Int {
-                    return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual: left_ty });
+                    return Err(type_mismatch_for_expression(SemanticType::Int, left_ty, left));
                 }
                 if right_ty != SemanticType::Int {
-                    return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual: right_ty });
+                    return Err(type_mismatch_for_expression(SemanticType::Int, right_ty, right));
                 }
                 Ok(self.define_value(SemanticType::Int, TypedValueKind::Binary {
                     op: *op, left: left_id, right: right_id,
@@ -883,7 +895,7 @@ impl Compiler {
                 let operand_id = self.expression(operand)?;
                 let actual = self.type_of(operand_id);
                 if actual != SemanticType::Bool {
-                    return Err(CompileError::TypeMismatch { expected: SemanticType::Bool, actual });
+                    return Err(type_mismatch_for_expression(SemanticType::Bool, actual, operand));
                 }
                 Ok(self.define_value(SemanticType::Bool, TypedValueKind::Not { operand: operand_id }))
             }
@@ -891,7 +903,7 @@ impl Compiler {
                 let left_id = self.expression(left)?;
                 let left_ty = self.type_of(left_id);
                 if left_ty != SemanticType::Bool {
-                    return Err(CompileError::TypeMismatch { expected: SemanticType::Bool, actual: left_ty });
+                    return Err(type_mismatch_for_expression(SemanticType::Bool, left_ty, left));
                 }
                 let rhs_block = self.new_block();
                 let short_block = self.new_block();
@@ -912,7 +924,7 @@ impl Compiler {
                 let right_id = self.expression(right)?;
                 let right_ty = self.type_of(right_id);
                 if right_ty != SemanticType::Bool {
-                    return Err(CompileError::TypeMismatch { expected: SemanticType::Bool, actual: right_ty });
+                    return Err(type_mismatch_for_expression(SemanticType::Bool, right_ty, right));
                 }
                 let right_predecessor = self.current_block;
                 self.terminate(Terminator::Jump { target: join_block }, None);
@@ -927,10 +939,13 @@ impl Compiler {
             Expr::Compare { op, left, right } => {
                 let left_id = self.expression(left)?;
                 let right_id = self.expression(right)?;
-                for ty in [self.type_of(left_id), self.type_of(right_id)] {
-                    if ty != SemanticType::Int {
-                        return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual: ty });
-                    }
+                let left_ty = self.type_of(left_id);
+                if left_ty != SemanticType::Int {
+                    return Err(type_mismatch_for_expression(SemanticType::Int, left_ty, left));
+                }
+                let right_ty = self.type_of(right_id);
+                if right_ty != SemanticType::Int {
+                    return Err(type_mismatch_for_expression(SemanticType::Int, right_ty, right));
                 }
                 Ok(self.define_value(SemanticType::Bool, TypedValueKind::Compare {
                     op: *op, left: left_id, right: right_id,
@@ -958,7 +973,7 @@ impl Compiler {
                     let actual = self.type_of(value_id);
                     let expected = match ty { TypeName::Int => SemanticType::Int, TypeName::Bool => SemanticType::Bool };
                     if actual != expected {
-                        return Err(CompileError::TypeMismatch { expected, actual });
+                        return Err(type_mismatch_for_expression(expected, actual, value));
                     }
                     self.emit(Instruction::Declare { name: name.clone(), kind: ValueKind::Copy, region: None },
                         vec![value_id], None);
@@ -969,9 +984,9 @@ impl Compiler {
                     let position = self.allocate_position(self.current_block, PositionPhase::Body);
                     self.statements.push(TypedStatement::Binding { block: self.current_block, position, source_span: self.current_statement_span, source_derived: true, name: name.clone(), binding, value: value_id });
                 }
-                Statement::Assignment { name, value } => {
+                Statement::Assignment { name, target_span, value } => {
                     let binding = self.binding_ids.get(name).copied()
-                        .ok_or_else(|| CompileError::UndefinedName(name.clone()))?;
+                        .ok_or_else(|| CompileError::UndefinedName(name.clone()).with_span(*target_span))?;
                     if self.binding_mutability.get(name) != Some(&BindingMutability::Mutable) {
                         return Err(CompileError::AssignmentToImmutable(name.clone()));
                     }
@@ -980,7 +995,7 @@ impl Compiler {
                     let value_id = self.expression(value)?;
                     let actual = self.type_of(value_id);
                     if actual != expected {
-                        return Err(CompileError::TypeMismatch { expected, actual });
+                        return Err(type_mismatch_for_expression(expected, actual, value));
                     }
                     let position = self.allocate_position(self.current_block, PositionPhase::Body);
                     self.statements.push(TypedStatement::Assignment {
@@ -994,7 +1009,7 @@ impl Compiler {
                     let output_supported = actual == SemanticType::Int
                         || (self.language_version >= 1 && actual == SemanticType::Bool);
                     if !output_supported {
-                        return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual });
+                        return Err(type_mismatch_for_expression(SemanticType::Int, actual, value));
                     }
                     let position = self.allocate_position(self.current_block, PositionPhase::Body);
                     self.statements.push(TypedStatement::Output { block: self.current_block, position, source_span: self.current_statement_span, source_derived: true, value: value_id });
@@ -1003,7 +1018,7 @@ impl Compiler {
                     let condition_id = self.expression(condition)?;
                     let actual = self.type_of(condition_id);
                     if actual != SemanticType::Bool {
-                        return Err(CompileError::TypeMismatch { expected: SemanticType::Bool, actual });
+                        return Err(type_mismatch_for_expression(SemanticType::Bool, actual, condition));
                     }
                     let then_block = self.new_block();
                     let else_block = self.new_block();
@@ -1081,10 +1096,13 @@ impl Compiler {
                 Statement::ForRange { name, start, end, body } => {
                     let start_id = self.expression(start)?;
                     let end_id = self.expression(end)?;
-                    for ty in [self.type_of(start_id), self.type_of(end_id)] {
-                        if ty != SemanticType::Int {
-                            return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual: ty });
-                        }
+                    let start_type = self.type_of(start_id);
+                    if start_type != SemanticType::Int {
+                        return Err(type_mismatch_for_expression(SemanticType::Int, start_type, start));
+                    }
+                    let end_type = self.type_of(end_id);
+                    if end_type != SemanticType::Int {
+                        return Err(type_mismatch_for_expression(SemanticType::Int, end_type, end));
                     }
 
                     let preheader = self.current_block;
@@ -1213,7 +1231,7 @@ impl Compiler {
                     let condition_id = self.expression(condition)?;
                     let actual = self.type_of(condition_id);
                     if actual != SemanticType::Bool {
-                        return Err(CompileError::TypeMismatch { expected: SemanticType::Bool, actual });
+                        return Err(type_mismatch_for_expression(SemanticType::Bool, actual, condition));
                     }
                     let condition_predecessor = self.current_block;
                     self.terminate(Terminator::Branch {
@@ -2050,7 +2068,7 @@ mod tests {
 
     #[test]
     fn rejects_read_binding_without_use_operation_even_when_binding_version_is_stale() {
-        let mut graph = TypedSemanticGraph {
+        let graph = TypedSemanticGraph {
             function_name: "orphan-stale-read".into(), source_text: String::new(), entry: 0,
             blocks: vec![TypedBasicBlock { id: 0, operations: vec![], branch_condition: None,
                 terminator_source_span: None, terminator_source_derived: false, terminator: Terminator::Return }],

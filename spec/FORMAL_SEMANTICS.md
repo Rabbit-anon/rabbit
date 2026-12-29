@@ -3,7 +3,7 @@
 **Status:** formalization proposal; non-normative and incomplete. The Genesis 0 reference evaluator implements only the existing integer-expression subset.  
 **Depends on:** [Computational Foundations](COMPUTATIONAL_FOUNDATIONS.md), [Core Language](CORE_LANGUAGE.md), and [Execution Model](EXECUTION_MODEL.md).
 
-This document defines candidate judgments, transition systems, and conformance obligations. The parser and reference evaluator implement only the narrow Genesis integer subset; they do not implement the ownership, capability, region, task, cancellation, or cleanup rules. The Genesis 0 choices in §12 resolve the design profile but do not make unimplemented facilities executable.
+This document defines candidate judgments, transition systems, and conformance obligations. The parser and reference evaluator implement a narrow Genesis 0/1 source subset: a single zero-argument function with integer and Boolean expressions, bindings, and the documented structured-control-flow constructs. They do not implement the ownership, capability, region, task, cancellation, or cleanup rules described by this research draft. The Genesis 0 choices in §12 resolve the design profile but do not make unimplemented facilities executable.
 
 ## 1. Scope and semantic domains
 
@@ -310,10 +310,10 @@ These decisions make the selected Genesis 0 behavior unambiguous. They do not im
 
 The following remain outside the executable Genesis 0 subset and must be settled before the corresponding features are implemented: exact borrow-checking and reborrowing rules; actor/mailbox semantics; resource transfer across isolation domains; async resource-close protocols; task fairness and priority; explicit fail-fast supervision if ever added; floating-point semantics; effect polymorphism; capability delegation and revocation races for multi-step operations; ABI/FFI guarantees; and a proof or mechanized model of preservation/progress for an expanded language.
 
-The current parser supports only a small integer-expression subset. The reference evaluator will cover that subset only. No implementation may claim conformance for unimplemented semantic facilities.
+The current parser/evaluator support the narrow Genesis 0/1 subset described in the repository's conformance fixtures. No implementation may claim conformance for ownership, capability, region, task, cancellation, cleanup, or other semantic facilities that are not represented in source and exercised end-to-end.
 
 ## 14. Normative status and versioning
 
 All rules here are proposed, not normative. A normative edition must assign a language version; freeze grammar, semantic domains, judgments, and transition rules; remove omitted premises; prove or machine-check applicable preservation/progress claims; define cleanup/task/cancellation policies; and provide stable structured diagnostics plus conformance tests.
 
-The current parser supports only a small integer-expression subset. It cannot execute or validate most examples here. No compiler expansion should rely on unresolved research questions in §13.
+The current parser/evaluator cannot execute or validate most of the broader examples and facilities in this research draft. No compiler expansion should rely on unresolved research questions in §13.

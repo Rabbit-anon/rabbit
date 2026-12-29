@@ -987,13 +987,66 @@ mod tests {
     }
 
     #[test]
-    fn type_mismatch_diagnostic_retains_the_expression_span() {
-        let expression = "1 + true";
-        let source = format!("genesis 1; sprout main() {{ echo({expression}); }}");
-        let diagnostic = run(&source).unwrap_err();
-        let start = source.find(expression).unwrap();
+    fn type_mismatch_diagnostic_highlights_the_invalid_binary_operand() {
+        let source = "genesis 1; sprout main() { echo(1 + true); }";
+        let diagnostic = run(source).unwrap_err();
+        let start = source.find("true").unwrap();
         assert_eq!(diagnostic.code, "TypeMismatch");
-        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + expression.len())));
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + "true".len())));
+    }
+
+    #[test]
+    fn type_mismatch_diagnostic_highlights_invalid_left_logical_operand() {
+        let source = "genesis 1; sprout main() { if 1 && true { echo(1); } }";
+        let diagnostic = run(source).unwrap_err();
+        let start = source.find("if 1").unwrap() + "if ".len();
+        assert_eq!(diagnostic.code, "TypeMismatch");
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + 1)));
+    }
+
+    #[test]
+    fn type_mismatch_diagnostic_highlights_invalid_comparison_operand() {
+        let source = "genesis 1; sprout main() { if true < 1 { echo(1); } }";
+        let diagnostic = run(source).unwrap_err();
+        let start = source.find("true").unwrap();
+        assert_eq!(diagnostic.code, "TypeMismatch");
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + "true".len())));
+    }
+
+    #[test]
+    fn undefined_assignment_target_diagnostic_highlights_only_the_identifier() {
+        let source = "genesis 1; sprout main() { missing = 2; }";
+        let diagnostic = run(source).unwrap_err();
+        let start = source.find("missing").unwrap();
+        assert_eq!(diagnostic.code, "UndefinedName");
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + "missing".len())));
+    }
+
+    #[test]
+    fn binding_initializer_type_mismatch_highlights_the_initializer_expression() {
+        let source = "genesis 1; sprout main() { seed count: Int = true; }";
+        let diagnostic = run(source).unwrap_err();
+        let start = source.find("true").unwrap();
+        assert_eq!(diagnostic.code, "TypeMismatch");
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + "true".len())));
+    }
+
+    #[test]
+    fn assignment_type_mismatch_highlights_the_rhs_expression() {
+        let source = "genesis 1; sprout main() { let mut count: Int = 1; count = true; }";
+        let diagnostic = run(source).unwrap_err();
+        let start = source.rfind("true").unwrap();
+        assert_eq!(diagnostic.code, "TypeMismatch");
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + "true".len())));
+    }
+
+    #[test]
+    fn condition_type_mismatch_highlights_the_condition_expression() {
+        let source = "genesis 1; sprout main() { if 1 { echo(1); } }";
+        let diagnostic = run(source).unwrap_err();
+        let start = source.find("if 1").unwrap() + "if ".len();
+        assert_eq!(diagnostic.code, "TypeMismatch");
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + 1)));
     }
 
     #[test]
