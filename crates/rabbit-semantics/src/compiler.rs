@@ -2068,7 +2068,7 @@ mod tests {
 
     #[test]
     fn rejects_read_binding_without_use_operation_even_when_binding_version_is_stale() {
-        let mut graph = TypedSemanticGraph {
+        let graph = TypedSemanticGraph {
             function_name: "orphan-stale-read".into(), source_text: String::new(), entry: 0,
             blocks: vec![TypedBasicBlock { id: 0, operations: vec![], branch_condition: None,
                 terminator_source_span: None, terminator_source_derived: false, terminator: Terminator::Return }],
