@@ -1417,6 +1417,8 @@ mod tests {
     fn phi_test_blocks() -> Vec<TypedBasicBlock> {
         vec![
             TypedBasicBlock { id: 0, operations: vec![], branch_condition: Some(ValueId(100)),
+                terminator_source_span: None,
+                terminator_source_derived: false,
                 terminator: Terminator::Branch { then_target: 1, else_target: 2 } },
             TypedBasicBlock { id: 1, operations: vec![], branch_condition: None, terminator_source_span: None, terminator_source_derived: false, terminator: Terminator::Jump { target: 3 } },
             TypedBasicBlock { id: 2, operations: vec![], branch_condition: None, terminator_source_span: None, terminator_source_derived: false, terminator: Terminator::Jump { target: 3 } },
@@ -1493,6 +1495,8 @@ mod tests {
             function_name: "test".into(), source_text: String::new(), entry: 0,
             blocks: vec![
                 TypedBasicBlock { id: 0, operations: vec![], branch_condition: Some(ValueId(100)),
+                    terminator_source_span: None,
+                    terminator_source_derived: false,
                     terminator: Terminator::Branch { then_target: 1, else_target: 2 } },
                 TypedBasicBlock { id: 1, operations: vec![], branch_condition: None, terminator_source_span: None, terminator_source_derived: false, terminator: Terminator::Jump { target: 3 } },
                 TypedBasicBlock { id: 2, operations: vec![], branch_condition: None, terminator_source_span: None, terminator_source_derived: false, terminator: Terminator::Jump { target: 3 } },
@@ -1516,6 +1520,8 @@ mod tests {
             function_name: "test".into(), source_text: String::new(), entry: 0,
             blocks: vec![
                 TypedBasicBlock { id: 0, operations: vec![], branch_condition: Some(ValueId(100)),
+                    terminator_source_span: None,
+                    terminator_source_derived: false,
                     terminator: Terminator::Branch { then_target: 1, else_target: 2 } },
                 TypedBasicBlock { id: 1, operations: vec![], branch_condition: None, terminator_source_span: None, terminator_source_derived: false, terminator: Terminator::Jump { target: 3 } },
                 TypedBasicBlock { id: 2, operations: vec![], branch_condition: None, terminator_source_span: None, terminator_source_derived: false, terminator: Terminator::Jump { target: 3 } },
@@ -1539,6 +1545,8 @@ mod tests {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), source_text: String::new(), entry: 0,
             blocks: vec![TypedBasicBlock { id: 0, operations: vec![], branch_condition: None,
+                terminator_source_span: None,
+                terminator_source_derived: false,
                 terminator: Terminator::Jump { target: 99 } }],
             values: vec![], statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
         };
@@ -1553,6 +1561,8 @@ mod tests {
             function_name: "test".into(), source_text: String::new(), entry: 0,
             blocks: vec![
                 TypedBasicBlock { id: 0, operations: vec![], branch_condition: None,
+                    terminator_source_span: None,
+                    terminator_source_derived: false,
                     terminator: Terminator::Branch { then_target: 1, else_target: 2 } },
                 TypedBasicBlock { id: 1, operations: vec![], branch_condition: None, terminator_source_span: None, terminator_source_derived: false, terminator: Terminator::Return },
                 TypedBasicBlock { id: 2, operations: vec![], branch_condition: None, terminator_source_span: None, terminator_source_derived: false, terminator: Terminator::Return },
@@ -1567,6 +1577,8 @@ mod tests {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), source_text: String::new(), entry: 0,
             blocks: vec![TypedBasicBlock { id: 0, operations: vec![], branch_condition: None,
+                terminator_source_span: None,
+                terminator_source_derived: false,
                 terminator: Terminator::Return }],
             values: vec![TypedValue {
                 id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
