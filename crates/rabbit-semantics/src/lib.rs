@@ -91,6 +91,7 @@ struct Binding {
     scope: Option<String>,
     ownership: Ownership,
     region: Option<String>,
+    region_expired: bool,
     shared_borrows: BTreeSet<String>,
     exclusive_borrow: Option<String>,
 }
@@ -102,6 +103,7 @@ impl Binding {
             scope,
             ownership: Ownership::Available,
             region,
+            region_expired: false,
             shared_borrows: BTreeSet::new(),
             exclusive_borrow: None,
         }
@@ -184,9 +186,13 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                     return Err(fail("LiveResourceAtRegionExit",
                         format!("region '{name}' contains an owned resource that was not transferred or released")));
                 }
-                // Region names may be reused after exit. Remove expired bindings so
-                // re-entering a region with the same name cannot revive old values.
-                state.bindings.retain(|_, binding| binding.region.as_deref() != Some(name.as_str()));
+                // Keep expired bindings for precise diagnostics, but never revive
+                // them if a later region reuses this name.
+                for binding in state.bindings.values_mut() {
+                    if binding.region.as_deref() == Some(name.as_str()) {
+                        binding.region_expired = true;
+                    }
+                }
                 state.regions.pop();
                 state.region_scopes.remove(name);
             }
@@ -208,7 +214,7 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 if binding.ownership == Ownership::Moved {
                     return Err(fail("UseAfterMove", format!("binding '{name}' was moved")));
                 }
-                if binding.region.as_ref().is_some_and(|region| !state.regions.contains(region)) {
+                if binding.region_expired || binding.region.as_ref().is_some_and(|region| !state.regions.contains(region)) {
                     return Err(fail("RegionExpired", format!("binding '{name}' belongs to an exited region")));
                 }
                 if binding.exclusive_borrow.is_some() {
@@ -292,7 +298,7 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 let region_name = binding.region.as_ref().ok_or_else(|| {
                     fail("NotRegionBound", format!("binding '{from}' is not allocated in a region"))
                 })?;
-                if !state.regions.contains(region_name) {
+                if binding.region_expired || !state.regions.contains(region_name) {
                     return Err(fail("RegionExpired", format!("binding '{from}' belongs to an exited region")));
                 }
                 if binding.exclusive_borrow.is_some() {
