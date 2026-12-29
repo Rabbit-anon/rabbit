@@ -133,12 +133,16 @@ fn evaluate_graph_with_step_limit(
         // The entry block normally has no phis. Retain this path for a graph
         // whose entry is reached without a prepared incoming edge, so malformed
         // graphs still receive the existing MissingPhiPredecessor diagnostic.
-        for value in graph.values.iter().filter(|value| {
-            value.defining_block == current
-                && matches!(&value.kind, TypedValueKind::Phi { .. })
-                && !cache.contains_key(&value.id)
-        }) {
-            evaluate_value(value.id, graph, &mut cache, &predecessors)?;
+        let uncached_phi_ids: Vec<_> = graph.values.iter()
+            .filter(|value| {
+                value.defining_block == current
+                    && matches!(&value.kind, TypedValueKind::Phi { .. })
+                    && !cache.contains_key(&value.id)
+            })
+            .map(|value| value.id)
+            .collect();
+        for value_id in uncached_phi_ids {
+            evaluate_value(value_id, graph, &mut cache, &predecessors)?;
         }
 
         // The validated block-local positions, not vector insertion order,
