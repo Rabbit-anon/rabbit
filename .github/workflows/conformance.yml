@@ -11,5 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Run Clippy across the workspace and all targets
+        run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Run workspace tests and Genesis 0/Genesis 1 conformance suites
         run: cargo test --workspace
