@@ -175,7 +175,7 @@ impl TypedSemanticGraph {
             if predecessors.is_empty() { return None; }
             let mut common_version = None;
             for predecessor in predecessors {
-                let version = self.binding_version_at_point(binding, *predecessor, None, dominance, visiting)?;
+                let version = self.binding_version_at_point(binding, predecessor, None, dominance, visiting)?;
                 if common_version.is_some_and(|known| known != version) { return None; }
                 common_version = Some(version);
             }
