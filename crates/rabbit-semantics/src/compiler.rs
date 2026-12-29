@@ -527,6 +527,9 @@ impl Compiler {
 
     fn compile_statements(&mut self, statements: &[Statement]) -> Result<(), CompileError> {
         for statement in statements {
+            if self.current_terminated {
+                return Err(CompileError::UnreachableStatement);
+            }
             match statement {
                 Statement::Binding { name, ty, value, mutable } => {
                     let value_id = self.expression(value)?;
@@ -923,17 +926,24 @@ impl Compiler {
         let saved_bindings = self.binding_values.clone();
         let saved_ids = self.binding_ids.clone();
         let saved_mutability = self.binding_mutability.clone();
+        let saved_scopes = self.scope_stack.clone();
         let scope = self.next_scope;
         self.next_scope += 1;
         let scope_name = format!("{label}.{scope}");
         self.emit(Instruction::EnterScope { name: scope_name.clone() }, Vec::new(), None);
+        self.scope_stack.push(scope_name.clone());
+        self.current_terminated = false;
         self.compile_statements(statements)?;
-        self.emit(Instruction::ExitScope { name: scope_name }, Vec::new(), None);
+        let body_terminated = self.current_terminated;
+        if !body_terminated {
+            self.emit(Instruction::ExitScope { name: scope_name }, Vec::new(), None);
+        }
         let updated_bindings = self.binding_values.clone();
         self.value_types = saved_types;
         self.binding_values = saved_bindings;
         self.binding_ids = saved_ids;
         self.binding_mutability = saved_mutability;
+        self.scope_stack = saved_scopes;
         for (name, mutability) in &self.binding_mutability {
             if *mutability == BindingMutability::Mutable {
                 if let Some(value) = updated_bindings.get(name) {
@@ -941,6 +951,7 @@ impl Compiler {
                 }
             }
         }
+        self.current_terminated = body_terminated;
         Ok(())
     }
 }
