@@ -1,51 +1,57 @@
-# Executable Semantic Checker — Genesis 0 Prototype
+# Executable Semantic Checker — Genesis Source Subset
 
-**Status:** executable research prototype; not a normative language guarantee and not production-ready.
+**Status:** executable research prototype for the documented Genesis subset; not a normative language-wide guarantee and not production-ready.
 
 ## Purpose
 
-The `rabbit-semantics` crate provides an executable compiler pipeline for the supported Genesis source subset. Parsing is lowered into a compiler-owned typed semantic graph, then projected into a control-flow graph consumed by the semantic dataflow solver. The source grammar is unchanged; ownership, borrowing, regions, effects, and capabilities remain semantic IR concepts rather than new source constructs.
+The `rabbit-semantics` crate participates in the real source-to-evaluator pipeline:
+
+`source -> lexer/parser -> source-located AST -> typed SSA graph -> validated CFG -> fixed-point semantic analysis -> reference evaluator`
+
+`compile_source` and `compile_and_check` operate on parsed RABBIT source. The evaluator consumes the compiler-owned graph; it does not maintain a second parser or type checker. The current language is deliberately narrow: one zero-argument `sprout main()` function per source file, with the implemented Genesis 0 and Genesis 1 statements and expressions. See `spec/GENESIS_1_STATE_AND_CONTROL_FLOW.md`.
+
+The source parser/compiler currently emits ordinary binding, read, scope, branch, loop, and phi structures. The lower-level semantic CFG model additionally defines borrow, region, effect, and capability instructions. Those lower-level rules are exercised through direct CFG tests; the current RABBIT source grammar does not yet provide source constructs that emit all of them.
 
 ## Implemented checks
 
-- **Ownership:** affine move for identity/resource values, use-after-move rejection, move-while-borrowed rejection. Plain Copy values remain usable after a move operation.
-- **Borrowing:** multiple shared borrows may coexist; exclusive borrowing conflicts with every active borrow; exclusive borrows block ordinary use; every possibly active borrow must be ended before a return.
-- **Lexical scopes:** explicit scope entry/exit is tracked in the abstract state; bindings are removed at scope exit, scope stacks must agree at joins, and per-iteration locals can be re-declared after their loop-body scope closes. Borrows created in a scope (including borrows of outer values) must end before that scope exits. Regions are associated with their creating scope and cannot outlive it; an outer region may remain active across an inner scope exit. A live Resource cannot be abandoned at scope exit; until deterministic cleanup is implemented, the checker rejects it.
-- **Regions:** region nesting is checked; region-bound values cannot be accessed after region exit; explicit copy-out creates an independent plain Copy binding; identity and resource values cannot escape.
-- **Effects:** an operation's effect must be declared by the enclosing policy.
-- **Capabilities:** the environment must explicitly map each effect to its required capability, the instruction must request that exact capability, and the capability must be granted. A declaration does not itself grant authority.
+- **Typed values:** integer and Boolean values are distinct; arithmetic, comparison, Boolean operators, conditions, and output are type-checked. Mutable binding updates are lowered to SSA versions and merge phis.
+- **CFG/SSA integrity:** IDs and block ownership are validated; source spans and block-local positions are checked; same-block definitions must precede uses; ordinary cross-block uses must satisfy dominance; phi inputs are validated against their incoming predecessor edges and binding versions.
+- **Ownership model:** the CFG checker models affine moves for identity/resource values, use-after-move rejection, move-while-borrowed rejection, and Copy values that remain usable after a move operation. Current source-level bindings are Copy; source syntax for resource/identity ownership is not implemented.
+- **Borrowing model:** multiple shared borrows may coexist; exclusive borrowing conflicts with every active borrow; exclusive borrows block ordinary use; every possibly active borrow must be ended before a return.
+- **Lexical scopes and resource boundaries:** explicit scope entry/exit is tracked; bindings are removed at scope exit; scope stacks must agree at joins; and per-iteration locals can be re-declared after their loop-body scope closes. Borrows created in a scope must end before exit. Regions cannot outlive their creating scope. Live Resource values are rejected at scope exit and function return until deterministic cleanup is implemented.
+- **Regions:** nesting and region-bound value access are checked; explicit copy-out creates an independent plain Copy binding; identity and resource values cannot escape.
+- **Effects and capabilities (IR-level):** an operation's effect must be declared by the enclosing policy; the environment must map each effect to its required capability; the instruction must request that capability; and the capability must be granted. A declaration does not itself grant authority.
 
 ## CFG dataflow model
 
 The canonical CFG entry point is a forward worklist solver; path enumeration and the 4,096-path cutoff have been removed.
 
 - Each reachable block has an abstract input state. Instructions apply transfer functions, and outgoing states are propagated to successors.
-- At joins, ownership is joined into `MaybeMoved` when predecessors disagree; bindings that are not defined on every predecessor become possibly undefined; borrows are joined as `Must` or `May` active.
-- Region and lexical-scope stacks must agree exactly at a join. Incompatible binding/borrow identities are rejected rather than silently merged. Static definition/borrow sites are retained so unrelated branch-local declarations are not mistaken for one shared value.
+- At joins, ownership is joined into `MaybeMoved` when predecessors disagree; bindings not defined on every predecessor become possibly undefined; borrows are joined as `Must` or `May` active.
+- Region and lexical-scope stacks must agree exactly at a join. Incompatible binding/borrow identities are rejected rather than silently merged. Static definition and borrow sites are retained so unrelated branch-local declarations are not mistaken for one shared value.
 - The state domain is finite for a finite CFG and finite instruction set. The worklist repeats a block when its joined input changes, so reachable cycles are analyzed to a fixed point rather than rejected merely for being cycles.
 - All CFG edges are considered feasible. There is no condition-based path pruning, symbolic execution, or constant propagation.
 
-This is a conservative abstract interpretation, not an executable proof of full RABBIT soundness. It may reject valid programs when the current IR cannot express a safe merge or lexical lifetime precisely. A diagnostic must never be suppressed just to make a graph pass.
+This is a conservative abstract interpretation, not an executable proof of full RABBIT soundness. It may reject valid graphs when the current IR cannot express a safe merge or lexical lifetime precisely. A diagnostic must never be suppressed just to make a graph pass.
 
 ## Compiler-owned typed graph
 
-`compiler::compile_source` parses the existing Genesis grammar and lowers it into `TypedSemanticGraph`, wrapping each function body in an explicit lexical scope. The graph has unique `ValueId` definitions for integer constants, binding reads, and binary operations; typed statements refer to those values, and semantic operations retain their value inputs/outputs. The IR also defines explicit `Phi` merge values with predecessor/value pairs and validates IDs, references, and type agreement. `compile_and_check` sends the graph's CFG projection directly to `check_dataflow`.
+The parser supports Genesis 0 integer bindings, expressions, and output by default. The explicitly selected Genesis 1 profile adds Boolean values/operators/output, mutable bindings and assignment, `if`/`else`, half-open bounded `for` ranges, `while`, unconditional `loop`, `break`, and `continue`. The compiler lowers these constructs into a multi-block `TypedSemanticGraph` with source spans, explicit block-local positions, SSA values, branch/loop terminators, and predecessor-indexed phi nodes. `compile_and_check` validates the graph and sends its CFG projection to `check_dataflow`.
 
-The current parser supports only a single function with integer bindings, integer expressions, and output. Consequently, parsed source currently produces a one-block graph and does not emit phi values. Explicit phi nodes are currently exercised through direct typed-graph construction; full cross-block dominance analysis and source-to-SSA lowering are not yet implemented. The current validator checks direct predecessor membership, complete phi inputs, and that each phi input is defined in its predecessor. Multi-block and loop behavior is exercised by direct typed-CFG construction; no branch or loop syntax has been introduced.
+Phi and malformed-graph tests also construct graphs directly so that invalid predecessor edges, dominance, positions, and mutually dependent loop-carried values can be tested independently of parser reachability. The evaluator consumes the validated graph and executes statements by their explicit positions rather than relying on vector order.
 
 ## Explicit limitations
 
-- No parser syntax for branches, loops, functions with parameters, or user-defined types.
-- The typed graph currently models the supported `Int` subset; general type inference, generic constraints, and typed phi/value nodes are not implemented.
-- The current source grammar has no nested blocks or loop syntax, so nested and per-iteration scope behavior is tested by direct semantic CFG construction rather than parsed source. Shadowing is still rejected; it has not been adopted by the language version.
-- Scope exit rejects live Resource values rather than running cleanup; deterministic cleanup-stack execution is not implemented.
+- No parameters, multiple function declarations, user-defined types, generics, modules, strings, comments, or general-purpose standard library.
+- The source language does not yet expose ownership qualifiers, borrows, regions, effects, or capability declarations. Their current checker rules are IR-level models, not source-level guarantees.
 - No lifetime inference, reborrowing, reference escape analysis, or borrow checking across suspension.
+- Scope exit rejects live Resource values rather than running destructors; deterministic cleanup-stack execution is not implemented.
 - `CopyOut` creates an abstract destination binding only in the checker model; it is not a runtime memory copy or lowering operation.
-- No task/actor isolation, concurrency, cancellation, cleanup, runtime capability revocation, code generation, ABI, or FFI validation.
+- No task/actor isolation, concurrency, cancellation, runtime capability revocation, native code generation, ABI, or FFI validation.
 - This crate and its build currently use Rust as temporary bootstrap implementation infrastructure. That is not a RABBIT user requirement or permanent toolchain design; the staged self-hosting policy remains in `BOOTSTRAP_AND_SELF_HOSTING.md`.
 
 ## Acceptance evidence
 
-Tests cover scalar lattice idempotence, commutativity, associativity and ownership concretization coverage; compatible abstract-state join associativity; branch joins, branch-specific borrow states, incompatible region states, valid loop convergence, and a move that becomes unsafe after a loop back-edge is merged. Compiler tests verify unique typed SSA values, explicit phi shape validation, undefined-name rejection, and parser error preservation. The reference evaluator now consumes the compiler-owned typed graph rather than maintaining a second parser/type-checker. The required CI workflow runs `cargo test --workspace`.
+Tests cover source-to-evaluator Genesis 0/1 conformance, SSA branch and loop merges, nested control flow, short-circuit behavior, malformed typed graphs, dominance and predecessor-edge phi invariants, ownership-lattice properties, branch-specific borrows, incompatible region states, loop fixed-point convergence, source-located compiler/runtime diagnostics, and Unicode/UTF-16 source-map conversion. The required CI workflow runs strict Clippy and the complete workspace test suite.
 
-A passing suite demonstrates only these modeled rules. It does not prove type soundness, memory safety of generated machine code, correctness of a runtime, or full RABBIT conformance.
+A passing suite demonstrates only these modeled rules. It does not prove type soundness, memory safety of future generated machine code, correctness of a production runtime, or full RABBIT conformance.
