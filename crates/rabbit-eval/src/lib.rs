@@ -424,6 +424,52 @@ mod tests {
     }
 
     #[test]
+    fn executes_while_with_mutable_loop_carried_values() {
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut count: Int = 0;
+            while count < 3 {
+                echo(count);
+                count = count + 1;
+            }
+            echo(count);
+        }").unwrap(), vec!["0", "1", "2", "3"]);
+    }
+
+    #[test]
+    fn while_condition_can_skip_the_body_and_short_circuit() {
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut count: Int = 3;
+            while count < 3 { count = count + 1; }
+            echo(count);
+        }").unwrap(), vec!["3"]);
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut count: Int = 0;
+            while count < 3 && true { count = count + 1; }
+            echo(count);
+        }").unwrap(), vec!["3"]);
+    }
+
+    #[test]
+    fn merges_mutable_values_across_nested_while_branches() {
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut count: Int = 0;
+            let mut total: Int = 0;
+            while count < 3 {
+                if count == 1 { total = total + 10; } else { total = total + 1; }
+                count = count + 1;
+            }
+            echo(total);
+        }").unwrap(), vec!["12"]);
+    }
+
+    #[test]
+    fn unconditional_loop_never_falls_through_to_following_statements() {
+        let error = run("genesis 1; sprout main() { loop {} echo(9); }").unwrap_err();
+        assert_eq!(error.phase, Phase::Runtime);
+        assert_eq!(error.code, "ExecutionStepLimit");
+    }
+
+    #[test]
     fn division_truncates_toward_zero() {
         assert_eq!(run("sprout main() { echo((0 - 7) / 2); }").unwrap(), vec!["-3"]);
     }

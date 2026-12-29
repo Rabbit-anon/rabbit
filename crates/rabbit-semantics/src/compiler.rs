@@ -667,25 +667,9 @@ impl Compiler {
                     let next = self.define_value(SemanticType::Int, TypedValueKind::Binary {
                         op: BinaryOp::Add, left: index_id, right: one,
                     });
-                    for (binding_name, phi_id) in &loop_binding_phis {
-                        let body_value = body_bindings.get(binding_name).copied().unwrap_or(*phi_id);
-                        let backedge_value = if body_value == *phi_id {
-                            let binding = outer_ids[binding_name];
-                            let alias = self.define_value(outer_types[binding_name],
-                                TypedValueKind::ReadBinding {
-                                    name: binding_name.clone(), binding, source: *phi_id,
-                                });
-                            self.emit(Instruction::Use { name: binding_name.clone() }, Vec::new(), Some(alias));
-                            alias
-                        } else {
-                            body_value
-                        };
-                        if let Some(phi) = self.values.iter_mut().find(|value| value.id == *phi_id) {
-                            if let TypedValueKind::Phi { incoming } = &mut phi.kind {
-                                incoming.push((latch, backedge_value));
-                            }
-                        }
-                    }
+                    self.add_loop_backedge_values(
+                        &loop_binding_phis, &body_bindings, &outer_ids, &outer_types, latch,
+                    );
                     self.terminate(Terminator::Jump { target: header }, None);
                     if let Some(phi) = self.values.iter_mut().find(|value| value.id == index_id) {
                         if let TypedValueKind::Phi { incoming } = &mut phi.kind { incoming.push((latch, next)); }
@@ -701,9 +685,144 @@ impl Compiler {
                     self.switch_to(exit);
                     self.emit(Instruction::ExitScope { name: format!("for.{name}.{loop_scope}") }, Vec::new(), None);
                 }
+                Statement::While { condition, body } => {
+                    let preheader = self.current_block;
+                    let header = self.new_block();
+                    let body_block = self.new_block();
+                    let latch = self.new_block();
+                    let exit = self.new_block();
+                    self.terminate(Terminator::Jump { target: header }, None);
+
+                    self.switch_to(header);
+                    let outer_types = self.value_types.clone();
+                    let outer_bindings = self.binding_values.clone();
+                    let outer_ids = self.binding_ids.clone();
+                    let outer_mutability = self.binding_mutability.clone();
+                    let mut loop_binding_phis = BTreeMap::new();
+                    for (binding_name, mutability) in &outer_mutability {
+                        if *mutability != BindingMutability::Mutable { continue; }
+                        let initial = outer_bindings[binding_name];
+                        let ty = outer_types[binding_name];
+                        let phi = self.define_phi(ty, vec![(preheader, initial)]);
+                        loop_binding_phis.insert(binding_name.clone(), phi);
+                        self.binding_values.insert(binding_name.clone(), phi);
+                    }
+
+                    // The condition is lowered at the header, so it is reevaluated
+                    // exactly once on every entry, including the first.
+                    let condition_id = self.expression(condition)?;
+                    let actual = self.type_of(condition_id);
+                    if actual != SemanticType::Bool {
+                        return Err(CompileError::TypeMismatch { expected: SemanticType::Bool, actual });
+                    }
+                    self.terminate(Terminator::Branch {
+                        then_target: body_block, else_target: exit,
+                    }, Some(condition_id));
+
+                    self.switch_to(body_block);
+                    self.compile_scoped_body(body, "while.body")?;
+                    let body_bindings = self.binding_values.clone();
+                    self.terminate(Terminator::Jump { target: latch }, None);
+
+                    self.switch_to(latch);
+                    self.add_loop_backedge_values(
+                        &loop_binding_phis, &body_bindings, &outer_ids, &outer_types, latch,
+                    );
+                    self.terminate(Terminator::Jump { target: header }, None);
+
+                    self.value_types = outer_types;
+                    self.binding_values = outer_bindings;
+                    self.binding_ids = outer_ids;
+                    self.binding_mutability = outer_mutability;
+                    for (binding_name, phi) in loop_binding_phis {
+                        self.binding_values.insert(binding_name, phi);
+                    }
+                    self.switch_to(exit);
+                }
+                Statement::Loop { body } => {
+                    let preheader = self.current_block;
+                    let header = self.new_block();
+                    let body_block = self.new_block();
+                    let latch = self.new_block();
+                    let exit = self.new_block();
+                    self.terminate(Terminator::Jump { target: header }, None);
+
+                    self.switch_to(header);
+                    let outer_types = self.value_types.clone();
+                    let outer_bindings = self.binding_values.clone();
+                    let outer_ids = self.binding_ids.clone();
+                    let outer_mutability = self.binding_mutability.clone();
+                    let mut loop_binding_phis = BTreeMap::new();
+                    for (binding_name, mutability) in &outer_mutability {
+                        if *mutability != BindingMutability::Mutable { continue; }
+                        let initial = outer_bindings[binding_name];
+                        let ty = outer_types[binding_name];
+                        let phi = self.define_phi(ty, vec![(preheader, initial)]);
+                        loop_binding_phis.insert(binding_name.clone(), phi);
+                        self.binding_values.insert(binding_name.clone(), phi);
+                    }
+
+                    // A constant-true branch is the CFG lowering of source-level
+                    // unconditional control transfer. Its false edge is never taken.
+                    let always_true = self.define_value(SemanticType::Bool, TypedValueKind::Boolean(true));
+                    self.terminate(Terminator::Branch {
+                        then_target: body_block, else_target: exit,
+                    }, Some(always_true));
+
+                    self.switch_to(body_block);
+                    self.compile_scoped_body(body, "loop.body")?;
+                    let body_bindings = self.binding_values.clone();
+                    self.terminate(Terminator::Jump { target: latch }, None);
+
+                    self.switch_to(latch);
+                    self.add_loop_backedge_values(
+                        &loop_binding_phis, &body_bindings, &outer_ids, &outer_types, latch,
+                    );
+                    self.terminate(Terminator::Jump { target: header }, None);
+
+                    self.value_types = outer_types;
+                    self.binding_values = outer_bindings;
+                    self.binding_ids = outer_ids;
+                    self.binding_mutability = outer_mutability;
+                    for (binding_name, phi) in loop_binding_phis {
+                        self.binding_values.insert(binding_name, phi);
+                    }
+                    self.switch_to(exit);
+                }
             }
         }
         Ok(())
+    }
+
+    fn add_loop_backedge_values(
+        &mut self,
+        loop_binding_phis: &BTreeMap<String, ValueId>,
+        body_bindings: &BTreeMap<String, ValueId>,
+        binding_ids: &BTreeMap<String, BindingId>,
+        binding_types: &BTreeMap<String, SemanticType>,
+        latch: u32,
+    ) {
+        for (binding_name, phi_id) in loop_binding_phis {
+            let body_value = body_bindings.get(binding_name).copied().unwrap_or(*phi_id);
+            let backedge_value = if body_value == *phi_id {
+                // Materialize the previous iteration's phi value outside the header
+                // so re-entering the header can invalidate its old SSA cache entry.
+                let binding = binding_ids[binding_name];
+                let alias = self.define_value(binding_types[binding_name],
+                    TypedValueKind::ReadBinding {
+                        name: binding_name.clone(), binding, source: *phi_id,
+                    });
+                self.emit(Instruction::Use { name: binding_name.clone() }, Vec::new(), Some(alias));
+                alias
+            } else {
+                body_value
+            };
+            if let Some(phi) = self.values.iter_mut().find(|value| value.id == *phi_id) {
+                if let TypedValueKind::Phi { incoming } = &mut phi.kind {
+                    incoming.push((latch, backedge_value));
+                }
+            }
+        }
     }
 
     fn compile_scoped_body(&mut self, statements: &[Statement], label: &str) -> Result<(), CompileError> {
