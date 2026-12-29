@@ -476,6 +476,93 @@ mod tests {
     }
 
     #[test]
+    fn rejects_break_and_continue_outside_loops() {
+        assert_eq!(run("genesis 1; sprout main() { break; }").unwrap_err().code, "BreakOutsideLoop");
+        assert_eq!(run("genesis 1; sprout main() { continue; }").unwrap_err().code, "ContinueOutsideLoop");
+    }
+
+    #[test]
+    fn break_exits_for_while_and_unconditional_loops() {
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut count: Int = 0;
+            for i in 0..5 { if i == 3 { break; } count = count + 1; }
+            echo(count);
+        }").unwrap(), vec!["3"]);
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut count: Int = 0;
+            while true { count = count + 1; if count == 3 { break; } }
+            echo(count);
+        }").unwrap(), vec!["3"]);
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut count: Int = 0;
+            loop { count = count + 1; if count == 3 { break; } }
+            echo(count);
+        }").unwrap(), vec!["3"]);
+    }
+
+    #[test]
+    fn continue_targets_the_correct_loop_latch_or_header() {
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut total: Int = 0;
+            for i in 0..5 { if i == 2 { continue; } total = total + 1; }
+            echo(total);
+        }").unwrap(), vec!["4"]);
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut count: Int = 0;
+            let mut total: Int = 0;
+            while count < 5 {
+                count = count + 1;
+                if count == 2 { continue; }
+                total = total + count;
+            }
+            echo(total);
+        }").unwrap(), vec!["13"]);
+    }
+
+    #[test]
+    fn nested_loop_control_targets_only_the_innermost_loop() {
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut total: Int = 0;
+            for i in 0..3 {
+                for j in 0..3 {
+                    if j == 1 { break; }
+                    total = total + 1;
+                }
+                total = total + 10;
+            }
+            echo(total);
+        }").unwrap(), vec!["33"]);
+    }
+
+    #[test]
+    fn merges_mutable_values_across_break_and_continue_edges() {
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut total: Int = 0;
+            for i in 0..3 {
+                if i == 1 { total = total + 10; break; }
+                total = total + 1;
+            }
+            echo(total);
+        }").unwrap(), vec!["11"]);
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut total: Int = 0;
+            for i in 0..4 {
+                if i == 1 { total = total + 10; continue; }
+                total = total + 1;
+            }
+            echo(total);
+        }").unwrap(), vec!["13"]);
+    }
+
+    #[test]
+    fn rejects_statements_after_unconditional_break_or_continue() {
+        let break_error = run("genesis 1; sprout main() { loop { break; echo(1); } }").unwrap_err();
+        assert_eq!(break_error.code, "UnreachableStatement");
+        let continue_error = run("genesis 1; sprout main() { loop { continue; echo(1); } }").unwrap_err();
+        assert_eq!(continue_error.code, "UnreachableStatement");
+    }
+
+    #[test]
     fn division_truncates_toward_zero() {
         assert_eq!(run("sprout main() { echo((0 - 7) / 2); }").unwrap(), vec!["-3"]);
     }
