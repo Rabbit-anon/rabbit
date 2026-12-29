@@ -221,6 +221,16 @@ fn transfer(
                 return Err(semantic_error("RegionHasLiveBorrow", index,
                     format!("region '{name}' contains a possibly live borrow"), block));
             }
+            if state.bindings.values().any(|binding| {
+                binding.region.as_deref() == Some(name) &&
+                    binding.kind == ValueKind::Resource && binding.ownership != Ownership::Moved
+            }) {
+                return Err(semantic_error("LiveResourceAtRegionExit", index,
+                    format!("region '{name}' contains an owned resource that was not transferred or released"), block));
+            }
+            // Region names may be reused after exit. Remove expired bindings so
+            // re-entering a region with the same name cannot revive old values.
+            state.bindings.retain(|_, binding| binding.region.as_deref() != Some(name));
             state.regions.pop();
             state.region_scopes.remove(name);
         }
@@ -842,4 +852,38 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn reentering_region_does_not_revive_expired_binding() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::EnterRegion { name: "scratch".into() },
+                Instruction::Declare {
+                    name: "local".into(), kind: ValueKind::Copy, region: Some("scratch".into()),
+                },
+                Instruction::ExitRegion { name: "scratch".into() },
+                Instruction::EnterRegion { name: "scratch".into() },
+                Instruction::Use { name: "local".into() },
+                Instruction::ExitRegion { name: "scratch".into() },
+            ], Terminator::Return)],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code, "UndefinedName");
+    }
+
+    #[test]
+    fn rejects_live_resource_at_region_exit() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::EnterRegion { name: "scratch".into() },
+                Instruction::Declare {
+                    name: "socket".into(), kind: ValueKind::Resource, region: Some("scratch".into()),
+                },
+                Instruction::ExitRegion { name: "scratch".into() },
+            ], Terminator::Return)],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code,
+            "LiveResourceAtRegionExit");
+    }
 }
