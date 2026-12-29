@@ -35,9 +35,16 @@ test("grammar covers the current lexer keywords, types, booleans, and operators"
   for (const token of [
     "genesis", "sprout", "seed", "echo", "if", "else", "for", "in",
     "Int", "Bool", "true", "false", "let", "mut", "while", "loop",
-    "break", "continue", "&&", "||", ".."
+    "break", "continue"
   ]) {
     assert.ok(source.includes(token), `grammar is missing token ${token}`);
+  }
+
+  const operatorPattern = new RegExp(
+    grammar.patterns.find((pattern) => pattern.name === "keyword.operator.rabbit").match
+  );
+  for (const operator of ["&&", "||", "..", "==", "!=", "<=", ">=", "+", "-"]) {
+    assert.ok(operatorPattern.test(operator), `grammar does not recognize operator ${operator}`);
   }
 });
 
