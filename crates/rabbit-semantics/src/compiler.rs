@@ -1659,6 +1659,29 @@ mod tests {
     }
 
     #[test]
+    fn operation_vector_order_does_not_define_semantic_instruction_order() {
+        let mut graph = simple_positioned_graph();
+        graph.blocks[0].operations = vec![
+            TypedOperation {
+                id: SemanticNodeId(21), block: 0, position: BlockPosition::body(4),
+                source_span: None, source_derived: false,
+                operation: Instruction::ExitScope { name: "scope".into() },
+                input_values: vec![], output_value: None,
+            },
+            TypedOperation {
+                id: SemanticNodeId(20), block: 0, position: BlockPosition::body(3),
+                source_span: None, source_derived: false,
+                operation: Instruction::EnterScope { name: "scope".into() },
+                input_values: vec![], output_value: None,
+            },
+        ];
+        assert_eq!(graph.validate_values(), Ok(()));
+        let instructions = &graph.control_flow_graph().blocks[0].instructions;
+        assert!(matches!(instructions[0], Instruction::EnterScope { .. }));
+        assert!(matches!(instructions[1], Instruction::ExitScope { .. }));
+    }
+
+    #[test]
     fn rejects_operation_attached_to_the_wrong_block() {
         let mut graph = simple_positioned_graph();
         graph.blocks[0].operations.push(TypedOperation {
@@ -1824,6 +1847,18 @@ mod tests {
             input_values: vec![], output_value: None,
         });
         assert_eq!(graph.validate_values(), Err(ValueGraphError::MissingOperationSourceSpan(SemanticNodeId(14))));
+    }
+
+    #[test]
+    fn logical_lowering_marks_generated_phi_and_short_circuit_values_synthetic() {
+        let source = "genesis 1; sprout main() { if true && false { echo(1); } }";
+        let graph = compile_source(source).unwrap();
+        assert!(graph.values.iter().any(|value| {
+            matches!(&value.kind, TypedValueKind::Phi { .. })
+                && !value.source_derived && value.source_span.is_none()
+        }));
+        assert!(graph.values.iter().filter(|value| value.source_derived)
+            .all(|value| value.source_span.is_some_and(|span| span.is_valid_for(source))));
     }
 
     #[test]
