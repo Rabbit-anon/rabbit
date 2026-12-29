@@ -3,7 +3,7 @@ name = "rabbit-semantics"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Executable semantic checker model for RABBIT Genesis"
+description = "Typed compiler and fixed-point semantic analysis for the RABBIT Genesis 0/1 source subset"
 
 [dependencies]
 rabbit-syntax = { path = "../rabbit-syntax" }
