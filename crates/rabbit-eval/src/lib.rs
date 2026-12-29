@@ -291,8 +291,21 @@ mod tests {
     }
 
     fn run_conformance_suite(json: &str, expected_version: &str) {
-        let suite: Suite = serde_json::from_str(json)
+        let schema: serde_json::Value = serde_json::from_str(
+            include_str!("../../../tests/schema/conformance.schema.json"),
+        ).expect("conformance schema must be valid JSON");
+        let validator = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .compile(&schema)
+            .expect("conformance JSON Schema must compile");
+        let instance: serde_json::Value = serde_json::from_str(json)
             .expect("conformance fixture must be valid JSON");
+        if let Err(errors) = validator.validate(&instance) {
+            let messages: Vec<String> = errors.map(|error| error.to_string()).collect();
+            panic!("conformance fixture violates JSON Schema: {messages:?}");
+        }
+        let suite: Suite = serde_json::from_str(json)
+            .expect("schema-valid conformance fixture must deserialize");
         assert_eq!(suite.format_version, 1);
         assert_eq!(suite.language_version, expected_version);
         assert!(!suite.language_version.is_empty(), "language_version must satisfy the schema");
@@ -698,9 +711,9 @@ mod tests {
     }
 
     #[test]
-    fn outputs_booleans_as_lowercase_ascii() {
-        assert_eq!(run("genesis 1; sprout main() { echo(true); echo(false); echo(!false); echo(1 < 2); }").unwrap(),
-            vec!["true", "false", "true", "true"]);
+    fn outputs_booleans_as_lowercase_ascii_and_mixes_int_output() {
+        assert_eq!(run("genesis 1; sprout main() { echo(7); echo(true); echo(8); echo(false); echo(!false); echo(1 < 2); }").unwrap(),
+            vec!["7", "true", "8", "false", "true", "true"]);
     }
 
     #[test]
