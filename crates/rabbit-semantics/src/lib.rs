@@ -177,6 +177,16 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 }) {
                     return Err(fail("RegionHasLiveBorrow", format!("region '{name}' contains a live borrow")));
                 }
+                if state.bindings.values().any(|binding| {
+                    binding.region.as_deref() == Some(name.as_str()) &&
+                        binding.kind == ValueKind::Resource && binding.ownership == Ownership::Available
+                }) {
+                    return Err(fail("LiveResourceAtRegionExit",
+                        format!("region '{name}' contains an owned resource that was not transferred or released")));
+                }
+                // Region names may be reused after exit. Remove expired bindings so
+                // re-entering a region with the same name cannot revive old values.
+                state.bindings.retain(|_, binding| binding.region.as_deref() != Some(name.as_str()));
                 state.regions.pop();
                 state.region_scopes.remove(name);
             }
@@ -354,6 +364,32 @@ mod tests {
 
     fn declare(name: &str, kind: ValueKind) -> Instruction {
         Instruction::Declare { name: name.into(), kind, region: None }
+    }
+
+    #[test]
+    fn reentering_region_does_not_revive_expired_binding() {
+        let p = program(vec![
+            Instruction::EnterRegion { name: "scratch".into() },
+            Instruction::Declare {
+                name: "local".into(), kind: ValueKind::Copy, region: Some("scratch".into()),
+            },
+            Instruction::ExitRegion { name: "scratch".into() },
+            Instruction::EnterRegion { name: "scratch".into() },
+            Instruction::Use { name: "local".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "UndefinedName");
+    }
+
+    #[test]
+    fn rejects_live_resource_at_region_exit() {
+        let p = program(vec![
+            Instruction::EnterRegion { name: "scratch".into() },
+            Instruction::Declare {
+                name: "socket".into(), kind: ValueKind::Resource, region: Some("scratch".into()),
+            },
+            Instruction::ExitRegion { name: "scratch".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "LiveResourceAtRegionExit");
     }
 
     #[test]
