@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rabbit_syntax::{parse, Expr, ParseError, Program as ParsedProgram, Statement, TypeName};
+use rabbit_syntax::{parse, Expr, ParseError, Program as ParsedProgram, SourceSpan, Statement, TypeName};
 pub use rabbit_syntax::{BinaryOp, CompareOp, LogicalOp};
 
 use crate::cfg::{BasicBlock, ControlFlowDiagnostic, ControlFlowGraph, Terminator};
@@ -69,14 +69,16 @@ pub struct TypedValue {
     pub ty: SemanticType,
     pub defining_block: u32,
     pub position: BlockPosition,
+    pub source_span: Option<SourceSpan>,
+    pub source_derived: bool,
     pub kind: TypedValueKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypedStatement {
-    Binding { block: u32, position: BlockPosition, name: String, binding: BindingId, value: ValueId },
-    Assignment { block: u32, position: BlockPosition, name: String, binding: BindingId, value: ValueId },
-    Output { block: u32, position: BlockPosition, value: ValueId },
+    Binding { block: u32, position: BlockPosition, source_span: Option<SourceSpan>, source_derived: bool, name: String, binding: BindingId, value: ValueId },
+    Assignment { block: u32, position: BlockPosition, source_span: Option<SourceSpan>, source_derived: bool, name: String, binding: BindingId, value: ValueId },
+    Output { block: u32, position: BlockPosition, source_span: Option<SourceSpan>, source_derived: bool, value: ValueId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +86,8 @@ pub struct TypedOperation {
     pub id: SemanticNodeId,
     pub block: u32,
     pub position: BlockPosition,
+    pub source_span: Option<SourceSpan>,
+    pub source_derived: bool,
     pub operation: Instruction,
     pub input_values: Vec<ValueId>,
     pub output_value: Option<ValueId>,
@@ -101,6 +105,7 @@ pub struct TypedBasicBlock {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypedSemanticGraph {
     pub function_name: String,
+    pub source_len: usize,
     pub entry: u32,
     pub blocks: Vec<TypedBasicBlock>,
     pub values: Vec<TypedValue>,
@@ -389,6 +394,12 @@ impl TypedSemanticGraph {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ValueGraphError {
     DuplicateValue(ValueId),
+    MissingValueSourceSpan(ValueId),
+    InvalidValueSourceSpan(ValueId),
+    MissingStatementSourceSpan { block: u32, position: BlockPosition },
+    InvalidStatementSourceSpan { block: u32, position: BlockPosition },
+    MissingOperationSourceSpan(SemanticNodeId),
+    InvalidOperationSourceSpan(SemanticNodeId),
     DuplicateOperation(SemanticNodeId),
     DuplicatePosition { block: u32, position: BlockPosition },
     NonDensePositions { block: u32, phase: PositionPhase },
@@ -450,7 +461,7 @@ pub enum CompileError {
     BreakOutsideLoop,
     ContinueOutsideLoop,
     UnreachableStatement,
-}
+    AtSpan { span: SourceSpan, error: Box<CompileError> },
 
 #[derive(Debug, Clone)]
 struct LoopContext {
@@ -470,6 +481,8 @@ struct Compiler {
     next_binding: u32,
     body_positions: BTreeMap<u32, u32>,
     entry_positions: BTreeMap<u32, u32>,
+    current_expression_span: Option<SourceSpan>,
+    current_statement_span: Option<SourceSpan>,
     language_version: u32,
     current_block: u32,
     current_terminated: bool,
@@ -483,6 +496,15 @@ struct Compiler {
     blocks: Vec<TypedBasicBlock>,
     values: Vec<TypedValue>,
     statements: Vec<TypedStatement>,
+}
+
+impl CompileError {
+    fn with_span(self, span: SourceSpan) -> Self {
+        match self {
+            CompileError::AtSpan { .. } => self,
+            error => CompileError::AtSpan { span, error: Box::new(error) },
+        }
+    }
 }
 
 impl Compiler {
@@ -503,8 +525,14 @@ impl Compiler {
         let block_id = self.current_block;
         let position = self.allocate_position(block_id, PositionPhase::Body);
         let block = self.blocks.iter_mut().find(|block| block.id == block_id).expect("current block exists");
+        let source_span = match &operation {
+            Instruction::Declare { .. } => self.current_statement_span,
+            Instruction::Use { .. } => self.current_expression_span,
+            _ => None,
+        };
         block.operations.push(TypedOperation {
-            id, block: block_id, position, operation, input_values: inputs, output_value: output,
+            id, block: block_id, position, source_span, source_derived: source_span.is_some(),
+            operation, input_values: inputs, output_value: output,
         });
     }
 
@@ -513,7 +541,11 @@ impl Compiler {
         self.next_value += 1;
         let phase = if matches!(&kind, TypedValueKind::Phi { .. }) { PositionPhase::Entry } else { PositionPhase::Body };
         let position = self.allocate_position(self.current_block, phase);
-        self.values.push(TypedValue { id, ty, defining_block: self.current_block, position, kind });
+        let source_span = if phase == PositionPhase::Entry { None } else { self.current_expression_span };
+        self.values.push(TypedValue {
+            id, ty, defining_block: self.current_block, position,
+            source_span, source_derived: source_span.is_some(), kind,
+        });
         id
     }
 
@@ -522,7 +554,10 @@ impl Compiler {
         self.next_value += 1;
         self.emit(operation, Vec::new(), Some(id));
         let position = self.allocate_position(self.current_block, PositionPhase::Body);
-        self.values.push(TypedValue { id, ty, defining_block: self.current_block, position, kind });
+        self.values.push(TypedValue {
+            id, ty, defining_block: self.current_block, position,
+            source_span: self.current_expression_span, source_derived: self.current_expression_span.is_some(), kind,
+        });
         id
     }
 
@@ -559,6 +594,13 @@ impl Compiler {
     }
 
     fn expression(&mut self, expression: &Expr) -> Result<ValueId, CompileError> {
+        if let Expr::Located { span, expression } = expression {
+            let previous = self.current_expression_span;
+            self.current_expression_span = Some(*span);
+            let result = self.expression(expression);
+            self.current_expression_span = previous;
+            return result.map_err(|error| error.with_span(*span));
+        }
         match expression {
             Expr::Integer(value) => Ok(self.define_value(SemanticType::Int, TypedValueKind::Integer(*value))),
             Expr::Boolean(value) => Ok(self.define_value(SemanticType::Bool, TypedValueKind::Boolean(*value))),
@@ -650,6 +692,13 @@ impl Compiler {
 
     fn compile_statements(&mut self, statements: &[Statement]) -> Result<(), CompileError> {
         for statement in statements {
+            let (statement, span) = match statement {
+                Statement::Located { span, statement } => (statement.as_ref(), Some(*span)),
+                statement => (statement, None),
+            };
+            let previous = self.current_statement_span;
+            self.current_statement_span = span;
+            let result = (|| -> Result<(), CompileError> {
             if self.current_terminated {
                 return Err(CompileError::UnreachableStatement);
             }
@@ -1041,6 +1090,12 @@ impl Compiler {
                 Statement::Break => self.emit_loop_control(true)?,
                 Statement::Continue => self.emit_loop_control(false)?,
             }
+            Ok(())
+            })();
+            self.current_statement_span = previous;
+            if let Err(error) = result {
+                return Err(match span { Some(span) => error.with_span(span), None => error });
+            }
         }
         Ok(())
     }
@@ -1166,6 +1221,7 @@ fn lower_parsed(program: &ParsedProgram) -> Result<TypedSemanticGraph, CompileEr
     let mut compiler = Compiler {
         next_node: 0, next_value: 0, next_block: 1, next_scope: 0, next_binding: 0,
         body_positions: BTreeMap::new(), entry_positions: BTreeMap::new(),
+        current_expression_span: None, current_statement_span: None,
         language_version: program.language_version, current_block: 0,
         current_terminated: false, scope_stack: Vec::new(), loop_stack: Vec::new(),
         value_types: BTreeMap::new(), binding_values: BTreeMap::new(),
@@ -1182,7 +1238,7 @@ fn lower_parsed(program: &ParsedProgram) -> Result<TypedSemanticGraph, CompileEr
     compiler.scope_stack.pop();
 
     let graph = TypedSemanticGraph {
-        function_name: program.name.clone(), entry: 0, blocks: compiler.blocks,
+        function_name: program.name.clone(), source_len: source.len(), entry: 0, blocks: compiler.blocks,
         values: compiler.values, statements: compiler.statements, bindings: compiler.bindings, value_types: compiler.value_types,
     };
     graph.validate_values().map_err(CompileError::InvalidGraph)?;
