@@ -159,7 +159,7 @@ impl TypedSemanticGraph {
                 };
                 (statement_block == block
                     && statement_binding == binding
-                    && position.map_or(true, |limit| statement_position < limit))
+                    && position.is_none_or(|limit| statement_position < limit))
                     .then_some((statement_position, value))
             }).max_by_key(|(statement_position, _)| *statement_position).map(|(_, value)| value);
             if local_definition.is_some() { return local_definition; }
