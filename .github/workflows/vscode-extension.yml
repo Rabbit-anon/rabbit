@@ -6,9 +6,13 @@ on:
       - "editors/vscode/**"
       - ".github/workflows/vscode-extension.yml"
 
+permissions:
+  contents: read
+
 jobs:
   vscode-extension:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: editors/vscode
@@ -19,3 +23,5 @@ jobs:
           node-version: 24
       - name: Validate extension manifest, grammar, and language configuration
         run: npm test
+      - name: Package VSIX artifact
+        run: npx --yes @vscode/vsce package --no-dependencies --out "$RUNNER_TEMP/rabbit-language-support.vsix"
