@@ -734,6 +734,18 @@ impl CompileError {
     }
 }
 
+fn type_mismatch_for_expression(
+    expected: SemanticType,
+    actual: SemanticType,
+    expression: &Expr,
+) -> CompileError {
+    let error = CompileError::TypeMismatch { expected, actual };
+    match expression {
+        Expr::Located { span, .. } => error.with_span(*span),
+        _ => error,
+    }
+}
+
 impl Compiler {
     fn allocate_position(&mut self, block: u32, phase: PositionPhase) -> BlockPosition {
         let counters = match phase {
@@ -958,7 +970,7 @@ impl Compiler {
                     let actual = self.type_of(value_id);
                     let expected = match ty { TypeName::Int => SemanticType::Int, TypeName::Bool => SemanticType::Bool };
                     if actual != expected {
-                        return Err(CompileError::TypeMismatch { expected, actual });
+                        return Err(type_mismatch_for_expression(expected, actual, value));
                     }
                     self.emit(Instruction::Declare { name: name.clone(), kind: ValueKind::Copy, region: None },
                         vec![value_id], None);
@@ -969,9 +981,9 @@ impl Compiler {
                     let position = self.allocate_position(self.current_block, PositionPhase::Body);
                     self.statements.push(TypedStatement::Binding { block: self.current_block, position, source_span: self.current_statement_span, source_derived: true, name: name.clone(), binding, value: value_id });
                 }
-                Statement::Assignment { name, value } => {
+                Statement::Assignment { name, target_span, value } => {
                     let binding = self.binding_ids.get(name).copied()
-                        .ok_or_else(|| CompileError::UndefinedName(name.clone()))?;
+                        .ok_or_else(|| CompileError::UndefinedName(name.clone()).with_span(*target_span))?;
                     if self.binding_mutability.get(name) != Some(&BindingMutability::Mutable) {
                         return Err(CompileError::AssignmentToImmutable(name.clone()));
                     }
@@ -980,7 +992,7 @@ impl Compiler {
                     let value_id = self.expression(value)?;
                     let actual = self.type_of(value_id);
                     if actual != expected {
-                        return Err(CompileError::TypeMismatch { expected, actual });
+                        return Err(type_mismatch_for_expression(expected, actual, value));
                     }
                     let position = self.allocate_position(self.current_block, PositionPhase::Body);
                     self.statements.push(TypedStatement::Assignment {
@@ -994,7 +1006,7 @@ impl Compiler {
                     let output_supported = actual == SemanticType::Int
                         || (self.language_version >= 1 && actual == SemanticType::Bool);
                     if !output_supported {
-                        return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual });
+                        return Err(type_mismatch_for_expression(SemanticType::Int, actual, value));
                     }
                     let position = self.allocate_position(self.current_block, PositionPhase::Body);
                     self.statements.push(TypedStatement::Output { block: self.current_block, position, source_span: self.current_statement_span, source_derived: true, value: value_id });
@@ -1003,7 +1015,7 @@ impl Compiler {
                     let condition_id = self.expression(condition)?;
                     let actual = self.type_of(condition_id);
                     if actual != SemanticType::Bool {
-                        return Err(CompileError::TypeMismatch { expected: SemanticType::Bool, actual });
+                        return Err(type_mismatch_for_expression(SemanticType::Bool, actual, condition));
                     }
                     let then_block = self.new_block();
                     let else_block = self.new_block();
@@ -1081,10 +1093,13 @@ impl Compiler {
                 Statement::ForRange { name, start, end, body } => {
                     let start_id = self.expression(start)?;
                     let end_id = self.expression(end)?;
-                    for ty in [self.type_of(start_id), self.type_of(end_id)] {
-                        if ty != SemanticType::Int {
-                            return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual: ty });
-                        }
+                    let start_type = self.type_of(start_id);
+                    if start_type != SemanticType::Int {
+                        return Err(type_mismatch_for_expression(SemanticType::Int, start_type, start));
+                    }
+                    let end_type = self.type_of(end_id);
+                    if end_type != SemanticType::Int {
+                        return Err(type_mismatch_for_expression(SemanticType::Int, end_type, end));
                     }
 
                     let preheader = self.current_block;
@@ -1213,7 +1228,7 @@ impl Compiler {
                     let condition_id = self.expression(condition)?;
                     let actual = self.type_of(condition_id);
                     if actual != SemanticType::Bool {
-                        return Err(CompileError::TypeMismatch { expected: SemanticType::Bool, actual });
+                        return Err(type_mismatch_for_expression(SemanticType::Bool, actual, condition));
                     }
                     let condition_predecessor = self.current_block;
                     self.terminate(Terminator::Branch {
