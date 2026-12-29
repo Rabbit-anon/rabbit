@@ -80,6 +80,7 @@ Define an explicit, exhaustive mapping from each `Instruction` variant to its al
 - A `Use` operation must have exactly one input: the source SSA value recorded by its `ReadBinding` output. The output's binding identity and name must match the operation.
 - The `Use` source must be available before the operation and must be the current SSA version of that binding at the operation's position. Determine the reaching version from the latest preceding in-block binding/assignment statement, otherwise from the closest dominating binding definition or a binding-associated phi.
 - A phi used as a mutable binding version must carry that binding's `BindingId`; a phi for a different binding is not a valid current version.
+- Every incoming edge of a binding-associated phi must carry the current version of that binding at the end of its predecessor block. A `ReadBinding` alias is accepted only when it names the same binding and its source is exactly that current version.
 - Each declared operation input must be represented by the instruction's actual semantic operands; unused or omitted input references are invalid.
 - Duplicate input references are permitted only where the instruction semantics genuinely allow them (for example, a same-value binary expression); they must not be silently deduplicated.
 - Unknown or unsupported instruction variants must fail closed.
@@ -124,6 +125,7 @@ Construct graphs directly and assert stable validator error variants/codes for a
 - `Use` source defined after the `Use` operation;
 - `Use` referencing a stale binding SSA version after an intervening assignment;
 - `Use` input inconsistent with the output `ReadBinding.source`;
+- binding-associated phi input stale for its predecessor edge;
 - operation attached to the wrong block;
 - duplicate operation identity;
 - operation input omitted from or inconsistent with its instruction;

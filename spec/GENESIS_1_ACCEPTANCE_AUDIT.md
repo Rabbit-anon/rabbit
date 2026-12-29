@@ -115,23 +115,23 @@ This section records the remediation of two additional findings raised during re
 
 ### Review findings addressed
 
-- **P1 — Use/SSA consistency:** Instruction::Use now carries the exact source SSA value as its single operation input. Its output must be a matching ReadBinding for the same name and BindingId. The validator checks that the source is defined before the operation and is the binding version reaching that exact position. Mutable-binding merge phis carry their associated BindingId, allowing the reaching-version check to distinguish one binding's phi from another's.
-- **Adversarial regressions:** rejects_use_when_its_source_is_defined_after_the_operation rejects a read whose source is defined after the Use; rejects_use_of_a_stale_ssa_version_after_assignment rejects a read that points to the pre-assignment value after a newer assignment.
+- **P1 — Use/SSA consistency:** Instruction::Use now carries the exact source SSA value as its single operation input. Its output must be a matching ReadBinding for the same name and BindingId. The validator checks that the source is defined before the operation and is the binding version reaching that exact position. Mutable-binding merge phis carry their associated BindingId, and each incoming edge is checked against the binding version reaching the predecessor; only a ReadBinding alias of that exact version is accepted.
+- **Adversarial regressions:** rejects_use_when_its_source_is_defined_after_the_operation rejects a read whose source is defined after the Use; rejects_use_of_a_stale_ssa_version_after_assignment rejects a read that points to the pre-assignment value after a newer assignment; rejects_binding_phi_with_stale_predecessor_version rejects a merge phi whose predecessor input is not that binding's current SSA version.
 - **P2 — right-operand runtime spans:** arithmetic and comparison right-operand type failures now use the expression's source span, matching the existing left-operand diagnostic behavior.
 - **Diagnostic regressions:** malformed typed-graph tests exercise the evaluator's arithmetic and comparison right-operand failure paths directly and assert that each diagnostic retains the expression span.
 
 ### Exact-head workspace CI
 
-The latest candidate is PR #25 head d5989f5e062da2ff3a4351956760cf9842a380a2. GitHub Actions [run #52472751722](https://github.com/Rabbit-anon/rabbit/actions/runs/52472751722) succeeded for that exact head. The workflow checked out merge ref 81d25e1, combining the PR head with PR #24 base e66cd1711f0d834bb3519eba69d39d0b64e018a7, and ran cargo test --workspace.
+The latest candidate is PR #25 head 77c20a46e2f9f190feb185d1a8bb9799a8710323. GitHub Actions [run #52473700285](https://github.com/Rabbit-anon/rabbit/actions/runs/52473700285) succeeded for that exact head. The workflow checked out merge ref a01a51b, combining the PR head with PR #24 base e66cd1711f0d834bb3519eba69d39d0b64e018a7, and ran cargo test --workspace.
 
 | Suite | Passed | Failed |
 |---|---:|---:|
 | Evaluator and conformance | 57 | 0 |
-| Semantic/compiler/typed-IR | 92 | 0 |
+| Semantic/compiler/typed-IR | 93 | 0 |
 | Parser/syntax | 27 | 0 |
-| **Total** | **176** | **0** |
+| **Total** | **177** | **0** |
 
-The passing run includes both new Use/SSA adversarial tests and both right-operand source-span tests. No local Rust/Cargo run is claimed.
+The passing run includes all three Use/SSA adversarial tests (including predecessor-edge phi validation) and both right-operand source-span tests. No local Rust/Cargo run is claimed.
 
 ### Acceptance status remains unchanged
 
