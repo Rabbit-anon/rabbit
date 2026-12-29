@@ -216,7 +216,7 @@ fn transfer(
                 return Err(semantic_error("RegionNesting", index,
                     format!("region '{name}' is not the innermost active region"), block));
             }
-            if state.borrows.values().any(|b| b.owner != "" &&
+            if state.borrows.values().any(|b| !b.owner.is_empty() &&
                 state.bindings.get(&b.owner).is_some_and(|v| v.region.as_deref() == Some(name))) {
                 return Err(semantic_error("RegionHasLiveBorrow", index,
                     format!("region '{name}' contains a possibly live borrow"), block));
