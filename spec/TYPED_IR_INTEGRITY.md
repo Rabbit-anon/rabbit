@@ -1,6 +1,6 @@
 # Typed-IR Integrity and Source-Location Contract
 
-**Status: proposed implementation contract; this document does not claim the requirements are implemented.**
+**Status: normative integrity contract; implementation is present in the separate draft PR #25. Exact-head workspace evidence and the historical remediation record are maintained in `spec/GENESIS_1_ACCEPTANCE_AUDIT.md`.**
 
 **Parent milestone:** Genesis 1 implementation and conformance (draft PR #24).  
 **Scope:** parser/AST metadata, compiler-owned typed IR, graph validation, diagnostics, evaluator integration, and adversarial tests.
