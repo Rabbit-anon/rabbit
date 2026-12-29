@@ -134,41 +134,71 @@ fn statement_source_derived(statement: &TypedStatement) -> bool {
 }
 
 impl TypedSemanticGraph {
+    fn binding_version_at_point(
+        &self,
+        binding: BindingId,
+        block: u32,
+        position: Option<BlockPosition>,
+        dominance: &DominanceInfo,
+        visiting: &mut BTreeSet<u32>,
+    ) -> Option<ValueId> {
+        if !visiting.insert(block) {
+            return self.values.iter().find_map(|value| match &value.kind {
+                TypedValueKind::Phi { binding: Some(phi_binding), .. }
+                    if *phi_binding == binding && value.defining_block == block => Some(value.id),
+                _ => None,
+            });
+        }
+        let result = (|| {
+            let local_definition = self.statements.iter().filter_map(|statement| {
+                let (statement_block, statement_position, statement_binding, value) = match statement {
+                    TypedStatement::Binding { block, position, binding, value, .. }
+                    | TypedStatement::Assignment { block, position, binding, value, .. } =>
+                        (*block, *position, *binding, *value),
+                    TypedStatement::Output { .. } => return None,
+                };
+                (statement_block == block
+                    && statement_binding == binding
+                    && position.map_or(true, |limit| statement_position < limit))
+                    .then_some((statement_position, value))
+            }).max_by_key(|(statement_position, _)| *statement_position).map(|(_, value)| value);
+            if local_definition.is_some() { return local_definition; }
+
+            if let Some(phi) = self.values.iter().find(|value| {
+                value.defining_block == block
+                    && matches!(&value.kind, TypedValueKind::Phi { binding: Some(phi_binding), .. } if *phi_binding == binding)
+            }) {
+                return Some(phi.id);
+            }
+
+            let predecessors = dominance.predecessors(block);
+            if predecessors.is_empty() { return None; }
+            let mut common_version = None;
+            for predecessor in predecessors {
+                let version = self.binding_version_at_point(binding, *predecessor, None, dominance, visiting)?;
+                if common_version.is_some_and(|known| known != version) { return None; }
+                common_version = Some(version);
+            }
+            common_version
+        })();
+        visiting.remove(&block);
+        result
+    }
+
     fn current_binding_version(
         &self, binding: BindingId, use_block: u32, use_position: BlockPosition,
         dominance: &DominanceInfo,
     ) -> Option<ValueId> {
-        let mut candidates = Vec::<(u32, BlockPosition, ValueId)>::new();
-        for statement in &self.statements {
-            let (block, position, statement_binding, value) = match statement {
-                TypedStatement::Binding { block, position, binding, value, .. }
-                | TypedStatement::Assignment { block, position, binding, value, .. } =>
-                    (*block, *position, *binding, *value),
-                TypedStatement::Output { .. } => continue,
-            };
-            if statement_binding != binding { continue; }
-            if block == use_block {
-                if position < use_position { candidates.push((block, position, value)); }
-            } else if dominance.dominates(block, use_block) {
-                candidates.push((block, position, value));
-            }
-        }
-        for value in &self.values {
-            if let TypedValueKind::Phi { binding: Some(phi_binding), .. } = &value.kind {
-                if *phi_binding != binding { continue; }
-                let block = value.defining_block;
-                if block == use_block || dominance.dominates(block, use_block) {
-                    candidates.push((block, value.position, value.id));
-                }
-            }
-        }
-        candidates.sort_by(|left, right| {
-            if left.0 == right.0 { left.1.cmp(&right.1) }
-            else if dominance.dominates(left.0, right.0) { std::cmp::Ordering::Less }
-            else if dominance.dominates(right.0, left.0) { std::cmp::Ordering::Greater }
-            else { left.0.cmp(&right.0) }
-        });
-        candidates.last().map(|(_, _, value)| *value)
+        self.binding_version_at_point(binding, use_block, Some(use_position), dominance, &mut BTreeSet::new())
+    }
+
+    fn phi_input_matches_binding_version(&self, binding: BindingId, expected: ValueId, actual: ValueId) -> bool {
+        if expected == actual { return true; }
+        self.values.iter().find(|value| value.id == actual).is_some_and(|value| {
+            matches!(&value.kind, TypedValueKind::ReadBinding {
+                binding: read_binding, source, ..
+            } if *read_binding == binding && *source == expected)
+        })
     }
 
     pub fn control_flow_graph(&self) -> ControlFlowGraph {
@@ -376,6 +406,20 @@ impl TypedSemanticGraph {
                 TypedStatement::Output { .. } => {}
             }
         }
+        for value in &self.values {
+            let TypedValueKind::Phi { binding: Some(binding), incoming } = &value.kind else { continue; };
+            for (predecessor, actual) in incoming {
+                let expected = self.binding_version_at_point(
+                    *binding, *predecessor, None, &dominance, &mut BTreeSet::new(),
+                );
+                if !expected.is_some_and(|expected| self.phi_input_matches_binding_version(*binding, expected, *actual)) {
+                    return Err(ValueGraphError::PhiBindingInputMismatch {
+                        phi: value.id, binding: *binding, predecessor: *predecessor, expected, actual: *actual,
+                    });
+                }
+            }
+        }
+
         for block in &self.blocks {
             match (block.terminator_source_derived, block.terminator_source_span) {
                 (true, None) => return Err(ValueGraphError::MissingTerminatorSourceSpan(block.id)),
@@ -547,6 +591,7 @@ pub enum ValueGraphError {
     OperationInputNotAvailable { operation: SemanticNodeId, value: ValueId },
     OperationOutputNotAfterOperation { operation: SemanticNodeId, value: ValueId },
     OperationUseSourceMismatch { operation: SemanticNodeId, binding: BindingId, expected: ValueId, actual: ValueId },
+    PhiBindingInputMismatch { phi: ValueId, binding: BindingId, predecessor: u32, expected: Option<ValueId>, actual: ValueId },
     DuplicateBinding(BindingId),
     UnknownBinding(BindingId),
     BindingTypeMismatch(BindingId),
@@ -1837,6 +1882,64 @@ mod tests {
             input_values: vec![ValueId(0)], output_value: None,
         });
         assert_eq!(graph.validate_values(), Err(ValueGraphError::OperationOutputMismatch(SemanticNodeId(15))));
+    }
+
+    #[test]
+    fn rejects_binding_phi_with_stale_predecessor_version() {
+        let mut graph = TypedSemanticGraph {
+            function_name: "stale-phi-input".into(), source_text: String::new(), entry: 0,
+            blocks: vec![
+                TypedBasicBlock { id: 0, operations: vec![], branch_condition: Some(ValueId(10)),
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Branch { then_target: 1, else_target: 2 } },
+                TypedBasicBlock { id: 1, operations: vec![], branch_condition: None,
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Jump { target: 3 } },
+                TypedBasicBlock { id: 2, operations: vec![], branch_condition: None,
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Jump { target: 3 } },
+                TypedBasicBlock { id: 3, operations: vec![], branch_condition: None,
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Return },
+            ],
+            values: vec![
+                TypedValue { id: ValueId(10), ty: SemanticType::Bool, defining_block: 0,
+                    position: BlockPosition::body(0), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Boolean(true) },
+                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
+                    position: BlockPosition::body(1), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Integer(1) },
+                TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 1,
+                    position: BlockPosition::body(0), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Integer(2) },
+                TypedValue { id: ValueId(2), ty: SemanticType::Int, defining_block: 3,
+                    position: BlockPosition::entry(0), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Phi { binding: Some(BindingId(0)), incoming: vec![(1, ValueId(0)), (2, ValueId(0))] } },
+                TypedValue { id: ValueId(3), ty: SemanticType::Int, defining_block: 3,
+                    position: BlockPosition::body(0), source_span: None, source_derived: false,
+                    kind: TypedValueKind::ReadBinding { name: "x".into(), binding: BindingId(0), source: ValueId(2) } },
+            ],
+            statements: vec![
+                TypedStatement::Binding { block: 0, position: BlockPosition::body(2), source_span: None,
+                    source_derived: false, name: "x".into(), binding: BindingId(0), value: ValueId(0) },
+                TypedStatement::Assignment { block: 1, position: BlockPosition::body(1), source_span: None,
+                    source_derived: false, name: "x".into(), binding: BindingId(0), value: ValueId(1) },
+                TypedStatement::Output { block: 3, position: BlockPosition::body(2), source_span: None,
+                    source_derived: false, value: ValueId(3) },
+            ],
+            bindings: vec![TypedBinding { id: BindingId(0), name: "x".into(), ty: SemanticType::Int,
+                mutability: BindingMutability::Mutable }],
+            value_types: BTreeMap::new(),
+        };
+        graph.blocks[3].operations.push(TypedOperation {
+            id: SemanticNodeId(32), block: 3, position: BlockPosition::body(1),
+            source_span: None, source_derived: false, operation: Instruction::Use { name: "x".into() },
+            input_values: vec![ValueId(2)], output_value: Some(ValueId(3)),
+        });
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::PhiBindingInputMismatch {
+            phi: ValueId(2), binding: BindingId(0), predecessor: 1,
+            expected: Some(ValueId(1)), actual: ValueId(0),
+        }));
     }
 
     #[test]
