@@ -1,0 +1,162 @@
+//! Source byte-offset and LSP position mapping.
+//!
+//! The parser currently reports byte offsets. This module provides the shared,
+//! UTF-16-aware coordinate conversion required to publish those offsets through
+//! the Language Server Protocol. Offsets are UTF-8 byte offsets; LSP positions
+//! are zero-based line and UTF-16 code-unit columns.
+
+/// A half-open source range expressed as UTF-8 byte offsets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SourceSpan {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl SourceSpan {
+    pub fn new(start: usize, end: usize) -> Option<Self> {
+        (start <= end).then_some(Self { start, end })
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.start == self.end
+    }
+}
+
+/// A zero-based LSP position (line and UTF-16 code units).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SourcePosition {
+    pub line: u32,
+    pub character: u32,
+}
+
+/// Maps source byte offsets to and from LSP positions.
+#[derive(Debug, Clone)]
+pub struct SourceMap<'a> {
+    source: &'a str,
+    line_starts: Vec<usize>,
+}
+
+impl<'a> SourceMap<'a> {
+    pub fn new(source: &'a str) -> Self {
+        let mut line_starts = vec![0];
+        for (index, byte) in source.bytes().enumerate() {
+            if byte == b'\\n' {
+                line_starts.push(index + 1);
+            }
+        }
+        Self { source, line_starts }
+    }
+
+    pub fn source_len(&self) -> usize {
+        self.source.len()
+    }
+
+    /// Convert a UTF-8 byte offset to a zero-based LSP position.
+    /// Offsets inside a multi-byte UTF-8 character are rounded down to its start.
+    pub fn position_at(&self, offset: usize) -> SourcePosition {
+        let offset = self.floor_char_boundary(offset.min(self.source.len()));
+        let line_index = self.line_starts.partition_point(|start| *start <= offset) - 1;
+        let line_start = self.line_starts[line_index];
+        let character = self.source[line_start..offset].encode_utf16().count() as u32;
+        SourcePosition { line: line_index as u32, character }
+    }
+
+    /// Convert a zero-based LSP position to a UTF-8 byte offset.
+    /// Positions beyond the line are clamped to the line's content end.
+    /// A position inside a surrogate pair is rounded down to that character's start.
+    pub fn offset_at(&self, position: SourcePosition) -> usize {
+        let Some(&line_start) = self.line_starts.get(position.line as usize) else {
+            return self.source.len();
+        };
+        let line_end = self.line_end(line_start);
+        let line = &self.source[line_start..line_end];
+        let mut units = 0u32;
+        for (byte_index, ch) in line.char_indices() {
+            if units >= position.character {
+                return line_start + byte_index;
+            }
+            let width = ch.len_utf16() as u32;
+            if units + width > position.character {
+                return line_start + byte_index;
+            }
+            units += width;
+        }
+        line_end
+    }
+
+    /// Convert a half-open byte span to an LSP start/end position pair.
+    pub fn range(&self, span: SourceSpan) -> (SourcePosition, SourcePosition) {
+        (
+            self.position_at(span.start),
+            self.position_at(span.end),
+        )
+    }
+
+    fn line_end(&self, line_start: usize) -> usize {
+        let rest = &self.source[line_start..];
+        let end = rest.find('\\n').map_or(self.source.len(), |index| line_start + index);
+        if end > line_start && self.source.as_bytes()[end - 1] == b'\\r' {
+            end - 1
+        } else {
+            end
+        }
+    }
+
+    fn floor_char_boundary(&self, mut offset: usize) -> usize {
+        while !self.source.is_char_boundary(offset) {
+            offset -= 1;
+        }
+        offset
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_ascii_offsets_and_positions() {
+        let map = SourceMap::new("alpha\\nbeta");
+        assert_eq!(map.position_at(0), SourcePosition { line: 0, character: 0 });
+        assert_eq!(map.position_at(5), SourcePosition { line: 0, character: 5 });
+        assert_eq!(map.position_at(6), SourcePosition { line: 1, character: 0 });
+        assert_eq!(map.offset_at(SourcePosition { line: 1, character: 2 }), 8);
+    }
+
+    #[test]
+    fn uses_utf16_code_units_for_non_bmp_characters() {
+        let source = "a😀b";
+        let map = SourceMap::new(source);
+        assert_eq!(map.position_at(5), SourcePosition { line: 0, character: 3 });
+        assert_eq!(map.offset_at(SourcePosition { line: 0, character: 3 }), 5);
+        // A UTF-16 column inside the emoji's surrogate pair maps to its start.
+        assert_eq!(map.offset_at(SourcePosition { line: 0, character: 2 }), 1);
+    }
+
+    #[test]
+    fn handles_crlf_and_trailing_empty_lines() {
+        let map = SourceMap::new("one\\r\\ntwo\\n");
+        assert_eq!(map.position_at(5), SourcePosition { line: 1, character: 0 });
+        assert_eq!(map.offset_at(SourcePosition { line: 0, character: 99 }), 3);
+        assert_eq!(map.position_at(9), SourcePosition { line: 2, character: 0 });
+        assert_eq!(map.offset_at(SourcePosition { line: 2, character: 0 }), 9);
+    }
+
+    #[test]
+    fn clamps_out_of_range_offsets_and_lines() {
+        let map = SourceMap::new("abc");
+        assert_eq!(map.position_at(usize::MAX), SourcePosition { line: 0, character: 3 });
+        assert_eq!(map.offset_at(SourcePosition { line: 50, character: 0 }), 3);
+    }
+
+    #[test]
+    fn maps_half_open_spans() {
+        let map = SourceMap::new("abc");
+        let span = SourceSpan::new(1, 3).unwrap();
+        assert_eq!(map.range(span), (
+            SourcePosition { line: 0, character: 1 },
+            SourcePosition { line: 0, character: 3 },
+        ));
+        assert!(SourceSpan::new(3, 1).is_none());
+    }
+}
