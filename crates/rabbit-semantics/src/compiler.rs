@@ -882,10 +882,10 @@ impl Compiler {
                 let left_ty = self.type_of(left_id);
                 let right_ty = self.type_of(right_id);
                 if left_ty != SemanticType::Int {
-                    return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual: left_ty });
+                    return Err(type_mismatch_for_expression(SemanticType::Int, left_ty, left));
                 }
                 if right_ty != SemanticType::Int {
-                    return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual: right_ty });
+                    return Err(type_mismatch_for_expression(SemanticType::Int, right_ty, right));
                 }
                 Ok(self.define_value(SemanticType::Int, TypedValueKind::Binary {
                     op: *op, left: left_id, right: right_id,
@@ -895,7 +895,7 @@ impl Compiler {
                 let operand_id = self.expression(operand)?;
                 let actual = self.type_of(operand_id);
                 if actual != SemanticType::Bool {
-                    return Err(CompileError::TypeMismatch { expected: SemanticType::Bool, actual });
+                    return Err(type_mismatch_for_expression(SemanticType::Bool, actual, operand));
                 }
                 Ok(self.define_value(SemanticType::Bool, TypedValueKind::Not { operand: operand_id }))
             }
@@ -903,7 +903,7 @@ impl Compiler {
                 let left_id = self.expression(left)?;
                 let left_ty = self.type_of(left_id);
                 if left_ty != SemanticType::Bool {
-                    return Err(CompileError::TypeMismatch { expected: SemanticType::Bool, actual: left_ty });
+                    return Err(type_mismatch_for_expression(SemanticType::Bool, left_ty, left));
                 }
                 let rhs_block = self.new_block();
                 let short_block = self.new_block();
@@ -924,7 +924,7 @@ impl Compiler {
                 let right_id = self.expression(right)?;
                 let right_ty = self.type_of(right_id);
                 if right_ty != SemanticType::Bool {
-                    return Err(CompileError::TypeMismatch { expected: SemanticType::Bool, actual: right_ty });
+                    return Err(type_mismatch_for_expression(SemanticType::Bool, right_ty, right));
                 }
                 let right_predecessor = self.current_block;
                 self.terminate(Terminator::Jump { target: join_block }, None);
@@ -939,10 +939,13 @@ impl Compiler {
             Expr::Compare { op, left, right } => {
                 let left_id = self.expression(left)?;
                 let right_id = self.expression(right)?;
-                for ty in [self.type_of(left_id), self.type_of(right_id)] {
-                    if ty != SemanticType::Int {
-                        return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual: ty });
-                    }
+                let left_ty = self.type_of(left_id);
+                if left_ty != SemanticType::Int {
+                    return Err(type_mismatch_for_expression(SemanticType::Int, left_ty, left));
+                }
+                let right_ty = self.type_of(right_id);
+                if right_ty != SemanticType::Int {
+                    return Err(type_mismatch_for_expression(SemanticType::Int, right_ty, right));
                 }
                 Ok(self.define_value(SemanticType::Bool, TypedValueKind::Compare {
                     op: *op, left: left_id, right: right_id,
