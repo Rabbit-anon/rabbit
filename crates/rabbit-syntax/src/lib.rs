@@ -582,5 +582,47 @@ mod tests {
         assert!(parse("sprout main() { seed true: Int = 3; echo(true); }").is_ok());
     }
     #[test]
+    fn token_spans_are_half_open_and_cover_the_complete_token() {
+        let source = "seed total: Int = 123;";
+        let tokens = lex(source).unwrap();
+        assert_eq!(tokens[0].span, SourceSpan::new(0, 4));
+        let integer = tokens.iter().find(|token| token.kind == TokenKind::Integer(123)).unwrap();
+        assert_eq!(&source[integer.span.start_byte..integer.span.end_byte], "123");
+        assert!(tokens.iter().all(|token| token.span.is_valid_for(source)));
+    }
+
+    #[test]
+    fn program_statement_and_nested_expression_spans_are_preserved() {
+        let source = "sprout main() { echo(1 + (2 * 3)); }";
+        let program = parse(source).unwrap();
+        assert_eq!(&source[program.span.start_byte..program.span.end_byte], source);
+        let Statement::Output(expression) = program.statements[0].unspanned() else { panic!("expected output"); };
+        let Expr::Binary { left, right, .. } = expression.unspanned() else { panic!("expected binary expression"); };
+        let outer_span = match expression { Expr::Located { span, .. } => *span, _ => unreachable!() };
+        assert_eq!(&source[outer_span.start_byte..outer_span.end_byte], "1 + (2 * 3)");
+        let right_span = match right.as_ref() { Expr::Located { span, .. } => *span, _ => unreachable!() };
+        assert_eq!(&source[right_span.start_byte..right_span.end_byte], "(2 * 3)");
+        let _ = left;
+        let statement_span = match &program.statements[0] { Statement::Located { span, .. } => *span, _ => unreachable!() };
+        assert_eq!(&source[statement_span.start_byte..statement_span.end_byte], "echo(1 + (2 * 3));");
+    }
+
+    #[test]
+    fn eof_parse_errors_have_zero_width_spans() {
+        let source = "sprout main() { echo(1);";
+        let error = parse(source).unwrap_err();
+        assert_eq!(error.span, SourceSpan::new(source.len(), source.len()));
+    }
+
+    #[test]
+    fn unicode_error_spans_cover_a_complete_utf8_character() {
+        let source = "sprout main() { echo(1); é }";
+        let error = lex(source).unwrap_err();
+        assert_eq!(&source[error.span.start_byte..error.span.end_byte], "é");
+        assert!(error.span.is_valid_for(source));
+        assert!(!SourceSpan::new(error.span.start_byte + 1, error.span.end_byte).is_valid_for(source));
+    }
+
+    #[test]
     fn rejects_unexpected_character() { assert!(lex("sprout main() { @ }").is_err()); }
 }
