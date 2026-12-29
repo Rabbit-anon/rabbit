@@ -24,4 +24,4 @@ jobs:
       - name: Validate extension manifest, grammar, and language configuration
         run: npm test
       - name: Package VSIX artifact
-        run: npx --yes @vscode/vsce package --no-dependencies --out "$RUNNER_TEMP/rabbit-language-support.vsix"
+        run: npx --yes @vscode/vsce@4.1.1 package --no-dependencies --out "$RUNNER_TEMP/rabbit-language-support.vsix"
