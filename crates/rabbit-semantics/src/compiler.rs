@@ -1290,11 +1290,11 @@ mod tests {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
             values: vec![
-                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(1), kind: TypedValueKind::Boolean(true) },
-                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, position: BlockPosition::body(1), kind: TypedValueKind::Integer(1) },
-                TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 2, position: BlockPosition::body(1), kind: TypedValueKind::Integer(2) },
+                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), kind: TypedValueKind::Boolean(true) },
+                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, position: BlockPosition::body(0), kind: TypedValueKind::Integer(1) },
+                TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 2, position: BlockPosition::body(0), kind: TypedValueKind::Integer(2) },
                 TypedValue { id: ValueId(2), ty: SemanticType::Int, defining_block: 3,
-                    position: BlockPosition::entry(1), kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (1, ValueId(1))] } },
+                    position: BlockPosition::entry(0), kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (1, ValueId(1))] } },
             ],
             statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
         };
@@ -1306,10 +1306,10 @@ mod tests {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
             values: vec![
-                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(2), kind: TypedValueKind::Boolean(true) },
-                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, position: BlockPosition::body(2), kind: TypedValueKind::Integer(1) },
+                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), kind: TypedValueKind::Boolean(true) },
+                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, position: BlockPosition::body(0), kind: TypedValueKind::Integer(1) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 3,
-                    position: BlockPosition::entry(2), kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0))] } },
+                    position: BlockPosition::entry(0), kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0))] } },
             ],
             statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
         };
@@ -1321,11 +1321,11 @@ mod tests {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
             values: vec![
-                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(3), kind: TypedValueKind::Boolean(true) },
+                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), kind: TypedValueKind::Boolean(true) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
-                    position: BlockPosition::body(4), kind: TypedValueKind::Integer(41) },
+                    position: BlockPosition::body(1), kind: TypedValueKind::Integer(41) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 3,
-                    position: BlockPosition::entry(3), kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(0))] } },
+                    position: BlockPosition::entry(0), kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(0))] } },
             ],
             statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
         };
@@ -1344,11 +1344,11 @@ mod tests {
                 TypedBasicBlock { id: 3, operations: vec![], branch_condition: None, terminator: Terminator::Return },
             ],
             values: vec![
-                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(5), kind: TypedValueKind::Boolean(true) },
+                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), kind: TypedValueKind::Boolean(true) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
-                    position: BlockPosition::body(6), kind: TypedValueKind::Integer(7) },
+                    position: BlockPosition::body(1), kind: TypedValueKind::Integer(7) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 1,
-                    position: BlockPosition::body(3), kind: TypedValueKind::Binary { op: BinaryOp::Add, left: ValueId(0), right: ValueId(0) } },
+                    position: BlockPosition::body(0), kind: TypedValueKind::Binary { op: BinaryOp::Add, left: ValueId(0), right: ValueId(0) } },
             ],
             statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
         };
@@ -1367,11 +1367,11 @@ mod tests {
                 TypedBasicBlock { id: 3, operations: vec![], branch_condition: None, terminator: Terminator::Return },
             ],
             values: vec![
-                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(7), kind: TypedValueKind::Boolean(true) },
+                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), kind: TypedValueKind::Boolean(true) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1,
-                    position: BlockPosition::body(4), kind: TypedValueKind::Integer(7) },
+                    position: BlockPosition::body(0), kind: TypedValueKind::Integer(7) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 2,
-                    position: BlockPosition::body(2), kind: TypedValueKind::Binary { op: BinaryOp::Add, left: ValueId(0), right: ValueId(0) } },
+                    position: BlockPosition::body(0), kind: TypedValueKind::Binary { op: BinaryOp::Add, left: ValueId(0), right: ValueId(0) } },
             ],
             statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
         };
@@ -1415,7 +1415,7 @@ mod tests {
                 terminator: Terminator::Return }],
             values: vec![TypedValue {
                 id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
-                position: BlockPosition::body(8), kind: TypedValueKind::Integer(7),
+                position: BlockPosition::body(0), kind: TypedValueKind::Integer(7),
             }],
             statements: vec![TypedStatement::Output { block: 99, position: BlockPosition::body(0), value: ValueId(0) }],
             bindings: vec![], value_types: BTreeMap::new(),
