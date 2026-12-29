@@ -138,6 +138,24 @@ pub enum Expr {
     Logical { op: LogicalOp, left: Box<Expr>, right: Box<Expr> },
 }
 
+impl Statement {
+    pub fn unspanned(&self) -> &Statement {
+        match self {
+            Statement::Located { statement, .. } => statement.unspanned(),
+            statement => statement,
+        }
+    }
+}
+
+impl Expr {
+    pub fn unspanned(&self) -> &Expr {
+        match self {
+            Expr::Located { expression, .. } => expression.unspanned(),
+            expression => expression,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinaryOp { Add, Subtract, Multiply, Divide }
 
@@ -449,19 +467,20 @@ mod tests {
         let program = parse("sprout main() { seed total: Int = 2 + 3 * 4; echo(total); }").unwrap();
         assert_eq!(program.name, "main");
         assert_eq!(program.statements.len(), 2);
-        assert!(matches!(&program.statements[0], Statement::Binding { value: Expr::Binary { op: BinaryOp::Add, .. }, .. }));
+        assert!(matches!(program.statements[0].unspanned(), Statement::Binding { value, .. } if matches!(value.unspanned(), Expr::Binary { op: BinaryOp::Add, .. })));
     }
     #[test]
     fn parses_nested_if_and_range_loop() {
         let program = parse("genesis 1; sprout main() { if 2 < 3 { for i in 0..2 { echo(i); } } else { echo(9); } }").unwrap();
-        assert!(matches!(&program.statements[0], Statement::If { then_body, else_body, .. }
-            if matches!(then_body.first(), Some(Statement::ForRange { .. })) && else_body.len() == 1));
+        assert!(matches!(program.statements[0].unspanned(), Statement::If { then_body, else_body, .. }
+            if matches!(then_body.first().map(Statement::unspanned), Some(Statement::ForRange { .. })) && else_body.len() == 1));
     }
     #[test]
     fn parses_boolean_precedence_and_unary_not() {
         let program = parse("genesis 1; sprout main() { if !false || true && false { echo(1); } }").unwrap();
-        let Statement::If { condition: Expr::Logical { op: LogicalOp::Or, right, .. }, .. } = &program.statements[0] else { panic!("expected OR at the root"); };
-        assert!(matches!(right.as_ref(), Expr::Logical { op: LogicalOp::And, .. }));
+        let Statement::If { condition, .. } = program.statements[0].unspanned() else { panic!("expected if"); };
+        let Expr::Logical { op: LogicalOp::Or, right, .. } = condition.unspanned() else { panic!("expected OR at the root"); };
+        assert!(matches!(right.unspanned(), Expr::Logical { op: LogicalOp::And, .. }));
     }
     #[test]
     fn rejects_boolean_operators_in_genesis_zero() {
@@ -482,8 +501,8 @@ mod tests {
     #[test]
     fn parses_mutable_binding_and_assignment() {
         let program = parse("genesis 1; sprout main() { let mut count: Int = 0; count = count + 1; }").unwrap();
-        assert!(matches!(&program.statements[0], Statement::Binding { mutable: true, name, .. } if name == "count"));
-        assert!(matches!(&program.statements[1], Statement::Assignment { name, .. } if name == "count"));
+        assert!(matches!(program.statements[0].unspanned(), Statement::Binding { mutable: true, name, .. } if name == "count"));
+        assert!(matches!(program.statements[1].unspanned(), Statement::Assignment { name, .. } if name == "count"));
     }
     #[test]
     fn rejects_mutable_syntax_in_genesis_zero() {
@@ -501,8 +520,8 @@ mod tests {
             while count < 3 { count = count + 1; }
             loop {}
         }").unwrap();
-        assert!(matches!(&program.statements[1], Statement::While { .. }));
-        assert!(matches!(&program.statements[2], Statement::Loop { .. }));
+        assert!(matches!(program.statements[1].unspanned(), Statement::While { .. }));
+        assert!(matches!(program.statements[2].unspanned(), Statement::Loop { .. }));
     }
     #[test]
     fn rejects_general_loops_in_genesis_zero() {
@@ -518,10 +537,10 @@ mod tests {
         let program = parse("genesis 1; sprout main() {
             while true { if false { break; } else { continue; } }
         }").unwrap();
-        let Statement::While { body, .. } = &program.statements[0] else { panic!("expected while"); };
-        let Statement::If { then_body, else_body, .. } = &body[0] else { panic!("expected if"); };
-        assert!(matches!(then_body.first(), Some(Statement::Break)));
-        assert!(matches!(else_body.first(), Some(Statement::Continue)));
+        let Statement::While { body, .. } = program.statements[0].unspanned() else { panic!("expected while"); };
+        let Statement::If { then_body, else_body, .. } = body[0].unspanned() else { panic!("expected if"); };
+        assert!(matches!(then_body.first().map(Statement::unspanned), Some(Statement::Break)));
+        assert!(matches!(else_body.first().map(Statement::unspanned), Some(Statement::Continue)));
     }
     #[test]
     fn rejects_break_and_continue_in_genesis_zero() {
