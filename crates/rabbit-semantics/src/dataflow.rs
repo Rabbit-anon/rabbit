@@ -388,6 +388,12 @@ pub fn check_dataflow(
                 return Err(semantic_error("RegionNotExited", block.instructions.len(),
                     format!("region '{region}' remains active at return"), id));
             }
+            if let Some((name, _binding)) = state.bindings.iter().find(|(_, binding)| {
+                binding.kind == ValueKind::Resource && binding.ownership != Ownership::Moved
+            }) {
+                return Err(semantic_error("LiveResourceAtReturn", block.instructions.len(),
+                    format!("resource '{name}' remains owned at function return"), id));
+            }
         }
 
         for target in successors(block) {
@@ -430,7 +436,9 @@ mod tests {
             entry: 0,
             blocks: vec![
                 block(0, vec![Instruction::Declare {
-                    name: "item".into(), kind: ValueKind::Resource, region: None,
+                    // This test covers fixed-point convergence, not resource
+                    // cleanup. A Copy value may remain live at function return.
+                    name: "item".into(), kind: ValueKind::Copy, region: None,
                 }], Terminator::Jump { target: 1 }),
                 block(1, vec![], Terminator::Branch { then_target: 2, else_target: 3 }),
                 block(2, vec![Instruction::Use { name: "item".into() }], Terminator::Jump { target: 1 }),
@@ -732,6 +740,32 @@ mod tests {
             ], Terminator::Return)],
         };
         assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code, "ScopeHasLiveBorrow");
+    }
+
+    #[test]
+    fn rejects_unscoped_live_resource_at_function_return() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::Declare { name: "socket".into(), kind: ValueKind::Resource, region: None },
+            ], Terminator::Return)],
+        };
+        let error = check_dataflow(&graph, &Policy::default()).unwrap_err();
+        assert_eq!(error.code, "LiveResourceAtReturn");
+        assert!(error.message.contains("socket"));
+    }
+
+    #[test]
+    fn accepts_resource_transferred_before_function_return() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::Declare { name: "socket".into(), kind: ValueKind::Resource, region: None },
+                Instruction::Move { from: "socket".into(), to: "owned".into() },
+                Instruction::Move { from: "owned".into(), to: "caller_owned".into() },
+            ], Terminator::Return)],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()), Ok(()));
     }
 
     #[test]
