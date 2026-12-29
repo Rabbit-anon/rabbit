@@ -407,7 +407,9 @@ impl TypedSemanticGraph {
                         return Err(ValueGraphError::OperationOutputNotAfterOperation { operation: operation.id, value: output });
                     }
                     if let Instruction::Use { name } = &operation.operation {
-                        if !matches!(&definition.kind, TypedValueKind::ReadBinding { name: value_name, .. } if value_name == name) {
+                        if !matches!(&definition.kind, TypedValueKind::ReadBinding { name: value_name, .. } if value_name == name)
+                            || definition.source_span != operation.source_span
+                            || definition.source_derived != operation.source_derived {
                             return Err(ValueGraphError::OperationOutputMismatch(operation.id));
                         }
                     }
