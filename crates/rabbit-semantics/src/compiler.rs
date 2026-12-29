@@ -171,7 +171,8 @@ impl TypedSemanticGraph {
                 return Some(phi.id);
             }
 
-            let predecessors = dominance.predecessors(block);
+            let predecessors: Vec<u32> = dominance.predecessors(block).into_iter()
+                .filter(|predecessor| dominance.dominates(self.entry, *predecessor)).collect();
             if predecessors.is_empty() { return None; }
             let mut common_version = None;
             for predecessor in predecessors {
@@ -189,37 +190,7 @@ impl TypedSemanticGraph {
         &self, binding: BindingId, use_block: u32, use_position: BlockPosition,
         dominance: &DominanceInfo,
     ) -> Option<ValueId> {
-        let mut candidates = Vec::<(u32, BlockPosition, ValueId)>::new();
-        for statement in &self.statements {
-            let (block, position, statement_binding, value) = match statement {
-                TypedStatement::Binding { block, position, binding, value, .. }
-                | TypedStatement::Assignment { block, position, binding, value, .. } =>
-                    (*block, *position, *binding, *value),
-                TypedStatement::Output { .. } => continue,
-            };
-            if statement_binding != binding { continue; }
-            if block == use_block {
-                if position < use_position { candidates.push((block, position, value)); }
-            } else if dominance.dominates(block, use_block) {
-                candidates.push((block, position, value));
-            }
-        }
-        for value in &self.values {
-            if let TypedValueKind::Phi { binding: Some(phi_binding), .. } = &value.kind {
-                if *phi_binding != binding { continue; }
-                let block = value.defining_block;
-                if block == use_block || dominance.dominates(block, use_block) {
-                    candidates.push((block, value.position, value.id));
-                }
-            }
-        }
-        candidates.sort_by(|left, right| {
-            if left.0 == right.0 { left.1.cmp(&right.1) }
-            else if dominance.dominates(left.0, right.0) { std::cmp::Ordering::Less }
-            else if dominance.dominates(right.0, left.0) { std::cmp::Ordering::Greater }
-            else { left.0.cmp(&right.0) }
-        });
-        candidates.last().map(|(_, _, value)| *value)
+        self.binding_version_at_point(binding, use_block, Some(use_position), dominance, &mut BTreeSet::new())
     }
 
     fn phi_input_matches_binding_version(&self, binding: BindingId, expected: ValueId, actual: ValueId) -> bool {
