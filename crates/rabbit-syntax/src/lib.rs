@@ -143,7 +143,7 @@ pub enum CompareOp { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogicalOp { And, Or }
 
-pub fn parse(source: &str) -> Result<Program, SpannedParseError> {
+pub fn parse(source: &str) -> Result<Program, ParseError> {
     Parser::new(lex_spanned(source).map_err(|error| ParseError { offset: error.offset, message: error.message })?)
         .program().map_err(|error| ParseError { offset: error.offset, message: error.message })
 }
@@ -152,7 +152,7 @@ struct Parser { tokens: Vec<SpannedToken>, current: usize, language_version: u32
 
 impl Parser {
     fn new(tokens: Vec<SpannedToken>) -> Self { Self { tokens, current: 0, language_version: 0 } }
-    fn current(&self) -> &Token { &self.tokens[self.current] }
+    fn current(&self) -> &SpannedToken { &self.tokens[self.current] }
     fn advance(&mut self) -> SpannedToken {
         let token = self.tokens[self.current].clone();
         if !matches!(token.kind, TokenKind::Eof) { self.current += 1; }
@@ -179,7 +179,7 @@ impl Parser {
             _ => Err(error(token.offset, message)),
         }
     }
-    fn program(mut self) -> Result<Program, ParseError> {
+    fn program(mut self) -> Result<Program, SpannedParseError> {
         if matches!(self.current().kind, TokenKind::Genesis) {
             self.advance();
             let version = match self.advance().kind {
@@ -305,7 +305,7 @@ impl Parser {
         }
     }
     fn expression(&mut self) -> Result<Expr, SpannedParseError> { self.parse_precedence(0) }
-    fn parse_precedence(&mut self, min_precedence: u8) -> Result<Expr, ParseError> {
+    fn parse_precedence(&mut self, min_precedence: u8) -> Result<Expr, SpannedParseError> {
         let mut left = self.primary()?;
         loop {
             let (precedence, operator) = match self.current().kind {
@@ -365,7 +365,7 @@ impl Parser {
         }
         Ok(left)
     }
-    fn primary(&mut self) -> Result<Expr, ParseError> {
+    fn primary(&mut self) -> Result<Expr, SpannedParseError> {
         let token = self.advance();
         if token.kind == TokenKind::Bang {
             if self.language_version < 1 {
