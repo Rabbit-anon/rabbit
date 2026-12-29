@@ -52,6 +52,12 @@ fn compile_error(error: CompileCheckError) -> Diagnostic {
             Diagnostic::type_error("TypeMismatch", format!("expected {expected:?}, found {actual:?}")),
         CompileCheckError::Compile(CompileError::AssignmentToImmutable(name)) =>
             Diagnostic::type_error("AssignmentToImmutable", format!("binding '{name}' is immutable and cannot be assigned")),
+        CompileCheckError::Compile(CompileError::BreakOutsideLoop) =>
+            Diagnostic::type_error("BreakOutsideLoop", "break must be inside a loop"),
+        CompileCheckError::Compile(CompileError::ContinueOutsideLoop) =>
+            Diagnostic::type_error("ContinueOutsideLoop", "continue must be inside a loop"),
+        CompileCheckError::Compile(CompileError::UnreachableStatement) =>
+            Diagnostic::type_error("UnreachableStatement", "statement is unreachable after break or continue"),
         CompileCheckError::ValueGraph(error) =>
             Diagnostic::type_error("InvalidTypedGraph", format!("typed value graph is invalid: {error:?}")),
         CompileCheckError::Semantic(error) =>
