@@ -1569,6 +1569,56 @@ mod tests {
     }
 
     #[test]
+    fn rejects_operation_and_statement_position_collision() {
+        let mut graph = simple_positioned_graph();
+        graph.blocks[0].operations.push(TypedOperation {
+            id: SemanticNodeId(12), block: 0, position: BlockPosition::body(2),
+            operation: Instruction::EnterScope { name: "collision".into() },
+            input_values: vec![], output_value: None,
+        });
+        assert!(matches!(graph.validate_values(),
+            Err(ValueGraphError::DuplicatePosition { block: 0, position: BlockPosition { phase: PositionPhase::Body, ordinal: 2 } })));
+    }
+
+    #[test]
+    fn rejects_operation_output_defined_before_its_operation() {
+        let mut graph = TypedSemanticGraph {
+            function_name: "operation-output".into(),
+            entry: 0,
+            blocks: vec![TypedBasicBlock {
+                id: 0, operations: vec![], branch_condition: None, terminator: Terminator::Return,
+            }],
+            values: vec![
+                TypedValue {
+                    id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
+                    position: BlockPosition::body(0), kind: TypedValueKind::Integer(1),
+                },
+                TypedValue {
+                    id: ValueId(1), ty: SemanticType::Int, defining_block: 0,
+                    position: BlockPosition::body(1),
+                    kind: TypedValueKind::ReadBinding { name: "x".into(), binding: BindingId(0), source: ValueId(0) },
+                },
+            ],
+            statements: vec![TypedStatement::Output {
+                block: 0, position: BlockPosition::body(3), value: ValueId(1),
+            }],
+            bindings: vec![TypedBinding {
+                id: BindingId(0), name: "x".into(), ty: SemanticType::Int,
+                mutability: BindingMutability::Immutable,
+            }],
+            value_types: BTreeMap::new(),
+        };
+        graph.blocks[0].operations.push(TypedOperation {
+            id: SemanticNodeId(13), block: 0, position: BlockPosition::body(2),
+            operation: Instruction::Use { name: "x".into() },
+            input_values: vec![], output_value: Some(ValueId(1)),
+        });
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::OperationOutputNotAfterOperation {
+            operation: SemanticNodeId(13), value: ValueId(1),
+        }));
+    }
+
+    #[test]
     fn rejects_unexpected_operation_output() {
         let mut graph = simple_positioned_graph();
         graph.blocks[0].operations.push(TypedOperation {
