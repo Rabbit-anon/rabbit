@@ -66,7 +66,7 @@ fn compile_error(error: CompileCheckError) -> Diagnostic {
 }
 
 /// Compile, validate, and evaluate one Genesis program using a single typed graph.
-/// Returns one decimal string for each echo statement, in source order.
+/// Returns one formatted output line for each echo statement, in source order.
 pub fn run(source: &str) -> Result<Vec<String>, Diagnostic> {
     let graph = compile_and_check(source, &Policy::default()).map_err(compile_error)?;
     evaluate_graph(&graph)
@@ -127,9 +127,7 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
                 TypedStatement::Output { .. } => {
                     match evaluate_value(value_id, graph, &mut cache, &predecessors)? {
                         RuntimeValue::Int(value) => output.push(value.to_string()),
-                        RuntimeValue::Bool(_) => return Err(Diagnostic::runtime_error(
-                            "UnsupportedOutputType", "echo currently accepts Int values only",
-                        )),
+                        RuntimeValue::Bool(value) => output.push(value.to_string()),
                     }
                 }
             }
@@ -667,9 +665,16 @@ mod tests {
     }
 
     #[test]
-    fn rejects_bool_output_for_now() {
-        let error = run("genesis 1; sprout main() { echo(true); }").unwrap_err();
-        assert_eq!(error.code, "TypeMismatch");
+    fn outputs_booleans_as_lowercase_ascii() {
+        assert_eq!(run("genesis 1; sprout main() { echo(true); echo(false); echo(!false); echo(1 < 2); }").unwrap(),
+            vec!["true", "false", "true", "true"]);
+    }
+
+    #[test]
+    fn rejects_non_int_output_in_genesis_zero() {
+        let error = run("sprout main() { echo(true); }").unwrap_err();
+        assert_eq!(error.phase, Phase::Parse);
+        assert_eq!(error.code, "ParseError");
     }
 
     #[test]
