@@ -586,18 +586,20 @@ impl Compiler {
                     self.binding_ids = outer_ids;
                     self.binding_mutability = outer_mutability;
                     self.switch_to(join_block);
-                    for (name, mutability) in &self.binding_mutability {
-                        if *mutability != BindingMutability::Mutable { continue; }
-                        let before = self.binding_values.get(name).copied()
+                    let mutable_names: Vec<String> = self.binding_mutability.iter()
+                        .filter(|(_, mutability)| **mutability == BindingMutability::Mutable)
+                        .map(|(name, _)| name.clone()).collect();
+                    for name in mutable_names {
+                        let before = self.binding_values.get(&name).copied()
                             .ok_or_else(|| CompileError::UndefinedName(name.clone()))?;
-                        let then_value = then_bindings.get(name).copied().unwrap_or(before);
-                        let else_value = else_bindings.get(name).copied().unwrap_or(before);
+                        let then_value = then_bindings.get(&name).copied().unwrap_or(before);
+                        let else_value = else_bindings.get(&name).copied().unwrap_or(before);
                         if then_value != else_value {
-                            let ty = self.value_types[name];
+                            let ty = self.value_types[&name];
                             let merged = self.define_phi(ty, vec![
                                 (then_predecessor, then_value), (else_predecessor, else_value),
                             ]);
-                            self.binding_values.insert(name.clone(), merged);
+                            self.binding_values.insert(name, merged);
                         }
                     }
                 }
@@ -655,7 +657,6 @@ impl Compiler {
                     self.switch_to(body_block);
                     self.compile_scoped_body(body, &format!("for.body.{name}.{loop_scope}"))?;
                     let body_bindings = self.binding_values.clone();
-                    let body_predecessor = self.current_block;
                     self.terminate(Terminator::Jump { target: latch }, None);
 
                     self.switch_to(latch);
