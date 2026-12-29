@@ -494,6 +494,11 @@ mod tests {
         }").unwrap(), vec!["3"]);
         assert_eq!(run("genesis 1; sprout main() {
             let mut count: Int = 0;
+            while count < 1 { count = count + 1; }
+            echo(count);
+        }").unwrap(), vec!["1"]);
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut count: Int = 0;
             while count < 3 && true { count = count + 1; }
             echo(count);
         }").unwrap(), vec!["3"]);
