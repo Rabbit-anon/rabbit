@@ -33,6 +33,21 @@ pub struct TypedBinding {
     pub mutability: BindingMutability,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PositionPhase { Entry, Body }
+
+/// Explicit position in a basic block's unified entity-ordering domain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BlockPosition {
+    pub phase: PositionPhase,
+    pub ordinal: u32,
+}
+
+impl BlockPosition {
+    pub const fn entry(ordinal: u32) -> Self { Self { phase: PositionPhase::Entry, ordinal } }
+    pub const fn body(ordinal: u32) -> Self { Self { phase: PositionPhase::Body, ordinal } }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SemanticType { Int, Bool }
 
@@ -53,19 +68,22 @@ pub struct TypedValue {
     pub id: ValueId,
     pub ty: SemanticType,
     pub defining_block: u32,
+    pub position: BlockPosition,
     pub kind: TypedValueKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypedStatement {
-    Binding { block: u32, name: String, binding: BindingId, value: ValueId },
-    Assignment { block: u32, name: String, binding: BindingId, value: ValueId },
-    Output { block: u32, value: ValueId },
+    Binding { block: u32, position: BlockPosition, name: String, binding: BindingId, value: ValueId },
+    Assignment { block: u32, position: BlockPosition, name: String, binding: BindingId, value: ValueId },
+    Output { block: u32, position: BlockPosition, value: ValueId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypedOperation {
     pub id: SemanticNodeId,
+    pub block: u32,
+    pub position: BlockPosition,
     pub operation: Instruction,
     pub input_values: Vec<ValueId>,
     pub output_value: Option<ValueId>,
@@ -317,6 +335,17 @@ impl TypedSemanticGraph {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ValueGraphError {
     DuplicateValue(ValueId),
+    DuplicateOperation(SemanticNodeId),
+    DuplicatePosition { block: u32, position: BlockPosition },
+    NonDensePositions { block: u32, phase: PositionPhase },
+    InvalidValuePosition(ValueId),
+    InvalidStatementPosition(BlockPosition),
+    InvalidOperationPosition(SemanticNodeId),
+    UnknownOperationBlock { operation: SemanticNodeId, block: u32 },
+    OperationInputCountMismatch { operation: SemanticNodeId, expected: usize, actual: usize },
+    OperationOutputMismatch(SemanticNodeId),
+    OperationInputNotAvailable { operation: SemanticNodeId, value: ValueId },
+    OperationOutputNotAfterOperation { operation: SemanticNodeId, value: ValueId },
     DuplicateBinding(BindingId),
     UnknownBinding(BindingId),
     BindingTypeMismatch(BindingId),
@@ -374,6 +403,8 @@ struct Compiler {
     next_block: u32,
     next_scope: u32,
     next_binding: u32,
+    body_positions: BTreeMap<u32, u32>,
+    entry_positions: BTreeMap<u32, u32>,
     language_version: u32,
     current_block: u32,
     current_terminated: bool,
@@ -390,17 +421,43 @@ struct Compiler {
 }
 
 impl Compiler {
+    fn allocate_position(&mut self, block: u32, phase: PositionPhase) -> BlockPosition {
+        let counters = match phase {
+            PositionPhase::Entry => &mut self.entry_positions,
+            PositionPhase::Body => &mut self.body_positions,
+        };
+        let ordinal = counters.entry(block).or_insert(0);
+        let position = BlockPosition { phase, ordinal: *ordinal };
+        *ordinal += 1;
+        position
+    }
+
     fn emit(&mut self, operation: Instruction, inputs: Vec<ValueId>, output: Option<ValueId>) {
         let id = SemanticNodeId(self.next_node);
         self.next_node += 1;
-        let block = self.blocks.iter_mut().find(|block| block.id == self.current_block).expect("current block exists");
-        block.operations.push(TypedOperation { id, operation, input_values: inputs, output_value: output });
+        let block_id = self.current_block;
+        let position = self.allocate_position(block_id, PositionPhase::Body);
+        let block = self.blocks.iter_mut().find(|block| block.id == block_id).expect("current block exists");
+        block.operations.push(TypedOperation {
+            id, block: block_id, position, operation, input_values: inputs, output_value: output,
+        });
     }
 
     fn define_value(&mut self, ty: SemanticType, kind: TypedValueKind) -> ValueId {
         let id = ValueId(self.next_value);
         self.next_value += 1;
-        self.values.push(TypedValue { id, ty, defining_block: self.current_block, kind });
+        let phase = if matches!(kind, TypedValueKind::Phi { .. }) { PositionPhase::Entry } else { PositionPhase::Body };
+        let position = self.allocate_position(self.current_block, phase);
+        self.values.push(TypedValue { id, ty, defining_block: self.current_block, position, kind });
+        id
+    }
+
+    fn define_value_after_operation(&mut self, ty: SemanticType, kind: TypedValueKind, operation: Instruction) -> ValueId {
+        let id = ValueId(self.next_value);
+        self.next_value += 1;
+        self.emit(operation, Vec::new(), Some(id));
+        let position = self.allocate_position(self.current_block, PositionPhase::Body);
+        self.values.push(TypedValue { id, ty, defining_block: self.current_block, position, kind });
         id
     }
 
@@ -447,9 +504,9 @@ impl Compiler {
                     .ok_or_else(|| CompileError::UndefinedName(name.clone()))?;
                 let binding = self.binding_ids.get(name).copied()
                     .ok_or_else(|| CompileError::UndefinedName(name.clone()))?;
-                let id = self.define_value(ty, TypedValueKind::ReadBinding { name: name.clone(), binding, source });
-                self.emit(Instruction::Use { name: name.clone() }, Vec::new(), Some(id));
-                Ok(id)
+                Ok(self.define_value_after_operation(ty,
+                    TypedValueKind::ReadBinding { name: name.clone(), binding, source },
+                    Instruction::Use { name: name.clone() }))
             }
             Expr::Binary { op, left, right } => {
                 let left_id = self.expression(left)?;
@@ -545,7 +602,8 @@ impl Compiler {
                     self.binding_values.insert(name.clone(), value_id);
                     let mutability = if *mutable { BindingMutability::Mutable } else { BindingMutability::Immutable };
                     let binding = self.declare_binding(name, actual, mutability);
-                    self.statements.push(TypedStatement::Binding { block: self.current_block, name: name.clone(), binding, value: value_id });
+                    let position = self.allocate_position(self.current_block, PositionPhase::Body);
+                    self.statements.push(TypedStatement::Binding { block: self.current_block, position, name: name.clone(), binding, value: value_id });
                 }
                 Statement::Assignment { name, value } => {
                     let binding = self.binding_ids.get(name).copied()
@@ -560,8 +618,9 @@ impl Compiler {
                     if actual != expected {
                         return Err(CompileError::TypeMismatch { expected, actual });
                     }
+                    let position = self.allocate_position(self.current_block, PositionPhase::Body);
                     self.statements.push(TypedStatement::Assignment {
-                        block: self.current_block, name: name.clone(), binding, value: value_id,
+                        block: self.current_block, position, name: name.clone(), binding, value: value_id,
                     });
                     self.binding_values.insert(name.clone(), value_id);
                 }
@@ -573,7 +632,8 @@ impl Compiler {
                     if !output_supported {
                         return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual });
                     }
-                    self.statements.push(TypedStatement::Output { block: self.current_block, value: value_id });
+                    let position = self.allocate_position(self.current_block, PositionPhase::Body);
+                    self.statements.push(TypedStatement::Output { block: self.current_block, position, value: value_id });
                 }
                 Statement::If { condition, then_body, else_body } => {
                     let condition_id = self.expression(condition)?;
@@ -702,8 +762,9 @@ impl Compiler {
                     self.value_types.insert(name.clone(), SemanticType::Int);
                     self.binding_values.insert(name.clone(), index_id);
                     let loop_binding = self.declare_binding(name, SemanticType::Int, BindingMutability::Immutable);
+                    let position = self.allocate_position(header, PositionPhase::Body);
                     self.statements.push(TypedStatement::Binding {
-                        block: header, name: name.clone(), binding: loop_binding, value: index_id,
+                        block: header, position, name: name.clone(), binding: loop_binding, value: index_id,
                     });
 
                     let loop_scope_depth = self.scope_stack.len();
@@ -1039,6 +1100,7 @@ pub fn compile_source(source: &str) -> Result<TypedSemanticGraph, CompileError> 
 fn lower_parsed(program: &ParsedProgram) -> Result<TypedSemanticGraph, CompileError> {
     let mut compiler = Compiler {
         next_node: 0, next_value: 0, next_block: 1, next_scope: 0, next_binding: 0,
+        body_positions: BTreeMap::new(), entry_positions: BTreeMap::new(),
         language_version: program.language_version, current_block: 0,
         current_terminated: false, scope_stack: Vec::new(), loop_stack: Vec::new(),
         value_types: BTreeMap::new(), binding_values: BTreeMap::new(),
