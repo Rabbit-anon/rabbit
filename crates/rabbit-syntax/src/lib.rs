@@ -1,6 +1,8 @@
 //! Small, dependency-free lexer and parser for the RABBIT Genesis syntax experiment.
 
 pub mod source_map;
+pub mod spanned;
+pub use spanned::{parse_spanned, SpannedExpr, SpannedProgram, SpannedStatement};
 
 use source_map::SourceSpan;
 
