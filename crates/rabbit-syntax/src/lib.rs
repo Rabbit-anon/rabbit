@@ -204,10 +204,11 @@ impl Parser {
         let program_start = self.current().span.start_byte;
         if matches!(self.current().kind, TokenKind::Genesis) {
             self.advance();
-            let version = match self.advance().kind {
+            let version_token = self.advance();
+            let version = match version_token.kind {
                 TokenKind::Integer(1) => 1,
-                TokenKind::Integer(_) => return Err(error_span(self.current().span, "only Genesis 1 is currently supported as an explicit profile")),
-                _ => return Err(error_span(self.current().span, "expected language version after 'genesis'")),
+                TokenKind::Integer(_) => return Err(error_span(version_token.span, "only Genesis 1 is currently supported as an explicit profile")),
+                _ => return Err(error_span(version_token.span, "expected language version after 'genesis'")),
             };
             self.consume(TokenKind::Semicolon, "expected ';' after language version")?;
             self.language_version = version;
@@ -252,11 +253,12 @@ impl Parser {
                 }
                 let name = self.identifier("expected binding name")?;
                 self.consume(TokenKind::Colon, "expected ':' after binding name")?;
-                let ty = match self.advance().kind {
+                let type_token = self.advance();
+                let ty = match type_token.kind {
                     TokenKind::IntType => TypeName::Int,
                     TokenKind::BoolType if self.language_version >= 1 => TypeName::Bool,
-                    TokenKind::BoolType => return Err(error_span(self.current().span, "Bool requires the Genesis 1 profile; add 'genesis 1;'")),
-                    _ => return Err(error_span(self.current().span, "expected type 'Int' or 'Bool'")),
+                    TokenKind::BoolType => return Err(error_span(type_token.span, "Bool requires the Genesis 1 profile; add 'genesis 1;'")),
+                    _ => return Err(error_span(type_token.span, "expected type 'Int' or 'Bool'")),
                 };
                 self.consume(TokenKind::Equal, "expected '=' in binding")?;
                 let value = self.expression()?;
