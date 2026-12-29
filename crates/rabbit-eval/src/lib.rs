@@ -135,14 +135,14 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
         block_statements.sort_by_key(|(position, _)| *position);
 
         for (_, statement) in block_statements {
-            let value_id = match statement {
-                TypedStatement::Binding { value, .. }
-                | TypedStatement::Assignment { value, .. }
-                | TypedStatement::Output { value, .. } => *value,
+            let (value_id, statement_span) = match statement {
+                TypedStatement::Binding { value, source_span, .. }
+                | TypedStatement::Assignment { value, source_span, .. }
+                | TypedStatement::Output { value, source_span, .. } => (*value, *source_span),
             };
             if !graph.values.iter().any(|value| value.id == value_id) {
-                return Err(Diagnostic::runtime_error(
-                    "InvalidValueReference", format!("statement references missing SSA value {}", value_id.0),
+                return Err(Diagnostic::runtime_error_at(
+                    "InvalidValueReference", format!("statement references missing SSA value {}", value_id.0), statement_span,
                 ));
             }
             match statement {
@@ -165,14 +165,16 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
                 current = *target;
             }
             rabbit_semantics::cfg::Terminator::Branch { then_target, else_target } => {
-                let condition = block.branch_condition.ok_or_else(|| Diagnostic::runtime_error(
+                let condition = block.branch_condition.ok_or_else(|| Diagnostic::runtime_error_at(
                     "MissingBranchCondition",
                     format!("branch block {current} has no typed condition value"),
+                    block.terminator_source_span,
                 ))?;
                 let take_then = match evaluate_value(condition, graph, &mut cache, &predecessors)? {
                     RuntimeValue::Bool(value) => value,
-                    RuntimeValue::Int(_) => return Err(Diagnostic::runtime_error(
+                    RuntimeValue::Int(_) => return Err(Diagnostic::runtime_error_at(
                         "InvalidBranchCondition", "branch condition did not evaluate to Bool",
+                        graph.values.iter().find(|value| value.id == condition).and_then(|value| value.source_span),
                     )),
                 };
                 let target = if take_then { *then_target } else { *else_target };
@@ -182,9 +184,10 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
         }
     }
 
-    Err(Diagnostic::runtime_error(
+    Err(Diagnostic::runtime_error_at(
         "ExecutionStepLimit",
         format!("execution exceeded the {MAX_BLOCK_STEPS}-block safety limit"),
+        blocks.get(&current).and_then(|block| block.terminator_source_span),
     ))
 }
 
@@ -208,9 +211,10 @@ fn prepare_phi_edge(
             _ => None,
         })
         .map(|(phi, input)| input.map(|input| (phi, input)).ok_or_else(|| {
-            Diagnostic::runtime_error(
+            Diagnostic::runtime_error_at(
                 "InvalidPhiEdge",
                 format!("phi value {} has no input for predecessor block {predecessor}", phi.0),
+                graph.values.iter().find(|value| value.id == phi).and_then(|value| value.source_span),
             )
         }))
         .collect::<Result<_, _>>()?;
