@@ -50,6 +50,8 @@ fn compile_error(error: CompileCheckError) -> Diagnostic {
             Diagnostic::type_error("InvalidTypedGraph", format!("compiler emitted an invalid graph: {error:?}")),
         CompileCheckError::Compile(CompileError::TypeMismatch { expected, actual }) =>
             Diagnostic::type_error("TypeMismatch", format!("expected {expected:?}, found {actual:?}")),
+        CompileCheckError::Compile(CompileError::AssignmentToImmutable(name)) =>
+            Diagnostic::type_error("AssignmentToImmutable", format!("binding '{name}' is immutable and cannot be assigned")),
         CompileCheckError::ValueGraph(error) =>
             Diagnostic::type_error("InvalidTypedGraph", format!("typed value graph is invalid: {error:?}")),
         CompileCheckError::Semantic(error) =>
@@ -100,7 +102,9 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
         // selected block execute; structured source lowering assigns them during CFG construction.
         for statement in &graph.statements {
             let (statement_block, value_id) = match statement {
-                TypedStatement::Binding { block, value, .. } | TypedStatement::Output { block, value } => (*block, *value),
+                TypedStatement::Binding { block, value, .. }
+                | TypedStatement::Assignment { block, value, .. }
+                | TypedStatement::Output { block, value } => (*block, *value),
             };
             if statement_block != current { continue; }
             if !graph.values.iter().any(|value| value.id == value_id) {
@@ -109,7 +113,9 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
                 ));
             }
             match statement {
-                TypedStatement::Binding { .. } => {
+                TypedStatement::Binding { .. } | TypedStatement::Assignment { .. } => {
+                    // Assignment evaluates its RHS at the statement's source position.
+                    // The compiler has already advanced the binding's current SSA version.
                     evaluate_value(value_id, graph, &mut cache, &predecessors)?;
                 }
                 TypedStatement::Output { .. } => {
@@ -450,7 +456,7 @@ mod tests {
     ) -> TypedSemanticGraph {
         TypedSemanticGraph {
             function_name: "cfg_test".into(), entry, blocks, values, statements,
-            value_types: std::collections::BTreeMap::new(),
+            bindings: Vec::new(), value_types: std::collections::BTreeMap::new(),
         }
     }
 
