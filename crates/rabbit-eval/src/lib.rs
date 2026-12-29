@@ -8,6 +8,7 @@ use rabbit_semantics::{
     Policy,
 };
 use std::collections::HashMap;
+use rabbit_semantics::compiler::SourceSpan;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RuntimeValue { Int(i64), Bool(bool) }
@@ -27,22 +28,37 @@ pub struct Diagnostic {
     pub code: &'static str,
     pub message: String,
     pub byte_offset: Option<usize>,
+    pub source_span: Option<SourceSpan>,
 }
 
 impl Diagnostic {
     fn type_error(code: &'static str, message: impl Into<String>) -> Self {
-        Self { phase: Phase::Type, code, message: message.into(), byte_offset: None }
+        Self { phase: Phase::Type, code, message: message.into(), byte_offset: None, source_span: None }
+    }
+    fn type_error_at(code: &'static str, message: impl Into<String>, source_span: Option<SourceSpan>) -> Self {
+        Self { phase: Phase::Type, code, message: message.into(),
+            byte_offset: source_span.map(|span| span.start_byte), source_span }
     }
     fn runtime_error(code: &'static str, message: impl Into<String>) -> Self {
-        Self { phase: Phase::Runtime, code, message: message.into(), byte_offset: None }
+        Self { phase: Phase::Runtime, code, message: message.into(), byte_offset: None, source_span: None }
+    }
+    fn runtime_error_at(code: &'static str, message: impl Into<String>, source_span: Option<SourceSpan>) -> Self {
+        Self { phase: Phase::Runtime, code, message: message.into(),
+            byte_offset: source_span.map(|span| span.start_byte), source_span }
     }
 }
 
 fn compile_error(error: CompileCheckError) -> Diagnostic {
     match error {
+        CompileCheckError::Compile(CompileError::AtSpan { span, error }) => {
+            let mut diagnostic = compile_error(CompileCheckError::Compile(*error));
+            diagnostic.byte_offset = Some(span.start_byte);
+            diagnostic.source_span = Some(span);
+            diagnostic
+        }
         CompileCheckError::Compile(CompileError::Parse(error)) => Diagnostic {
             phase: Phase::Parse, code: "ParseError", message: error.message,
-            byte_offset: Some(error.offset),
+            byte_offset: Some(error.offset), source_span: Some(error.span),
         },
         CompileCheckError::Compile(CompileError::UndefinedName(name)) =>
             Diagnostic::type_error("UndefinedName", format!("name '{name}' is not defined before this use")),
@@ -62,6 +78,8 @@ fn compile_error(error: CompileCheckError) -> Diagnostic {
             Diagnostic::type_error("InvalidTypedGraph", format!("typed value graph is invalid: {error:?}")),
         CompileCheckError::Semantic(error) =>
             Diagnostic::type_error(error.code, error.message),
+        CompileCheckError::SemanticAt { diagnostic, span } =>
+            Diagnostic::type_error_at(diagnostic.code, diagnostic.message, span),
     }
 }
 
@@ -104,24 +122,31 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
             evaluate_value(value.id, graph, &mut cache, &predecessors)?;
         }
 
-        // Statements carry an explicit block identity. Only statements in the
-        // selected block execute; structured source lowering assigns them during CFG construction.
-        for statement in &graph.statements {
-            let (statement_block, value_id) = match statement {
-                TypedStatement::Binding { block, value, .. }
-                | TypedStatement::Assignment { block, value, .. }
-                | TypedStatement::Output { block, value } => (*block, *value),
+        // The validated block-local positions, not vector insertion order,
+        // define the execution order of source statements.
+        let mut block_statements: Vec<_> = graph.statements.iter().filter_map(|statement| {
+            let (statement_block, position) = match statement {
+                TypedStatement::Binding { block, position, .. }
+                | TypedStatement::Assignment { block, position, .. }
+                | TypedStatement::Output { block, position, .. } => (*block, *position),
             };
-            if statement_block != current { continue; }
+            (statement_block == current).then_some((position, statement))
+        }).collect();
+        block_statements.sort_by_key(|(position, _)| *position);
+
+        for (_, statement) in block_statements {
+            let (value_id, statement_span) = match statement {
+                TypedStatement::Binding { value, source_span, .. }
+                | TypedStatement::Assignment { value, source_span, .. }
+                | TypedStatement::Output { value, source_span, .. } => (*value, *source_span),
+            };
             if !graph.values.iter().any(|value| value.id == value_id) {
-                return Err(Diagnostic::runtime_error(
-                    "InvalidValueReference", format!("statement references missing SSA value {}", value_id.0),
+                return Err(Diagnostic::runtime_error_at(
+                    "InvalidValueReference", format!("statement references missing SSA value {}", value_id.0), statement_span,
                 ));
             }
             match statement {
                 TypedStatement::Binding { .. } | TypedStatement::Assignment { .. } => {
-                    // Assignment evaluates its RHS at the statement's source position.
-                    // The compiler has already advanced the binding's current SSA version.
                     evaluate_value(value_id, graph, &mut cache, &predecessors)?;
                 }
                 TypedStatement::Output { .. } => {
@@ -140,14 +165,16 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
                 current = *target;
             }
             rabbit_semantics::cfg::Terminator::Branch { then_target, else_target } => {
-                let condition = block.branch_condition.ok_or_else(|| Diagnostic::runtime_error(
+                let condition = block.branch_condition.ok_or_else(|| Diagnostic::runtime_error_at(
                     "MissingBranchCondition",
                     format!("branch block {current} has no typed condition value"),
+                    block.terminator_source_span,
                 ))?;
                 let take_then = match evaluate_value(condition, graph, &mut cache, &predecessors)? {
                     RuntimeValue::Bool(value) => value,
-                    RuntimeValue::Int(_) => return Err(Diagnostic::runtime_error(
+                    RuntimeValue::Int(_) => return Err(Diagnostic::runtime_error_at(
                         "InvalidBranchCondition", "branch condition did not evaluate to Bool",
+                        graph.values.iter().find(|value| value.id == condition).and_then(|value| value.source_span),
                     )),
                 };
                 let target = if take_then { *then_target } else { *else_target };
@@ -157,9 +184,10 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
         }
     }
 
-    Err(Diagnostic::runtime_error(
+    Err(Diagnostic::runtime_error_at(
         "ExecutionStepLimit",
         format!("execution exceeded the {MAX_BLOCK_STEPS}-block safety limit"),
+        blocks.get(&current).and_then(|block| block.terminator_source_span),
     ))
 }
 
@@ -177,15 +205,16 @@ fn prepare_phi_edge(
     let selected_inputs: Vec<(ValueId, ValueId)> = graph.values.iter()
         .filter(|value| value.defining_block == target)
         .filter_map(|value| match &value.kind {
-            TypedValueKind::Phi { incoming } => Some((value.id, incoming.iter()
+            TypedValueKind::Phi { incoming, .. } => Some((value.id, incoming.iter()
                 .find(|(from, _)| *from == predecessor)
                 .map(|(_, input)| *input))),
             _ => None,
         })
         .map(|(phi, input)| input.map(|input| (phi, input)).ok_or_else(|| {
-            Diagnostic::runtime_error(
+            Diagnostic::runtime_error_at(
                 "InvalidPhiEdge",
                 format!("phi value {} has no input for predecessor block {predecessor}", phi.0),
+                graph.values.iter().find(|value| value.id == phi).and_then(|value| value.source_span),
             )
         }))
         .collect::<Result<_, _>>()?;
@@ -214,33 +243,33 @@ fn evaluate_value(
         TypedValueKind::ReadBinding { source, .. } => evaluate_value(*source, graph, cache, predecessors)?,
         TypedValueKind::Binary { op, left, right } => {
             let RuntimeValue::Int(lhs) = evaluate_value(*left, graph, cache, predecessors)? else {
-                return Err(Diagnostic::runtime_error("InvalidOperandType", "arithmetic operands must be Int"));
+                return Err(Diagnostic::runtime_error_at("InvalidOperandType", "arithmetic operands must be Int", value.source_span));
             };
             let RuntimeValue::Int(rhs) = evaluate_value(*right, graph, cache, predecessors)? else {
-                return Err(Diagnostic::runtime_error("InvalidOperandType", "arithmetic operands must be Int"));
+                return Err(Diagnostic::runtime_error_at("InvalidOperandType", "arithmetic operands must be Int", value.source_span));
             };
             let result = match op {
                 rabbit_semantics::compiler::BinaryOp::Add => lhs.checked_add(rhs),
                 rabbit_semantics::compiler::BinaryOp::Subtract => lhs.checked_sub(rhs),
                 rabbit_semantics::compiler::BinaryOp::Multiply => lhs.checked_mul(rhs),
                 rabbit_semantics::compiler::BinaryOp::Divide if rhs == 0 =>
-                    return Err(Diagnostic::runtime_error("DivisionByZero", "integer division by zero")),
+                    return Err(Diagnostic::runtime_error_at("DivisionByZero", "integer division by zero", value.source_span)),
                 rabbit_semantics::compiler::BinaryOp::Divide => lhs.checked_div(rhs),
             };
-            RuntimeValue::Int(result.ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "checked Int arithmetic overflowed"))?)
+            RuntimeValue::Int(result.ok_or_else(|| Diagnostic::runtime_error_at("ArithmeticOverflow", "checked Int arithmetic overflowed", value.source_span))?)
         }
         TypedValueKind::Not { operand } => {
             let RuntimeValue::Bool(value) = evaluate_value(*operand, graph, cache, predecessors)? else {
-                return Err(Diagnostic::runtime_error("InvalidOperandType", "logical NOT operand must be Bool"));
+                return Err(Diagnostic::runtime_error_at("InvalidOperandType", "logical NOT operand must be Bool", value.source_span));
             };
             RuntimeValue::Bool(!value)
         }
         TypedValueKind::Compare { op, left, right } => {
             let RuntimeValue::Int(lhs) = evaluate_value(*left, graph, cache, predecessors)? else {
-                return Err(Diagnostic::runtime_error("InvalidOperandType", "comparison operands must be Int"));
+                return Err(Diagnostic::runtime_error_at("InvalidOperandType", "comparison operands must be Int", value.source_span));
             };
             let RuntimeValue::Int(rhs) = evaluate_value(*right, graph, cache, predecessors)? else {
-                return Err(Diagnostic::runtime_error("InvalidOperandType", "comparison operands must be Int"));
+                return Err(Diagnostic::runtime_error_at("InvalidOperandType", "comparison operands must be Int", value.source_span));
             };
             let result = match op {
                 rabbit_semantics::compiler::CompareOp::Equal => lhs == rhs,
@@ -252,7 +281,7 @@ fn evaluate_value(
             };
             RuntimeValue::Bool(result)
         }
-        TypedValueKind::Phi { incoming } => {
+        TypedValueKind::Phi { incoming, .. } => {
             let predecessor = predecessors.get(&value.defining_block).copied().ok_or_else(|| {
                 Diagnostic::runtime_error(
                     "MissingPhiPredecessor",
@@ -519,9 +548,21 @@ mod tests {
 
     #[test]
     fn unconditional_loop_never_falls_through_to_following_statements() {
-        let error = run("genesis 1; sprout main() { loop {} echo(9); }").unwrap_err();
+        let source = "genesis 1; sprout main() { loop {} echo(9); }";
+        let error = run(source).unwrap_err();
+        let start = source.find("loop {}").unwrap();
         assert_eq!(error.phase, Phase::Runtime);
         assert_eq!(error.code, "ExecutionStepLimit");
+        assert_eq!(error.source_span, Some(SourceSpan::new(start, start + "loop {}".len())));
+    }
+
+    #[test]
+    fn break_outside_loop_diagnostic_retains_statement_span() {
+        let source = "genesis 1; sprout main() { break; }";
+        let error = run(source).unwrap_err();
+        let start = source.find("break;").unwrap();
+        assert_eq!(error.code, "BreakOutsideLoop");
+        assert_eq!(error.source_span, Some(SourceSpan::new(start, start + "break;".len())));
     }
 
     #[test]
@@ -738,22 +779,129 @@ mod tests {
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["30"]);
     }
 
+    #[test]
+    fn compiler_diagnostics_retain_the_failing_expression_span() {
+        let source = "sprout main() { echo(missing); }";
+        let diagnostic = run(source).unwrap_err();
+        let start = source.find("missing").unwrap();
+        assert_eq!(diagnostic.code, "UndefinedName");
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + "missing".len())));
+        assert_eq!(diagnostic.byte_offset, Some(start));
+    }
+
+    #[test]
+    fn type_mismatch_diagnostic_retains_the_expression_span() {
+        let expression = "1 + true";
+        let source = format!("genesis 1; sprout main() {{ echo({expression}); }}");
+        let diagnostic = run(&source).unwrap_err();
+        let start = source.find(expression).unwrap();
+        assert_eq!(diagnostic.code, "TypeMismatch");
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + expression.len())));
+    }
+
+    #[test]
+    fn immutable_assignment_diagnostic_retains_the_statement_span() {
+        let statement = "count = 2;";
+        let source = format!("genesis 1; sprout main() {{ seed count: Int = 1; {statement} }}");
+        let diagnostic = run(&source).unwrap_err();
+        let start = source.find(statement).unwrap();
+        assert_eq!(diagnostic.code, "AssignmentToImmutable");
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + statement.len())));
+    }
+
+    #[test]
+    fn runtime_division_by_zero_retains_the_expression_span() {
+        let source = "sprout main() { echo(1 / 0); }";
+        let diagnostic = run(source).unwrap_err();
+        let start = source.find("1 / 0").unwrap();
+        assert_eq!(diagnostic.code, "DivisionByZero");
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + "1 / 0".len())));
+    }
+
+    #[test]
+    fn runtime_overflow_retains_the_expression_span() {
+        let expression = "9223372036854775807 + 1";
+        let source = format!("sprout main() {{ echo({expression}); }}");
+        let diagnostic = run(&source).unwrap_err();
+        let start = source.find(expression).unwrap();
+        assert_eq!(diagnostic.code, "ArithmeticOverflow");
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + expression.len())));
+    }
+
+    #[test]
+    fn malformed_arithmetic_right_operand_diagnostic_retains_expression_span() {
+        let mut graph = rabbit_semantics::compiler::compile_and_check(
+            "genesis 1; sprout main() { echo(1 + 2); }", &rabbit_semantics::Policy::default(),
+        ).unwrap();
+        let (right, expression_span) = graph.values.iter().find_map(|value| match &value.kind {
+            TypedValueKind::Binary { right, .. } => Some((*right, value.source_span)), _ => None,
+        }).unwrap();
+        let right_value = graph.values.iter_mut().find(|value| value.id == right).unwrap();
+        right_value.ty = SemanticType::Bool;
+        right_value.kind = TypedValueKind::Boolean(true);
+        let value_id = graph.values.iter().find(|value| matches!(&value.kind, TypedValueKind::Binary { .. })).unwrap().id;
+        let diagnostic = evaluate_value(value_id, &graph, &mut HashMap::new(), &HashMap::new()).unwrap_err();
+        assert_eq!(diagnostic.code, "InvalidOperandType");
+        assert_eq!(diagnostic.source_span, expression_span);
+    }
+
+    #[test]
+    fn malformed_comparison_right_operand_diagnostic_retains_expression_span() {
+        let mut graph = rabbit_semantics::compiler::compile_and_check(
+            "genesis 1; sprout main() { echo(1 < 2); }", &rabbit_semantics::Policy::default(),
+        ).unwrap();
+        let (right, expression_span) = graph.values.iter().find_map(|value| match &value.kind {
+            TypedValueKind::Compare { right, .. } => Some((*right, value.source_span)), _ => None,
+        }).unwrap();
+        let right_value = graph.values.iter_mut().find(|value| value.id == right).unwrap();
+        right_value.ty = SemanticType::Bool;
+        right_value.kind = TypedValueKind::Boolean(true);
+        let value_id = graph.values.iter().find(|value| matches!(&value.kind, TypedValueKind::Compare { .. })).unwrap().id;
+        let diagnostic = evaluate_value(value_id, &graph, &mut HashMap::new(), &HashMap::new()).unwrap_err();
+        assert_eq!(diagnostic.code, "InvalidOperandType");
+        assert_eq!(diagnostic.source_span, expression_span);
+    }
+
+    #[test]
+    fn parser_diagnostics_retain_unicode_safe_spans() {
+        let source = "sprout main() { echo(1); é }";
+        let diagnostic = run(source).unwrap_err();
+        let start = source.find("é").unwrap();
+        assert_eq!(diagnostic.phase, Phase::Parse);
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + "é".len())));
+    }
+
+    #[test]
+    fn statement_vector_order_does_not_change_position_order_execution() {
+        let mut graph = rabbit_semantics::compiler::compile_and_check(
+            "sprout main() { echo(1); echo(2); }",
+            &rabbit_semantics::Policy::default(),
+        ).unwrap();
+        graph.statements.reverse();
+        assert_eq!(evaluate_graph(&graph).unwrap(), vec!["1", "2"]);
+    }
+
     fn test_value(id: u32, block: u32, kind: TypedValueKind) -> rabbit_semantics::compiler::TypedValue {
         rabbit_semantics::compiler::TypedValue {
             id: ValueId(id),
             ty: if matches!(&kind, TypedValueKind::Boolean(_) | TypedValueKind::Compare { .. }) { SemanticType::Bool } else { SemanticType::Int },
-            defining_block: block, kind,
+            defining_block: block,
+            position: rabbit_semantics::compiler::BlockPosition::body(0),
+            source_span: None, source_derived: false,
+            kind,
         }
     }
 
     fn test_block(id: u32, terminator: rabbit_semantics::cfg::Terminator) -> rabbit_semantics::compiler::TypedBasicBlock {
-        rabbit_semantics::compiler::TypedBasicBlock { id, operations: vec![], branch_condition: None, terminator }
+        rabbit_semantics::compiler::TypedBasicBlock { id, operations: vec![], branch_condition: None, terminator_source_span: None, terminator_source_derived: false, terminator }
     }
 
     fn test_branch_block(id: u32, condition: ValueId, then_target: u32, else_target: u32)
         -> rabbit_semantics::compiler::TypedBasicBlock {
         rabbit_semantics::compiler::TypedBasicBlock {
             id, operations: vec![], branch_condition: Some(condition),
+            terminator_source_span: None,
+            terminator_source_derived: false,
             terminator: rabbit_semantics::cfg::Terminator::Branch { then_target, else_target },
         }
     }
@@ -761,11 +909,29 @@ mod tests {
     fn test_graph(
         entry: u32,
         blocks: Vec<rabbit_semantics::compiler::TypedBasicBlock>,
-        values: Vec<rabbit_semantics::compiler::TypedValue>,
-        statements: Vec<TypedStatement>,
+        mut values: Vec<rabbit_semantics::compiler::TypedValue>,
+        mut statements: Vec<TypedStatement>,
     ) -> TypedSemanticGraph {
+        use rabbit_semantics::compiler::{BlockPosition, PositionPhase};
+        let mut next_positions = std::collections::BTreeMap::<(u32, PositionPhase), u32>::new();
+        for value in &mut values {
+            let phase = if matches!(&value.kind, TypedValueKind::Phi { .. }) { PositionPhase::Entry } else { PositionPhase::Body };
+            let ordinal = next_positions.entry((value.defining_block, phase)).or_insert(0);
+            value.position = BlockPosition { phase, ordinal: *ordinal };
+            *ordinal += 1;
+        }
+        for statement in &mut statements {
+            let (block, position) = match statement {
+                TypedStatement::Binding { block, position, .. }
+                | TypedStatement::Assignment { block, position, .. }
+                | TypedStatement::Output { block, position, .. } => (*block, position),
+            };
+            let ordinal = next_positions.entry((block, PositionPhase::Body)).or_insert(0);
+            *position = BlockPosition::body(*ordinal);
+            *ordinal += 1;
+        }
         TypedSemanticGraph {
-            function_name: "cfg_test".into(), entry, blocks, values, statements,
+            function_name: "cfg_test".into(), source_text: String::new(), entry, blocks, values, statements,
             bindings: vec![TypedBinding {
                 id: BindingId(0), name: "result".into(), ty: SemanticType::Int,
                 mutability: BindingMutability::Immutable,
@@ -790,11 +956,11 @@ mod tests {
             test_value(3, 2, TypedValueKind::Binary {
                 op: rabbit_semantics::compiler::BinaryOp::Divide, left: ValueId(1), right: ValueId(2),
             }),
-            test_value(4, 3, TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(3))] }),
+            test_value(4, 3, TypedValueKind::Phi { binding: None, incoming: vec![(1, ValueId(0)), (2, ValueId(3))] }),
         ], vec![
-            TypedStatement::Output { block: 1, value: ValueId(0) },
-            TypedStatement::Output { block: 2, value: ValueId(3) },
-            TypedStatement::Output { block: 3, value: ValueId(4) },
+            TypedStatement::Output { block: 1, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(0) },
+            TypedStatement::Output { block: 2, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(3) },
+            TypedStatement::Output { block: 3, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(4) },
         ]);
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["11", "11"]);
     }
@@ -816,9 +982,10 @@ mod tests {
             test_value(1, 3, TypedValueKind::Integer(30)),
             test_value(2, 4, TypedValueKind::Integer(40)),
             test_value(3, 5, TypedValueKind::Phi {
+                binding: None,
                 incoming: vec![(2, ValueId(0)), (3, ValueId(1)), (4, ValueId(2))],
             }),
-        ], vec![TypedStatement::Output { block: 5, value: ValueId(3) }]);
+        ], vec![TypedStatement::Output { block: 5, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(3) }]);
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["40"]);
     }
 
@@ -835,8 +1002,8 @@ mod tests {
             test_value(11, 1, TypedValueKind::Integer(11)),
             test_value(12, 2, TypedValueKind::Integer(22)),
         ], vec![
-            TypedStatement::Output { block: 1, value: ValueId(11) },
-            TypedStatement::Output { block: 2, value: ValueId(12) },
+            TypedStatement::Output { block: 1, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(11) },
+            TypedStatement::Output { block: 2, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(12) },
         ]);
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["22"]);
     }
@@ -844,14 +1011,14 @@ mod tests {
     #[test]
     fn executes_loop_carried_phi_with_fresh_values_on_each_iteration() {
         use rabbit_semantics::cfg::Terminator;
-        let graph = test_graph(0, vec![
+        let mut graph = test_graph(0, vec![
             test_block(0, Terminator::Jump { target: 1 }),
             test_branch_block(1, ValueId(6), 2, 3),
             test_block(2, Terminator::Jump { target: 1 }),
             test_block(3, Terminator::Return),
         ], vec![
             test_value(0, 0, TypedValueKind::Integer(1)),
-            test_value(1, 1, TypedValueKind::Phi { incoming: vec![(0, ValueId(0)), (2, ValueId(3))] }),
+            test_value(1, 1, TypedValueKind::Phi { binding: Some(BindingId(0)), incoming: vec![(0, ValueId(0)), (2, ValueId(3))] }),
             test_value(5, 1, TypedValueKind::Integer(0)),
             test_value(6, 1, TypedValueKind::Compare {
                 op: rabbit_semantics::compiler::CompareOp::Greater, left: ValueId(1), right: ValueId(5),
@@ -861,7 +1028,48 @@ mod tests {
                 op: rabbit_semantics::compiler::BinaryOp::Subtract, left: ValueId(1), right: ValueId(2),
             }),
             test_value(4, 3, TypedValueKind::ReadBinding { name: "result".into(), binding: BindingId(0), source: ValueId(1) }),
-        ], vec![TypedStatement::Output { block: 3, value: ValueId(4) }]);
+        ], vec![TypedStatement::Output { block: 3, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(4) }]);
+        // Model the binding's initial definition so the Use validator can
+        // independently verify that ValueId(1) is its reaching SSA version.
+        graph.statements.push(TypedStatement::Binding {
+            block: 0,
+            position: rabbit_semantics::compiler::BlockPosition::body(1),
+            source_span: None,
+            source_derived: false,
+            name: "result".into(),
+            binding: BindingId(0),
+            value: ValueId(0),
+        });
+        // The loop-carried phi is the current SSA version of this mutable
+        // binding. Model the backedge update as an assignment so the validator
+        // can verify both incoming versions independently.
+        graph.bindings[0].mutability = BindingMutability::Mutable;
+        graph.statements.push(TypedStatement::Assignment {
+            block: 2,
+            position: rabbit_semantics::compiler::BlockPosition::body(2),
+            source_span: None,
+            source_derived: false,
+            name: "result".into(),
+            binding: BindingId(0),
+            value: ValueId(3),
+        });
+        // Keep the test graph faithful to the IR contract: Use precedes the
+        // ReadBinding output and explicitly names its reaching SSA source.
+        graph.values.iter_mut().find(|value| value.id == ValueId(4)).unwrap().position =
+            rabbit_semantics::compiler::BlockPosition::body(1);
+        if let TypedStatement::Output { position, .. } = &mut graph.statements[0] {
+            *position = rabbit_semantics::compiler::BlockPosition::body(2);
+        }
+        graph.blocks[3].operations.push(rabbit_semantics::compiler::TypedOperation {
+            id: rabbit_semantics::compiler::SemanticNodeId(0),
+            block: 3,
+            position: rabbit_semantics::compiler::BlockPosition::body(0),
+            source_span: None,
+            source_derived: false,
+            operation: rabbit_semantics::Instruction::Use { name: "result".into() },
+            input_values: vec![ValueId(1)],
+            output_value: Some(ValueId(4)),
+        });
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["0"]);
     }
 
