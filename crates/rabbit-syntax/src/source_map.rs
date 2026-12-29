@@ -1,11 +1,9 @@
-use crate::SourceSpan;
-
 //! Source byte-offset and LSP position mapping.
 //!
-//! The parser currently reports byte offsets. This module provides the shared,
-//! UTF-16-aware coordinate conversion required to publish those offsets through
-//! the Language Server Protocol. Offsets are UTF-8 byte offsets; LSP positions
-//! are zero-based line and UTF-16 code-unit columns.
+//! Parser and compiler spans use UTF-8 byte offsets. This module converts those
+//! ranges to and from zero-based LSP lines and UTF-16 code-unit columns.
+
+use crate::SourceSpan;
 
 /// A zero-based LSP position (line and UTF-16 code units).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
