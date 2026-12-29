@@ -632,12 +632,30 @@ impl Compiler {
 
                     let outer_types = self.value_types.clone();
                     let outer_bindings = self.binding_values.clone();
+                    let outer_ids = self.binding_ids.clone();
+                    let outer_mutability = self.binding_mutability.clone();
+
+                    let mut loop_binding_phis = BTreeMap::new();
+                    for (binding_name, mutability) in &outer_mutability {
+                        if *mutability != BindingMutability::Mutable { continue; }
+                        let initial = outer_bindings[binding_name];
+                        let ty = outer_types[binding_name];
+                        let phi = self.define_phi(ty, vec![(preheader, initial)]);
+                        loop_binding_phis.insert(binding_name.clone(), phi);
+                        self.binding_values.insert(binding_name.clone(), phi);
+                    }
+
                     self.value_types.insert(name.clone(), SemanticType::Int);
                     self.binding_values.insert(name.clone(), index_id);
-                    self.statements.push(TypedStatement::Binding { block: header, name: name.clone(), value: index_id });
+                    let loop_binding = self.declare_binding(name, SemanticType::Int, BindingMutability::Immutable);
+                    self.statements.push(TypedStatement::Binding {
+                        block: header, name: name.clone(), binding: loop_binding, value: index_id,
+                    });
 
                     self.switch_to(body_block);
                     self.compile_scoped_body(body, &format!("for.body.{name}.{loop_scope}"))?;
+                    let body_bindings = self.binding_values.clone();
+                    let body_predecessor = self.current_block;
                     self.terminate(Terminator::Jump { target: latch }, None);
 
                     self.switch_to(latch);
@@ -645,6 +663,25 @@ impl Compiler {
                     let next = self.define_value(SemanticType::Int, TypedValueKind::Binary {
                         op: BinaryOp::Add, left: index_id, right: one,
                     });
+                    for (binding_name, phi_id) in &loop_binding_phis {
+                        let body_value = body_bindings.get(binding_name).copied().unwrap_or(*phi_id);
+                        let backedge_value = if body_value == *phi_id {
+                            let binding = outer_ids[binding_name];
+                            let alias = self.define_value(outer_types[binding_name],
+                                TypedValueKind::ReadBinding {
+                                    name: binding_name.clone(), binding, source: *phi_id,
+                                });
+                            self.emit(Instruction::Use { name: binding_name.clone() }, Vec::new(), Some(alias));
+                            alias
+                        } else {
+                            body_value
+                        };
+                        if let Some(phi) = self.values.iter_mut().find(|value| value.id == *phi_id) {
+                            if let TypedValueKind::Phi { incoming } = &mut phi.kind {
+                                incoming.push((latch, backedge_value));
+                            }
+                        }
+                    }
                     self.terminate(Terminator::Jump { target: header }, None);
                     if let Some(phi) = self.values.iter_mut().find(|value| value.id == index_id) {
                         if let TypedValueKind::Phi { incoming } = &mut phi.kind { incoming.push((latch, next)); }
@@ -652,6 +689,11 @@ impl Compiler {
 
                     self.value_types = outer_types;
                     self.binding_values = outer_bindings;
+                    self.binding_ids = outer_ids;
+                    self.binding_mutability = outer_mutability;
+                    for (binding_name, phi) in loop_binding_phis {
+                        self.binding_values.insert(binding_name, phi);
+                    }
                     self.switch_to(exit);
                     self.emit(Instruction::ExitScope { name: format!("for.{name}.{loop_scope}") }, Vec::new(), None);
                 }
@@ -695,7 +737,7 @@ pub fn compile_source(source: &str) -> Result<TypedSemanticGraph, CompileError> 
 fn lower_parsed(program: &ParsedProgram) -> Result<TypedSemanticGraph, CompileError> {
     let mut compiler = Compiler {
         next_node: 0, next_value: 0, next_block: 1, next_scope: 0, next_binding: 0, current_block: 0,
-        bindings: vec![], value_types: BTreeMap::new(), binding_values: BTreeMap::new(),
+        value_types: BTreeMap::new(), binding_values: BTreeMap::new(),
         binding_ids: BTreeMap::new(), binding_mutability: BTreeMap::new(), bindings: Vec::new(),
         blocks: vec![TypedBasicBlock { id: 0, operations: Vec::new(), branch_condition: None, terminator: Terminator::Return }],
         values: Vec::new(), statements: Vec::new(),
