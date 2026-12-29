@@ -843,13 +843,15 @@ mod tests {
     }
 
     fn test_block(id: u32, terminator: rabbit_semantics::cfg::Terminator) -> rabbit_semantics::compiler::TypedBasicBlock {
-        rabbit_semantics::compiler::TypedBasicBlock { id, operations: vec![], branch_condition: None, terminator }
+        rabbit_semantics::compiler::TypedBasicBlock { id, operations: vec![], branch_condition: None, terminator_source_span: None, terminator_source_derived: false, terminator }
     }
 
     fn test_branch_block(id: u32, condition: ValueId, then_target: u32, else_target: u32)
         -> rabbit_semantics::compiler::TypedBasicBlock {
         rabbit_semantics::compiler::TypedBasicBlock {
             id, operations: vec![], branch_condition: Some(condition),
+            terminator_source_span: None,
+            terminator_source_derived: false,
             terminator: rabbit_semantics::cfg::Terminator::Branch { then_target, else_target },
         }
     }
