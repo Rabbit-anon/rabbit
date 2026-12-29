@@ -1360,13 +1360,15 @@ mod tests {
         let error = compile_source(
             "genesis 1; sprout main() { seed count: Int = 1; count = 2; }",
         ).unwrap_err();
-        assert!(matches!(error, CompileError::AssignmentToImmutable(name) if name == "count"));
+        assert!(matches!(error, CompileError::AtSpan { error, .. }
+            if matches!(error.as_ref(), CompileError::AssignmentToImmutable(name) if name == "count")));
     }
 
     #[test]
     fn rejects_undefined_names_during_typed_lowering() {
         let error = compile_and_check("sprout main() { echo(missing); }", &Policy::default()).unwrap_err();
-        assert!(matches!(error, CompileCheckError::Compile(CompileError::UndefinedName(_))));
+        assert!(matches!(error, CompileCheckError::Compile(CompileError::AtSpan { error, .. })
+            if matches!(error.as_ref(), CompileError::UndefinedName(_))));
     }
 
     fn phi_test_blocks() -> Vec<TypedBasicBlock> {
@@ -1736,6 +1738,15 @@ mod tests {
         graph.source_text = "abcdefgh".into();
         graph.values[0].source_derived = true;
         graph.values[0].source_span = Some(SourceSpan::new(7, 9));
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::InvalidValueSourceSpan(ValueId(0))));
+    }
+
+    #[test]
+    fn rejects_source_span_on_a_non_utf8_character_boundary() {
+        let mut graph = simple_positioned_graph();
+        graph.source_text = "é".into();
+        graph.values[0].source_derived = true;
+        graph.values[0].source_span = Some(SourceSpan::new(1, 2));
         assert_eq!(graph.validate_values(), Err(ValueGraphError::InvalidValueSourceSpan(ValueId(0))));
     }
 
