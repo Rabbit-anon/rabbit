@@ -464,13 +464,28 @@ mod tests {
                     },
                 },
             ],
-            statements: vec![],
+            statements: vec![
+                TypedStatement::Output {
+                    block: 3,
+                    position: BlockPosition::body(0),
+                    source_span: None,
+                    source_derived: false,
+                    value: ValueId(2),
+                },
+                TypedStatement::Output {
+                    block: 3,
+                    position: BlockPosition::body(1),
+                    source_span: None,
+                    source_derived: false,
+                    value: ValueId(3),
+                },
+            ],
             bindings: vec![],
             value_types: BTreeMap::new(),
         };
 
         graph.validate_values().expect("mutually dependent loop phis are valid SSA");
-        assert_eq!(evaluate_graph(&graph), Ok(Vec::new()));
+        assert_eq!(evaluate_graph(&graph).unwrap(), vec!["1", "0"]);
     }
 
     #[test]
