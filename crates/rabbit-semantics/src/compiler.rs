@@ -1615,6 +1615,35 @@ mod tests {
     }
 
     #[test]
+    fn rejects_statement_reference_to_a_later_same_block_definition() {
+        let mut graph = simple_positioned_graph();
+        graph.values[1].position = BlockPosition::body(2);
+        graph.statements[0] = TypedStatement::Output {
+            block: 0, position: BlockPosition::body(1),
+            source_span: None, source_derived: false, value: ValueId(1),
+        };
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::StatementValueNotAvailable {
+            value: ValueId(1), block: 0,
+        }));
+    }
+
+    #[test]
+    fn rejects_phi_not_positioned_at_block_entry() {
+        let mut graph = simple_positioned_graph();
+        graph.values[0].kind = TypedValueKind::Phi { incoming: vec![] };
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::InvalidValuePosition(ValueId(0))));
+    }
+
+    #[test]
+    fn rejects_reversed_source_spans() {
+        let mut graph = simple_positioned_graph();
+        graph.source_text = "abcdef".into();
+        graph.values[0].source_derived = true;
+        graph.values[0].source_span = Some(SourceSpan::new(5, 2));
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::InvalidValueSourceSpan(ValueId(0))));
+    }
+
+    #[test]
     fn graph_value_vector_order_does_not_define_ssa_order() {
         let mut graph = simple_positioned_graph();
         graph.values.reverse();
@@ -1652,6 +1681,18 @@ mod tests {
         };
         assert!(matches!(graph.validate_values(),
             Err(ValueGraphError::OperationInputNotAvailable { operation: SemanticNodeId(8), value: ValueId(1) })));
+    }
+
+    #[test]
+    fn rejects_use_operation_without_its_required_output() {
+        let mut graph = simple_positioned_graph();
+        graph.blocks[0].operations.push(TypedOperation {
+            id: SemanticNodeId(15), block: 0, position: BlockPosition::body(3),
+            source_span: None, source_derived: false,
+            operation: Instruction::Use { name: "x".into() },
+            input_values: vec![], output_value: None,
+        });
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::OperationOutputMismatch(SemanticNodeId(15))));
     }
 
     #[test]
