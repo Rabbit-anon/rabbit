@@ -300,6 +300,10 @@ fn transfer(
             let source = require_binding(state, from, index, block)?;
             let region = source.region.as_ref().ok_or_else(|| semantic_error(
                 "NotRegionBound", index, format!("binding '{from}' is not region-bound"), block))?;
+            if state.borrows.values().any(|borrow| borrow.owner == *from && borrow.kind == BorrowKind::Exclusive) {
+                return Err(semantic_error("UseDuringExclusiveBorrow", index,
+                    format!("binding '{from}' cannot be copied out while exclusively borrowed"), block));
+            }
             if source.kind != ValueKind::Copy {
                 return Err(semantic_error("RegionEscape", index,
                     format!("non-Copy value '{from}' cannot be copied out of region '{region}'"), block));
@@ -740,6 +744,21 @@ mod tests {
             ], Terminator::Return)],
         };
         assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code, "ScopeHasLiveBorrow");
+    }
+
+    #[test]
+    fn rejects_copy_out_during_exclusive_borrow_in_cfg() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::EnterRegion { name: "scratch".into() },
+                Instruction::Declare { name: "number".into(), kind: ValueKind::Copy, region: Some("scratch".into()) },
+                Instruction::Borrow { name: "number".into(), borrow_id: "write".into(), kind: BorrowKind::Exclusive },
+                Instruction::CopyOut { from: "number".into(), to: "escaped".into() },
+            ], Terminator::Return)],
+        };
+        let error = check_dataflow(&graph, &Policy::default()).unwrap_err();
+        assert_eq!(error.code, "UseDuringExclusiveBorrow");
     }
 
     #[test]
