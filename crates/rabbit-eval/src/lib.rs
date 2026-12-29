@@ -774,6 +774,26 @@ mod tests {
     }
 
     #[test]
+    fn type_mismatch_diagnostic_retains_the_expression_span() {
+        let expression = "1 + true";
+        let source = format!("genesis 1; sprout main() {{ echo({expression}); }}");
+        let diagnostic = run(&source).unwrap_err();
+        let start = source.find(expression).unwrap();
+        assert_eq!(diagnostic.code, "TypeMismatch");
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + expression.len())));
+    }
+
+    #[test]
+    fn immutable_assignment_diagnostic_retains_the_statement_span() {
+        let statement = "count = 2;";
+        let source = format!("sprout main() {{ seed count: Int = 1; {statement} }}");
+        let diagnostic = run(&source).unwrap_err();
+        let start = source.find(statement).unwrap();
+        assert_eq!(diagnostic.code, "AssignmentToImmutable");
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + statement.len())));
+    }
+
+    #[test]
     fn runtime_division_by_zero_retains_the_expression_span() {
         let source = "sprout main() { echo(1 / 0); }";
         let diagnostic = run(source).unwrap_err();
