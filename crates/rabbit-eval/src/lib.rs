@@ -613,7 +613,7 @@ mod tests {
             test_value(3, 2, TypedValueKind::Binary {
                 op: rabbit_semantics::compiler::BinaryOp::Subtract, left: ValueId(1), right: ValueId(2),
             }),
-            test_value(4, 3, TypedValueKind::ReadBinding { name: "result".into(), source: ValueId(1) }),
+            test_value(4, 3, TypedValueKind::ReadBinding { name: "result".into(), binding: BindingId(0), source: ValueId(1) }),
         ], vec![TypedStatement::Output { block: 3, value: ValueId(4) }]);
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["0"]);
     }
