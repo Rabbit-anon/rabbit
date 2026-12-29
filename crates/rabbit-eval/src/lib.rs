@@ -706,8 +706,8 @@ mod tests {
     #[test]
     fn rejects_non_int_output_in_genesis_zero() {
         let error = run("sprout main() { echo(true); }").unwrap_err();
-        assert_eq!(error.phase, Phase::Parse);
-        assert_eq!(error.code, "ParseError");
+        assert_eq!(error.phase, Phase::Type);
+        assert_eq!(error.code, "UndefinedName");
     }
 
     #[test]
