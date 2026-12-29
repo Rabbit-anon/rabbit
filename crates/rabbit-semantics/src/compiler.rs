@@ -602,7 +602,8 @@ impl Compiler {
             return result.map_err(|error| error.with_span(*span));
         }
         match expression {
-            Expr::Integer(value) => Ok(self.define_value(SemanticType::Int, TypedValueKind::Integer(*value))),
+            Expr::Located { .. } => unreachable!("located expressions are unwrapped before lowering"),
+            Expr::Integer(value) => Ok(self.define_value(SemanticType::Int, TypedValueKind::Integer(*value)),
             Expr::Boolean(value) => Ok(self.define_value(SemanticType::Bool, TypedValueKind::Boolean(*value))),
             Expr::Name(name) => {
                 let ty = self.value_types.get(name).copied()
@@ -703,6 +704,7 @@ impl Compiler {
                 return Err(CompileError::UnreachableStatement);
             }
             match statement {
+                Statement::Located { .. } => unreachable!("located statements are unwrapped before lowering"),
                 Statement::Binding { name, ty, value, mutable } => {
                     let value_id = self.expression(value)?;
                     let actual = self.type_of(value_id);
@@ -717,7 +719,7 @@ impl Compiler {
                     let mutability = if *mutable { BindingMutability::Mutable } else { BindingMutability::Immutable };
                     let binding = self.declare_binding(name, actual, mutability);
                     let position = self.allocate_position(self.current_block, PositionPhase::Body);
-                    self.statements.push(TypedStatement::Binding { block: self.current_block, position, name: name.clone(), binding, value: value_id });
+                    self.statements.push(TypedStatement::Binding { block: self.current_block, position, source_span: self.current_statement_span, source_derived: true, name: name.clone(), binding, value: value_id });
                 }
                 Statement::Assignment { name, value } => {
                     let binding = self.binding_ids.get(name).copied()
@@ -734,7 +736,7 @@ impl Compiler {
                     }
                     let position = self.allocate_position(self.current_block, PositionPhase::Body);
                     self.statements.push(TypedStatement::Assignment {
-                        block: self.current_block, position, name: name.clone(), binding, value: value_id,
+                        block: self.current_block, position, source_span: self.current_statement_span, source_derived: true, name: name.clone(), binding, value: value_id,
                     });
                     self.binding_values.insert(name.clone(), value_id);
                 }
@@ -747,7 +749,7 @@ impl Compiler {
                         return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual });
                     }
                     let position = self.allocate_position(self.current_block, PositionPhase::Body);
-                    self.statements.push(TypedStatement::Output { block: self.current_block, position, value: value_id });
+                    self.statements.push(TypedStatement::Output { block: self.current_block, position, source_span: self.current_statement_span, source_derived: true, value: value_id });
                 }
                 Statement::If { condition, then_body, else_body } => {
                     let condition_id = self.expression(condition)?;
@@ -878,7 +880,7 @@ impl Compiler {
                     let loop_binding = self.declare_binding(name, SemanticType::Int, BindingMutability::Immutable);
                     let position = self.allocate_position(header, PositionPhase::Body);
                     self.statements.push(TypedStatement::Binding {
-                        block: header, position, name: name.clone(), binding: loop_binding, value: index_id,
+                        block: header, position, source_span: self.current_statement_span, source_derived: true, name: name.clone(), binding: loop_binding, value: index_id,
                     });
 
                     let loop_scope_depth = self.scope_stack.len();
@@ -1214,10 +1216,10 @@ impl Compiler {
 
 pub fn compile_source(source: &str) -> Result<TypedSemanticGraph, CompileError> {
     let parsed = parse(source).map_err(CompileError::Parse)?;
-    lower_parsed(&parsed)
+    lower_parsed(&parsed, source.len())
 }
 
-fn lower_parsed(program: &ParsedProgram) -> Result<TypedSemanticGraph, CompileError> {
+fn lower_parsed(program: &ParsedProgram, source_len: usize) -> Result<TypedSemanticGraph, CompileError> {
     let mut compiler = Compiler {
         next_node: 0, next_value: 0, next_block: 1, next_scope: 0, next_binding: 0,
         body_positions: BTreeMap::new(), entry_positions: BTreeMap::new(),
@@ -1332,13 +1334,13 @@ mod tests {
     #[test]
     fn validates_explicit_phi_merge_nodes_before_their_incoming_definitions() {
         let graph = TypedSemanticGraph {
-            function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
+            function_name: "test".into(), source_len: 0, entry: 0, blocks: phi_test_blocks(),
             values: vec![
-                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), kind: TypedValueKind::Boolean(true) },
+                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Boolean(true) },
                 TypedValue { id: ValueId(2), ty: SemanticType::Int, defining_block: 3,
-                    position: BlockPosition::entry(0), kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(1))] } },
-                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, position: BlockPosition::body(0), kind: TypedValueKind::Integer(1) },
-                TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 2, position: BlockPosition::body(0), kind: TypedValueKind::Integer(2) },
+                    position: BlockPosition::entry(0), source_span: None, source_derived: false, kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(1))] } },
+                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Integer(1) },
+                TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 2, position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Integer(2) },
             ],
             statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
         };
@@ -1348,13 +1350,13 @@ mod tests {
     #[test]
     fn rejects_phi_with_duplicate_predecessor() {
         let graph = TypedSemanticGraph {
-            function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
+            function_name: "test".into(), source_len: 0, entry: 0, blocks: phi_test_blocks(),
             values: vec![
-                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), kind: TypedValueKind::Boolean(true) },
-                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, position: BlockPosition::body(0), kind: TypedValueKind::Integer(1) },
-                TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 2, position: BlockPosition::body(0), kind: TypedValueKind::Integer(2) },
+                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Boolean(true) },
+                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Integer(1) },
+                TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 2, position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Integer(2) },
                 TypedValue { id: ValueId(2), ty: SemanticType::Int, defining_block: 3,
-                    position: BlockPosition::entry(0), kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (1, ValueId(1))] } },
+                    position: BlockPosition::entry(0), source_span: None, source_derived: false, kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (1, ValueId(1))] } },
             ],
             statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
         };
@@ -1364,12 +1366,12 @@ mod tests {
     #[test]
     fn rejects_phi_missing_a_predecessor_input() {
         let graph = TypedSemanticGraph {
-            function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
+            function_name: "test".into(), source_len: 0, entry: 0, blocks: phi_test_blocks(),
             values: vec![
-                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), kind: TypedValueKind::Boolean(true) },
-                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, position: BlockPosition::body(0), kind: TypedValueKind::Integer(1) },
+                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Boolean(true) },
+                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1, position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Integer(1) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 3,
-                    position: BlockPosition::entry(0), kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0))] } },
+                    position: BlockPosition::entry(0), source_span: None, source_derived: false, kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0))] } },
             ],
             statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
         };
@@ -1379,13 +1381,13 @@ mod tests {
     #[test]
     fn accepts_phi_inputs_from_a_common_dominator_on_each_incoming_edge() {
         let graph = TypedSemanticGraph {
-            function_name: "test".into(), entry: 0, blocks: phi_test_blocks(),
+            function_name: "test".into(), source_len: 0, entry: 0, blocks: phi_test_blocks(),
             values: vec![
-                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), kind: TypedValueKind::Boolean(true) },
+                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Boolean(true) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
-                    position: BlockPosition::body(1), kind: TypedValueKind::Integer(41) },
+                    position: BlockPosition::body(1), source_span: None, source_derived: false, kind: TypedValueKind::Integer(41) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 3,
-                    position: BlockPosition::entry(0), kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(0))] } },
+                    position: BlockPosition::entry(0), source_span: None, source_derived: false, kind: TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(0))] } },
             ],
             statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
         };
@@ -1395,7 +1397,7 @@ mod tests {
     #[test]
     fn accepts_ordinary_use_from_a_dominating_block() {
         let graph = TypedSemanticGraph {
-            function_name: "test".into(), entry: 0,
+            function_name: "test".into(), source_len: 0, entry: 0,
             blocks: vec![
                 TypedBasicBlock { id: 0, operations: vec![], branch_condition: Some(ValueId(100)),
                     terminator: Terminator::Branch { then_target: 1, else_target: 2 } },
@@ -1404,11 +1406,11 @@ mod tests {
                 TypedBasicBlock { id: 3, operations: vec![], branch_condition: None, terminator: Terminator::Return },
             ],
             values: vec![
-                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), kind: TypedValueKind::Boolean(true) },
+                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Boolean(true) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
-                    position: BlockPosition::body(1), kind: TypedValueKind::Integer(7) },
+                    position: BlockPosition::body(1), source_span: None, source_derived: false, kind: TypedValueKind::Integer(7) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 1,
-                    position: BlockPosition::body(0), kind: TypedValueKind::Binary { op: BinaryOp::Add, left: ValueId(0), right: ValueId(0) } },
+                    position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Binary { op: BinaryOp::Add, left: ValueId(0), right: ValueId(0) } },
             ],
             statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
         };
@@ -1418,7 +1420,7 @@ mod tests {
     #[test]
     fn rejects_value_from_one_branch_used_in_the_other_branch() {
         let graph = TypedSemanticGraph {
-            function_name: "test".into(), entry: 0,
+            function_name: "test".into(), source_len: 0, entry: 0,
             blocks: vec![
                 TypedBasicBlock { id: 0, operations: vec![], branch_condition: Some(ValueId(100)),
                     terminator: Terminator::Branch { then_target: 1, else_target: 2 } },
@@ -1427,11 +1429,11 @@ mod tests {
                 TypedBasicBlock { id: 3, operations: vec![], branch_condition: None, terminator: Terminator::Return },
             ],
             values: vec![
-                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), kind: TypedValueKind::Boolean(true) },
+                TypedValue { id: ValueId(100), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Boolean(true) },
                 TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 1,
-                    position: BlockPosition::body(0), kind: TypedValueKind::Integer(7) },
+                    position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Integer(7) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 2,
-                    position: BlockPosition::body(0), kind: TypedValueKind::Binary { op: BinaryOp::Add, left: ValueId(0), right: ValueId(0) } },
+                    position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Binary { op: BinaryOp::Add, left: ValueId(0), right: ValueId(0) } },
             ],
             statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
         };
@@ -1442,7 +1444,7 @@ mod tests {
     #[test]
     fn rejects_malformed_cfg_before_value_validation() {
         let graph = TypedSemanticGraph {
-            function_name: "test".into(), entry: 0,
+            function_name: "test".into(), source_len: 0, entry: 0,
             blocks: vec![TypedBasicBlock { id: 0, operations: vec![], branch_condition: None,
                 terminator: Terminator::Jump { target: 99 } }],
             values: vec![], statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
@@ -1455,7 +1457,7 @@ mod tests {
     #[test]
     fn rejects_branch_without_typed_condition() {
         let graph = TypedSemanticGraph {
-            function_name: "test".into(), entry: 0,
+            function_name: "test".into(), source_len: 0, entry: 0,
             blocks: vec![
                 TypedBasicBlock { id: 0, operations: vec![], branch_condition: None,
                     terminator: Terminator::Branch { then_target: 1, else_target: 2 } },
@@ -1470,14 +1472,14 @@ mod tests {
     #[test]
     fn rejects_statement_assigned_to_unknown_block() {
         let graph = TypedSemanticGraph {
-            function_name: "test".into(), entry: 0,
+            function_name: "test".into(), source_len: 0, entry: 0,
             blocks: vec![TypedBasicBlock { id: 0, operations: vec![], branch_condition: None,
                 terminator: Terminator::Return }],
             values: vec![TypedValue {
                 id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
-                position: BlockPosition::body(0), kind: TypedValueKind::Integer(7),
+                position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Integer(7),
             }],
-            statements: vec![TypedStatement::Output { block: 99, position: BlockPosition::body(0), value: ValueId(0) }],
+            statements: vec![TypedStatement::Output { block: 99, position: BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(0) }],
             bindings: vec![], value_types: BTreeMap::new(),
         };
         assert_eq!(
@@ -1488,24 +1490,22 @@ mod tests {
 
     fn simple_positioned_graph() -> TypedSemanticGraph {
         TypedSemanticGraph {
-            function_name: "positions".into(),
-            entry: 0,
+            function_name: "positions".into(), source_len: 0, entry: 0,
             blocks: vec![TypedBasicBlock {
                 id: 0, operations: vec![], branch_condition: None, terminator: Terminator::Return,
             }],
             values: vec![
                 TypedValue {
                     id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
-                    position: BlockPosition::body(0), kind: TypedValueKind::Integer(4),
+                    position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Integer(4),
                 },
                 TypedValue {
                     id: ValueId(1), ty: SemanticType::Int, defining_block: 0,
-                    position: BlockPosition::body(1),
-                    kind: TypedValueKind::Binary { op: BinaryOp::Add, left: ValueId(0), right: ValueId(0) },
+                    position: BlockPosition::body(1), source_span: None, source_derived: false, kind: TypedValueKind::Binary { op: BinaryOp::Add, left: ValueId(0), right: ValueId(0) },
                 },
             ],
             statements: vec![TypedStatement::Output {
-                block: 0, position: BlockPosition::body(2), value: ValueId(1),
+                block: 0, position: BlockPosition::body(2), source_span: None, source_derived: false, value: ValueId(1),
             }],
             bindings: vec![],
             value_types: BTreeMap::new(),
@@ -1524,7 +1524,7 @@ mod tests {
     fn rejects_value_and_statement_position_collision() {
         let mut graph = simple_positioned_graph();
         graph.statements[0] = TypedStatement::Output {
-            block: 0, position: BlockPosition::body(1), value: ValueId(1),
+            block: 0, position: BlockPosition::body(1), source_span: None, source_derived: false, value: ValueId(1),
         };
         assert!(matches!(graph.validate_values(), Err(ValueGraphError::DuplicatePosition { block: 0, .. })));
     }
@@ -1533,7 +1533,7 @@ mod tests {
     fn rejects_non_dense_block_positions() {
         let mut graph = simple_positioned_graph();
         graph.statements[0] = TypedStatement::Output {
-            block: 0, position: BlockPosition::body(4), value: ValueId(1),
+            block: 0, position: BlockPosition::body(4), source_span: None, source_derived: false, value: ValueId(1),
         };
         assert_eq!(graph.validate_values(), Err(ValueGraphError::NonDensePositions {
             block: 0, phase: PositionPhase::Body,
@@ -1546,7 +1546,7 @@ mod tests {
         graph.values[0].position = BlockPosition::body(2);
         graph.values[1].position = BlockPosition::body(1);
         graph.statements[0] = TypedStatement::Output {
-            block: 0, position: BlockPosition::body(3), value: ValueId(1),
+            block: 0, position: BlockPosition::body(3), source_span: None, source_derived: false, value: ValueId(1),
         };
         assert!(matches!(graph.validate_values(),
             Err(ValueGraphError::NonDominatingValue { value: ValueId(1), operand: ValueId(0) })));
@@ -1570,8 +1570,7 @@ mod tests {
     fn rejects_operation_attached_to_the_wrong_block() {
         let mut graph = simple_positioned_graph();
         graph.blocks[0].operations.push(TypedOperation {
-            id: SemanticNodeId(7), block: 9, position: BlockPosition::body(3),
-            operation: Instruction::EnterScope { name: "wrong".into() },
+            id: SemanticNodeId(7), block: 9, position: BlockPosition::body(3), source_span: None, source_derived: false, operation: Instruction::EnterScope { name: "wrong".into() },
             input_values: vec![], output_value: None,
         });
         assert!(matches!(graph.validate_values(),
@@ -1582,13 +1581,12 @@ mod tests {
     fn rejects_operation_input_defined_after_the_operation() {
         let mut graph = simple_positioned_graph();
         graph.blocks[0].operations.push(TypedOperation {
-            id: SemanticNodeId(8), block: 0, position: BlockPosition::body(1),
-            operation: Instruction::Declare { name: "later".into(), kind: ValueKind::Copy, region: None },
+            id: SemanticNodeId(8), block: 0, position: BlockPosition::body(1), source_span: None, source_derived: false, operation: Instruction::Declare { name: "later".into(), kind: ValueKind::Copy, region: None },
             input_values: vec![ValueId(1)], output_value: None,
         });
         graph.values[1].position = BlockPosition::body(2);
         graph.statements[0] = TypedStatement::Output {
-            block: 0, position: BlockPosition::body(3), value: ValueId(1),
+            block: 0, position: BlockPosition::body(3), source_span: None, source_derived: false, value: ValueId(1),
         };
         assert!(matches!(graph.validate_values(),
             Err(ValueGraphError::OperationInputNotAvailable { operation: SemanticNodeId(8), value: ValueId(1) })));
@@ -1598,8 +1596,7 @@ mod tests {
     fn rejects_operation_instruction_input_arity_mismatch() {
         let mut graph = simple_positioned_graph();
         graph.blocks[0].operations.push(TypedOperation {
-            id: SemanticNodeId(9), block: 0, position: BlockPosition::body(3),
-            operation: Instruction::Declare { name: "x".into(), kind: ValueKind::Copy, region: None },
+            id: SemanticNodeId(9), block: 0, position: BlockPosition::body(3), source_span: None, source_derived: false, operation: Instruction::Declare { name: "x".into(), kind: ValueKind::Copy, region: None },
             input_values: vec![], output_value: None,
         });
         assert!(matches!(graph.validate_values(),
@@ -1611,13 +1608,11 @@ mod tests {
         let mut graph = simple_positioned_graph();
         graph.blocks[0].operations = vec![
             TypedOperation {
-                id: SemanticNodeId(10), block: 0, position: BlockPosition::body(3),
-                operation: Instruction::EnterScope { name: "a".into() },
+                id: SemanticNodeId(10), block: 0, position: BlockPosition::body(3), source_span: None, source_derived: false, operation: Instruction::EnterScope { name: "a".into() },
                 input_values: vec![], output_value: None,
             },
             TypedOperation {
-                id: SemanticNodeId(10), block: 0, position: BlockPosition::body(4),
-                operation: Instruction::ExitScope { name: "a".into() },
+                id: SemanticNodeId(10), block: 0, position: BlockPosition::body(4), source_span: None, source_derived: false, operation: Instruction::ExitScope { name: "a".into() },
                 input_values: vec![], output_value: None,
             },
         ];
@@ -1628,8 +1623,7 @@ mod tests {
     fn rejects_operation_and_statement_position_collision() {
         let mut graph = simple_positioned_graph();
         graph.blocks[0].operations.push(TypedOperation {
-            id: SemanticNodeId(12), block: 0, position: BlockPosition::body(2),
-            operation: Instruction::EnterScope { name: "collision".into() },
+            id: SemanticNodeId(12), block: 0, position: BlockPosition::body(2), source_span: None, source_derived: false, operation: Instruction::EnterScope { name: "collision".into() },
             input_values: vec![], output_value: None,
         });
         assert!(matches!(graph.validate_values(),
@@ -1639,24 +1633,22 @@ mod tests {
     #[test]
     fn rejects_operation_output_defined_before_its_operation() {
         let mut graph = TypedSemanticGraph {
-            function_name: "operation-output".into(),
-            entry: 0,
+            function_name: "operation-output".into(), source_len: 0, entry: 0,
             blocks: vec![TypedBasicBlock {
                 id: 0, operations: vec![], branch_condition: None, terminator: Terminator::Return,
             }],
             values: vec![
                 TypedValue {
                     id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
-                    position: BlockPosition::body(0), kind: TypedValueKind::Integer(1),
+                    position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Integer(1),
                 },
                 TypedValue {
                     id: ValueId(1), ty: SemanticType::Int, defining_block: 0,
-                    position: BlockPosition::body(1),
-                    kind: TypedValueKind::ReadBinding { name: "x".into(), binding: BindingId(0), source: ValueId(0) },
+                    position: BlockPosition::body(1), source_span: None, source_derived: false, kind: TypedValueKind::ReadBinding { name: "x".into(), binding: BindingId(0), source: ValueId(0) },
                 },
             ],
             statements: vec![TypedStatement::Output {
-                block: 0, position: BlockPosition::body(3), value: ValueId(1),
+                block: 0, position: BlockPosition::body(3), source_span: None, source_derived: false, value: ValueId(1),
             }],
             bindings: vec![TypedBinding {
                 id: BindingId(0), name: "x".into(), ty: SemanticType::Int,
@@ -1665,8 +1657,7 @@ mod tests {
             value_types: BTreeMap::new(),
         };
         graph.blocks[0].operations.push(TypedOperation {
-            id: SemanticNodeId(13), block: 0, position: BlockPosition::body(2),
-            operation: Instruction::Use { name: "x".into() },
+            id: SemanticNodeId(13), block: 0, position: BlockPosition::body(2), source_span: None, source_derived: false, operation: Instruction::Use { name: "x".into() },
             input_values: vec![], output_value: Some(ValueId(1)),
         });
         assert_eq!(graph.validate_values(), Err(ValueGraphError::OperationOutputNotAfterOperation {
@@ -1678,8 +1669,7 @@ mod tests {
     fn rejects_unexpected_operation_output() {
         let mut graph = simple_positioned_graph();
         graph.blocks[0].operations.push(TypedOperation {
-            id: SemanticNodeId(11), block: 0, position: BlockPosition::body(3),
-            operation: Instruction::EnterScope { name: "unexpected".into() },
+            id: SemanticNodeId(11), block: 0, position: BlockPosition::body(3), source_span: None, source_derived: false, operation: Instruction::EnterScope { name: "unexpected".into() },
             input_values: vec![], output_value: Some(ValueId(1)),
         });
         assert_eq!(graph.validate_values(), Err(ValueGraphError::OperationOutputMismatch(SemanticNodeId(11))));
