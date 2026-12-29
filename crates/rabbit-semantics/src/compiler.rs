@@ -629,17 +629,12 @@ impl Compiler {
                     self.terminate(Terminator::Jump { target: header }, None);
 
                     self.switch_to(header);
-                    let index_id = self.define_phi(SemanticType::Int, vec![(preheader, start_id)]);
-                    let condition_id = self.define_value(SemanticType::Bool, TypedValueKind::Compare {
-                        op: CompareOp::Less, left: index_id, right: end_id,
-                    });
-                    self.terminate(Terminator::Branch { then_target: body_block, else_target: exit }, Some(condition_id));
-
                     let outer_types = self.value_types.clone();
                     let outer_bindings = self.binding_values.clone();
                     let outer_ids = self.binding_ids.clone();
                     let outer_mutability = self.binding_mutability.clone();
 
+                    let index_id = self.define_phi(SemanticType::Int, vec![(preheader, start_id)]);
                     let mut loop_binding_phis = BTreeMap::new();
                     for (binding_name, mutability) in &outer_mutability {
                         if *mutability != BindingMutability::Mutable { continue; }
@@ -649,6 +644,11 @@ impl Compiler {
                         loop_binding_phis.insert(binding_name.clone(), phi);
                         self.binding_values.insert(binding_name.clone(), phi);
                     }
+
+                    let condition_id = self.define_value(SemanticType::Bool, TypedValueKind::Compare {
+                        op: CompareOp::Less, left: index_id, right: end_id,
+                    });
+                    self.terminate(Terminator::Branch { then_target: body_block, else_target: exit }, Some(condition_id));
 
                     self.value_types.insert(name.clone(), SemanticType::Int);
                     self.binding_values.insert(name.clone(), index_id);
