@@ -24,7 +24,7 @@ sprout main() {
 }
 ```
 
-Genesis 0 reserved words: `sprout`, `seed`, `echo`. Genesis 1 additionally reserves `genesis`, `if`, `else`, `for`, `in`, `Bool`, `true`, and `false`.
+Genesis 0 reserved words: `sprout`, `seed`, `echo`. Genesis 1 additionally reserves `genesis`, `if`, `else`, `for`, `in`, `Bool`, `true`, `false`, `let`, `mut`, `while`, `loop`, `break`, and `continue`.
 
 The syntax is deliberately small. It is a parser experiment, not a commitment to final syntax.
 
@@ -34,9 +34,17 @@ The syntax is deliberately small. It is a parser experiment, not a commitment to
 program      = function ;
 function     = "sprout" , identifier , "(" , ")" , block ;
 block        = "{" , { statement } , "}" ;
-statement    = binding , ";" | output , ";" ;
+statement    = binding , ";" | mutable_binding , ";" | assignment , ";" | output , ";" 
+             | if_statement | for_statement | while_statement | loop_statement
+             | "break" , ";" | "continue" , ";" ;
 binding      = "seed" , identifier , ":" , type , "=" , expression ;
+mutable_binding = "let" , "mut" , identifier , ":" , type , "=" , expression ;
+assignment   = identifier , "=" , expression ;
 output       = "echo" , "(" , expression , ")" ;
+if_statement = "if" , expression , block , [ "else" , block ] ;
+for_statement = "for" , identifier , "in" , expression , ".." , expression , block ;
+while_statement = "while" , expression , block ;
+loop_statement = "loop" , block ;
 type         = "Int" ;
 expression   = term , { ("+" | "-") , term } ;
 term         = factor , { ("*" | "/") , factor } ;
@@ -45,7 +53,7 @@ integer      = digit , { digit } ;
 identifier   = letter , { letter | digit | "_" } ;
 ```
 
-Genesis 0 accepts integer literals, identifiers, parentheses, and the four arithmetic operators. Genesis 1 adds the distinct `Bool` type, integer comparisons, `if`/`else`, and half-open bounded `for` range loops, selected by an explicit `genesis 1;` declaration. String values, functions with parameters, general `while` loops, assignment, and user-defined types are not yet part of the executable subset.
+Genesis 0 accepts integer literals, identifiers, parentheses, and the four arithmetic operators. Genesis 1 adds the distinct `Bool` type, Boolean literals and operators, integer comparisons, `if`/`else`, half-open bounded `for` range loops, mutable bindings, assignment, general `while` and unconditional `loop` constructs, `break`, `continue`, and Boolean output, selected by an explicit `genesis 1;` declaration. String values, functions with parameters, and user-defined types are not yet part of the executable subset.
 
 ## 4. Expression semantics
 
