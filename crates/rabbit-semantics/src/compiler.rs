@@ -1192,12 +1192,11 @@ impl Compiler {
             let backedge_value = if incoming.len() == 1 && incoming[0].1 == *phi_id {
                 // Preserve the previous iteration's value outside the header cache.
                 let binding = binding_ids[binding_name];
-                let alias = self.define_value(binding_types[binding_name],
+                self.define_value_after_operation(binding_types[binding_name],
                     TypedValueKind::ReadBinding {
                         name: binding_name.clone(), binding, source: *phi_id,
-                    });
-                self.emit(Instruction::Use { name: binding_name.clone() }, Vec::new(), Some(alias));
-                alias
+                    },
+                    Instruction::Use { name: binding_name.clone() })
             } else if incoming.len() == 1 {
                 incoming[0].1
             } else {
