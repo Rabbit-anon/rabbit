@@ -35,6 +35,10 @@ impl Diagnostic {
     fn type_error(code: &'static str, message: impl Into<String>) -> Self {
         Self { phase: Phase::Type, code, message: message.into(), byte_offset: None, source_span: None }
     }
+    fn type_error_at(code: &'static str, message: impl Into<String>, source_span: Option<SourceSpan>) -> Self {
+        Self { phase: Phase::Type, code, message: message.into(),
+            byte_offset: source_span.map(|span| span.start_byte), source_span }
+    }
     fn runtime_error(code: &'static str, message: impl Into<String>) -> Self {
         Self { phase: Phase::Runtime, code, message: message.into(), byte_offset: None, source_span: None }
     }
@@ -74,6 +78,8 @@ fn compile_error(error: CompileCheckError) -> Diagnostic {
             Diagnostic::type_error("InvalidTypedGraph", format!("typed value graph is invalid: {error:?}")),
         CompileCheckError::Semantic(error) =>
             Diagnostic::type_error(error.code, error.message),
+        CompileCheckError::SemanticAt { diagnostic, span } =>
+            Diagnostic::type_error_at(diagnostic.code, diagnostic.message, span),
     }
 }
 
