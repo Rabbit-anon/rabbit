@@ -186,6 +186,17 @@ mod tests {
     }
 
     #[test]
+    fn converts_unicode_parser_diagnostic_span_to_utf16_lsp_range() {
+        let source = "sprout main() { echo(1); }\r\n😀";
+        let error = parse(source).unwrap_err();
+        let map = SourceMap::new(source);
+        let (start, end) = map.range(error.span);
+        assert_eq!(error.span.end_byte - error.span.start_byte, 4);
+        assert_eq!(start, SourcePosition { line: 1, character: 0 });
+        assert_eq!(end, SourcePosition { line: 1, character: 2 });
+    }
+
+    #[test]
     fn maps_astral_unicode_prefix_to_two_utf16_columns() {
         let source = "😀problem";
         let map = SourceMap::new(source);
