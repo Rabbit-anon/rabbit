@@ -1324,5 +1324,98 @@ mod tests {
     }
 
 
+    #[test]
+    fn generated_nested_loop_programs_match_independent_reference_model() {
+        // A fixed-seed generator keeps failures reproducible without adding a
+        // runtime or test dependency. Each case exercises loop-carried values,
+        // nested CFGs, and both sides of branch merges.
+        let mut state = 0x6d2b_79f5_u32;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state
+        };
+
+        for case_index in 0..128 {
+            let outer_start = (next() % 3) as i64;
+            let outer_end = outer_start + 1 + (next() % 4) as i64;
+            let inner_start = (next() % 3) as i64;
+            let inner_end = inner_start + 1 + (next() % 4) as i64;
+            let outer_threshold = outer_start + (next() % (outer_end - outer_start) as u32) as i64;
+            let inner_threshold = inner_start + (next() % (inner_end - inner_start) as u32) as i64;
+            let initial = (next() % 31) as i64;
+            let multiplier = 1 + (next() % 5) as i64;
+            let offset = (next() % 7) as i64;
+            let outer_bonus = 1 + (next() % 9) as i64;
+            let outer_penalty = 1 + (next() % 9) as i64;
+            let inner_bonus = 1 + (next() % 9) as i64;
+            let inner_penalty = 1 + (next() % 9) as i64;
+
+            let source = format!(
+                "genesis 1; sprout main() {{
+                    let mut total: Int = {initial};
+                    for i in {outer_start}..{outer_end} {{
+                        for j in {inner_start}..{inner_end} {{
+                            total = total + (i * {multiplier} + j + {offset});
+                            if i < {outer_threshold} {{
+                                total = total + {outer_bonus};
+                            }} else {{
+                                total = total - {outer_penalty};
+                            }}
+                            if j > {inner_threshold} {{
+                                total = total + {inner_bonus};
+                            }} else {{
+                                total = total - {inner_penalty};
+                            }}
+                        }}
+                    }}
+                    echo(total);
+                }}"
+            );
+
+            // This model deliberately does not use the compiler graph or
+            // evaluator. It executes the generated structured program directly.
+            let mut expected = initial;
+            for i in outer_start..outer_end {
+                for j in inner_start..inner_end {
+                    expected += i * multiplier + j + offset;
+                    if i < outer_threshold {
+                        expected += outer_bonus;
+                    } else {
+                        expected -= outer_penalty;
+                    }
+                    if j > inner_threshold {
+                        expected += inner_bonus;
+                    } else {
+                        expected -= inner_penalty;
+                    }
+                }
+            }
+
+            let graph = rabbit_semantics::compiler::compile_and_check(
+                &source,
+                &rabbit_semantics::Policy::default(),
+            )
+            .unwrap_or_else(|error| panic!("generated case {case_index} failed compilation: {error:?}"));
+            graph.validate_values().unwrap_or_else(|error| {
+                panic!("generated case {case_index} produced invalid SSA/phi graph: {error:?}")
+            });
+            assert!(
+                graph.values.iter().any(|value| matches!(&value.kind, TypedValueKind::Phi { .. })),
+                "generated case {case_index} did not exercise a phi node"
+            );
+
+            let actual = evaluate_graph(&graph)
+                .unwrap_or_else(|error| panic!("generated case {case_index} failed evaluation: {error:?}"));
+            assert_eq!(
+                actual,
+                vec![expected.to_string()],
+                "generated case {case_index} diverged from the independent model; source:\n{source}"
+            );
+        }
+    }
+
+
 
 }
