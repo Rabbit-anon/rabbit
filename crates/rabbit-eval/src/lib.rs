@@ -93,11 +93,17 @@ pub fn run(source: &str) -> Result<Vec<String>, Diagnostic> {
 /// Execute the typed CFG using typed Bool conditions and actual predecessor edges.
 /// Genesis 0 remains a single-block program; Genesis 1 source lowers if/range control flow.
 fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic> {
+    evaluate_graph_with_step_limit(graph, 1_000_000)
+}
+
+fn evaluate_graph_with_step_limit(
+    graph: &TypedSemanticGraph,
+    max_block_steps: usize,
+) -> Result<Vec<String>, Diagnostic> {
     graph.validate_values().map_err(|error| {
         Diagnostic::type_error("InvalidTypedGraph", format!("typed value graph is invalid: {error:?}"))
     })?;
 
-    const MAX_BLOCK_STEPS: usize = 1_000_000;
     let blocks: HashMap<u32, _> = graph.blocks.iter().map(|block| (block.id, block)).collect();
     let mut cache = HashMap::<ValueId, RuntimeValue>::new();
     let mut predecessors = HashMap::<u32, u32>::new();
@@ -108,7 +114,7 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
     let mut output = Vec::new();
     let mut current = graph.entry;
 
-    for _ in 0..MAX_BLOCK_STEPS {
+    for _ in 0..max_block_steps {
         let block = blocks.get(&current).ok_or_else(|| {
             Diagnostic::runtime_error("InvalidControlFlow", format!("block {current} does not exist"))
         })?;
@@ -199,7 +205,7 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
 
     Err(Diagnostic::runtime_error_at(
         "ExecutionStepLimit",
-        format!("execution exceeded the {MAX_BLOCK_STEPS}-block safety limit"),
+        format!("execution exceeded the {max_block_steps}-block safety limit"),
         blocks.get(&current).and_then(|block| block.terminator_source_span),
     ))
 }
@@ -461,6 +467,77 @@ mod tests {
 
         graph.validate_values().expect("mutually dependent loop phis are valid SSA");
         assert_eq!(evaluate_graph(&graph), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn mutually_dependent_three_block_loop_phis_end_at_the_execution_limit() {
+        use rabbit_semantics::cfg::Terminator;
+        use rabbit_semantics::compiler::{
+            BlockPosition, SemanticType, TypedBasicBlock, TypedSemanticGraph, TypedValue,
+            TypedValueKind, ValueId,
+        };
+        use std::collections::BTreeMap;
+
+        // Exact three-block loop shape: entry -> header -> latch -> header.
+        // The two header phis depend on one another on the backedge. The
+        // evaluator must keep iterating to its budget and return a diagnostic,
+        // never recurse indefinitely while trying to resolve the phi cycle.
+        let graph = TypedSemanticGraph {
+            function_name: "three-block-mutually-dependent-phis".into(),
+            source_text: String::new(),
+            entry: 0,
+            blocks: vec![
+                TypedBasicBlock {
+                    id: 0, operations: vec![], branch_condition: None,
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Jump { target: 1 },
+                },
+                TypedBasicBlock {
+                    id: 1, operations: vec![], branch_condition: None,
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Jump { target: 2 },
+                },
+                TypedBasicBlock {
+                    id: 2, operations: vec![], branch_condition: None,
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Jump { target: 1 },
+                },
+            ],
+            values: vec![
+                TypedValue {
+                    id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
+                    position: BlockPosition::body(0), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Integer(10),
+                },
+                TypedValue {
+                    id: ValueId(1), ty: SemanticType::Int, defining_block: 0,
+                    position: BlockPosition::body(1), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Integer(20),
+                },
+                TypedValue {
+                    id: ValueId(2), ty: SemanticType::Int, defining_block: 1,
+                    position: BlockPosition::entry(0), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Phi {
+                        binding: None, incoming: vec![(0, ValueId(0)), (2, ValueId(3))],
+                    },
+                },
+                TypedValue {
+                    id: ValueId(3), ty: SemanticType::Int, defining_block: 1,
+                    position: BlockPosition::entry(1), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Phi {
+                        binding: None, incoming: vec![(0, ValueId(1)), (2, ValueId(2))],
+                    },
+                },
+            ],
+            statements: vec![],
+            bindings: vec![],
+            value_types: BTreeMap::new(),
+        };
+
+        graph.validate_values().expect("the three-block phi cycle is valid SSA");
+        let error = evaluate_graph_with_step_limit(&graph, 8).unwrap_err();
+        assert_eq!(error.phase, Phase::Runtime);
+        assert_eq!(error.code, "ExecutionStepLimit");
     }
 
     #[test]
