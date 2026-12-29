@@ -386,6 +386,33 @@ mod tests {
     }
 
     #[test]
+    fn preserves_mutable_values_across_range_loops_without_assignment() {
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut count: Int = 7;
+            for i in 0..2 { echo(count); }
+            echo(count);
+        }").unwrap(), vec!["7", "7", "7"]);
+    }
+
+    #[test]
+    fn carries_conditional_mutable_updates_across_range_loop_iterations() {
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut count: Int = 0;
+            for i in 0..3 { if i == 1 { count = count + 10; } }
+            echo(count);
+        }").unwrap(), vec!["10"]);
+    }
+
+    #[test]
+    fn rejects_assignment_to_binding_after_its_scope_ends() {
+        let error = run("genesis 1; sprout main() {
+            if true { let mut local: Int = 1; }
+            local = 2;
+        }").unwrap_err();
+        assert_eq!(error.code, "UndefinedName");
+    }
+
+    #[test]
     fn merges_mutable_assignments_inside_range_loop_branches() {
         assert_eq!(run("genesis 1; sprout main() {
             let mut count: Int = 0;
