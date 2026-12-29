@@ -3,7 +3,7 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
     Ident(String), Integer(i64), Genesis, Sprout, Seed, Echo, If, Else, For, In,
-    IntType, BoolType, True, False, Let, Mut,
+    IntType, BoolType, True, False, Let, Mut, While, Loop,
     LeftParen, RightParen, LeftBrace, RightBrace, Colon, Semicolon,
     Equal, EqualEqual, Bang, BangEqual, AndAnd, OrOr, Less, LessEqual, Greater, GreaterEqual, DotDot,
     Plus, Minus, Star, Slash, Eof,
@@ -42,6 +42,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
                 "if" => TokenKind::If, "else" => TokenKind::Else, "for" => TokenKind::For, "in" => TokenKind::In,
                 "Int" => TokenKind::IntType, "Bool" => TokenKind::BoolType,
                 "let" => TokenKind::Let, "mut" => TokenKind::Mut,
+                "while" => TokenKind::While, "loop" => TokenKind::Loop,
                 "true" => TokenKind::True, "false" => TokenKind::False,
                 word => TokenKind::Ident(word.to_owned()),
             };
@@ -94,6 +95,8 @@ pub enum Statement {
     Output(Expr),
     If { condition: Expr, then_body: Vec<Statement>, else_body: Vec<Statement> },
     ForRange { name: String, start: Expr, end: Expr, body: Vec<Statement> },
+    While { condition: Expr, body: Vec<Statement> },
+    Loop { body: Vec<Statement> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,6 +144,7 @@ impl Parser {
                 TokenKind::Else => Ok("else".into()), TokenKind::For => Ok("for".into()),
                 TokenKind::In => Ok("in".into()), TokenKind::BoolType => Ok("Bool".into()),
                 TokenKind::Let => Ok("let".into()), TokenKind::Mut => Ok("mut".into()),
+                TokenKind::While => Ok("while".into()), TokenKind::Loop => Ok("loop".into()),
                 TokenKind::True => Ok("true".into()), TokenKind::False => Ok("false".into()),
                 _ => Err(error(token.offset, message)),
             },
@@ -244,7 +248,20 @@ impl Parser {
                 let body = self.block_body("expected '{' after range bounds")?;
                 Ok(Statement::ForRange { name, start, end, body })
             }
-            _ => Err(error(self.current().offset, "expected 'seed', 'let mut', assignment, 'echo', 'if', or 'for' statement")),
+            TokenKind::While => {
+                if self.language_version < 1 { return Err(error(self.current().offset, "while requires the Genesis 1 profile; add 'genesis 1;'")); }
+                self.advance();
+                let condition = self.expression()?;
+                let body = self.block_body("expected '{' after while condition")?;
+                Ok(Statement::While { condition, body })
+            }
+            TokenKind::Loop => {
+                if self.language_version < 1 { return Err(error(self.current().offset, "loop requires the Genesis 1 profile; add 'genesis 1;'")); }
+                self.advance();
+                let body = self.block_body("expected '{' after loop")?;
+                Ok(Statement::Loop { body })
+            }
+            _ => Err(error(self.current().offset, "expected 'seed', 'let mut', assignment, 'echo', 'if', 'for', 'while', or 'loop' statement")),
         }
     }
     fn expression(&mut self) -> Result<Expr, ParseError> { self.parse_precedence(0) }
@@ -322,12 +339,13 @@ impl Parser {
             TokenKind::False if self.language_version >= 1 => Ok(Expr::Boolean(false)),
             TokenKind::True if self.language_version == 0 => Ok(Expr::Name("true".into())),
             TokenKind::False if self.language_version == 0 => Ok(Expr::Name("false".into())),
-            TokenKind::If | TokenKind::Else | TokenKind::For | TokenKind::In | TokenKind::BoolType | TokenKind::Genesis | TokenKind::Let | TokenKind::Mut
+            TokenKind::If | TokenKind::Else | TokenKind::For | TokenKind::In | TokenKind::BoolType | TokenKind::Genesis | TokenKind::Let | TokenKind::Mut | TokenKind::While | TokenKind::Loop
                 if self.language_version == 0 => {
                     let name = match token.kind {
                         TokenKind::If => "if", TokenKind::Else => "else", TokenKind::For => "for",
                         TokenKind::In => "in", TokenKind::BoolType => "Bool", TokenKind::Genesis => "genesis",
                         TokenKind::Let => "let", TokenKind::Mut => "mut",
+                        TokenKind::While => "while", TokenKind::Loop => "loop",
                         _ => unreachable!(),
                     };
                     Ok(Expr::Name(name.into()))
@@ -408,6 +426,25 @@ mod tests {
     #[test]
     fn genesis_zero_keeps_let_and_mut_available_as_identifiers() {
         assert!(parse("sprout main() { seed let: Int = 1; seed mut: Int = let; echo(mut); }").is_ok());
+    }
+    #[test]
+    fn parses_while_and_unconditional_loop_statements() {
+        let program = parse("genesis 1; sprout main() {
+            let mut count: Int = 0;
+            while count < 3 { count = count + 1; }
+            loop {}
+        }").unwrap();
+        assert!(matches!(&program.statements[1], Statement::While { .. }));
+        assert!(matches!(&program.statements[2], Statement::Loop { .. }));
+    }
+    #[test]
+    fn rejects_general_loops_in_genesis_zero() {
+        assert!(parse("sprout main() { while true {} }").is_err());
+        assert!(parse("sprout main() { loop {} }").is_err());
+    }
+    #[test]
+    fn genesis_zero_keeps_while_and_loop_available_as_identifiers() {
+        assert!(parse("sprout main() { seed while: Int = 1; seed loop: Int = while; echo(loop); }").is_ok());
     }
     #[test]
     fn rejects_missing_semicolon() {
