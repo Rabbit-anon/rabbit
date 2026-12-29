@@ -285,6 +285,10 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 if !state.regions.contains(region_name) {
                     return Err(fail("RegionExpired", format!("binding '{from}' belongs to an exited region")));
                 }
+                if binding.exclusive_borrow.is_some() {
+                    return Err(fail("UseDuringExclusiveBorrow",
+                        format!("binding '{from}' cannot be copied out while exclusively borrowed")));
+                }
                 if binding.kind != ValueKind::Copy {
                     return Err(fail("RegionEscape", format!("non-Copy value '{from}' cannot be copied out of region '{region_name}'")));
                 }
@@ -326,6 +330,15 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
             code: "RegionNotExited",
             instruction_index: program.instructions.len(),
             message: format!("region '{region}' remains active at end of program"),
+        });
+    }
+    if let Some((name, _)) = state.bindings.iter().find(|(_, binding)| {
+        binding.kind == ValueKind::Resource && binding.ownership == Ownership::Available
+    }) {
+        return Err(Diagnostic {
+            code: "LiveResourceAtReturn",
+            instruction_index: program.instructions.len(),
+            message: format!("resource '{name}' remains owned at function return"),
         });
     }
     Ok(())
@@ -449,6 +462,23 @@ mod tests {
             .with_capabilities(&["filesystem.read"])
             .authorize_effect("fs.read", "filesystem.read");
         assert_eq!(check(&p, &policy), Ok(()));
+    }
+
+    #[test]
+    fn rejects_copy_out_during_exclusive_borrow() {
+        let p = program(vec![
+            Instruction::EnterRegion { name: "scratch".into() },
+            Instruction::Declare { name: "number".into(), kind: ValueKind::Copy, region: Some("scratch".into()) },
+            Instruction::Borrow { name: "number".into(), borrow_id: "write".into(), kind: BorrowKind::Exclusive },
+            Instruction::CopyOut { from: "number".into(), to: "escaped".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "UseDuringExclusiveBorrow");
+    }
+
+    #[test]
+    fn rejects_live_unscoped_resource_at_program_end() {
+        let p = program(vec![declare("socket", ValueKind::Resource)]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "LiveResourceAtReturn");
     }
 
     #[test]
