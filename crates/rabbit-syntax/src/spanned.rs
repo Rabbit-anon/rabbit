@@ -172,7 +172,8 @@ impl SpanMapper {
             Statement::While { condition, body } => {
                 self.take_if(|kind| matches!(kind, TokenKind::While), "expected while keyword")?;
                 expressions.push(self.expression(condition)?);
-                (then_body, _) = self.block(body)?;
+                let (mapped, _) = self.block(body)?;
+                then_body = mapped;
             }
             Statement::Loop { body } => {
                 self.take_if(|kind| matches!(kind, TokenKind::Loop), "expected loop keyword")?;
