@@ -11,5 +11,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Run workspace tests and Genesis 0 conformance suite
+      - name: Run workspace tests and Genesis 0/Genesis 1 conformance suites
         run: cargo test --workspace

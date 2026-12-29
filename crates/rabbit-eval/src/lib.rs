@@ -66,7 +66,7 @@ fn compile_error(error: CompileCheckError) -> Diagnostic {
 }
 
 /// Compile, validate, and evaluate one Genesis program using a single typed graph.
-/// Returns one decimal string for each echo statement, in source order.
+/// Returns one formatted output line for each echo statement, in source order.
 pub fn run(source: &str) -> Result<Vec<String>, Diagnostic> {
     let graph = compile_and_check(source, &Policy::default()).map_err(compile_error)?;
     evaluate_graph(&graph)
@@ -127,9 +127,7 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
                 TypedStatement::Output { .. } => {
                     match evaluate_value(value_id, graph, &mut cache, &predecessors)? {
                         RuntimeValue::Int(value) => output.push(value.to_string()),
-                        RuntimeValue::Bool(_) => return Err(Diagnostic::runtime_error(
-                            "UnsupportedOutputType", "echo currently accepts Int values only",
-                        )),
+                        RuntimeValue::Bool(value) => output.push(value.to_string()),
                     }
                 }
             }
@@ -292,15 +290,37 @@ mod tests {
         Error { phase: String, code: String },
     }
 
-    #[test]
-    fn json_conformance_suite() {
-        let suite: Suite = serde_json::from_str(include_str!("../../../tests/conformance/genesis-0.json"))
+    fn run_conformance_suite(json: &str, expected_version: &str) {
+        let schema: serde_json::Value = serde_json::from_str(
+            include_str!("../../../tests/schema/conformance.schema.json"),
+        ).expect("conformance schema must be valid JSON");
+        let validator = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .compile(&schema)
+            .expect("conformance JSON Schema must compile");
+        let instance: serde_json::Value = serde_json::from_str(json)
             .expect("conformance fixture must be valid JSON");
+        if let Err(errors) = validator.validate(&instance) {
+            let messages: Vec<String> = errors.map(|error| error.to_string()).collect();
+            panic!("conformance fixture violates JSON Schema: {messages:?}");
+        }
+        let suite: Suite = serde_json::from_str(json)
+            .expect("schema-valid conformance fixture must deserialize");
         assert_eq!(suite.format_version, 1);
-        assert_eq!(suite.language_version, "genesis-0");
+        assert_eq!(suite.language_version, expected_version);
+        assert!(!suite.language_version.is_empty(), "language_version must satisfy the schema");
+        assert!(!suite.cases.is_empty(), "conformance suites must contain at least one case");
         let mut ids = std::collections::HashSet::new();
         for case in suite.cases {
+            let mut chars = case.id.chars();
+            let valid_id = matches!(chars.next(), Some(first) if first.is_ascii_uppercase())
+                && chars.all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '-');
+            assert!(valid_id, "conformance id does not match the schema pattern: {}", case.id);
             assert!(ids.insert(case.id.clone()), "duplicate conformance id {}", case.id);
+            if let Expected::Error { phase, code } = &case.expected {
+                assert!(matches!(phase.as_str(), "parse" | "type" | "runtime"), "invalid phase for {}", case.id);
+                assert!(!code.is_empty(), "error code must be non-empty for {}", case.id);
+            }
             let actual = run(&case.source);
             match (case.expected, actual) {
                 (Expected::Success { stdout }, Ok(actual_stdout)) => assert_eq!(actual_stdout, stdout, "case {}", case.id),
@@ -311,6 +331,30 @@ mod tests {
                 (expected, actual) => panic!("case {} mismatch: expected {expected:?}, got {actual:?}", case.id),
             }
         }
+    }
+
+    #[test]
+    fn genesis_0_json_conformance_suite() {
+        run_conformance_suite(include_str!("../../../tests/conformance/genesis-0.json"), "genesis-0");
+    }
+
+    #[test]
+    fn genesis_1_json_conformance_suite() {
+        run_conformance_suite(include_str!("../../../tests/conformance/genesis-1.json"), "genesis-1");
+    }
+
+    #[test]
+    fn conformance_schema_declares_the_enforced_fixture_contract() {
+        let schema: serde_json::Value = serde_json::from_str(
+            include_str!("../../../tests/schema/conformance.schema.json"),
+        ).expect("conformance schema must be valid JSON");
+        assert_eq!(schema["properties"]["format_version"]["const"], 1);
+        assert_eq!(schema["properties"]["cases"]["minItems"], 1);
+        assert_eq!(
+            schema["properties"]["cases"]["items"]["properties"]["id"]["pattern"],
+            "^[A-Z][A-Z0-9-]+$",
+        );
+        assert_eq!(schema["additionalProperties"], false);
     }
 
     #[test]
@@ -448,6 +492,11 @@ mod tests {
             while count < 3 { count = count + 1; }
             echo(count);
         }").unwrap(), vec!["3"]);
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut count: Int = 0;
+            while count < 1 { count = count + 1; }
+            echo(count);
+        }").unwrap(), vec!["1"]);
         assert_eq!(run("genesis 1; sprout main() {
             let mut count: Int = 0;
             while count < 3 && true { count = count + 1; }
@@ -667,9 +716,16 @@ mod tests {
     }
 
     #[test]
-    fn rejects_bool_output_for_now() {
-        let error = run("genesis 1; sprout main() { echo(true); }").unwrap_err();
-        assert_eq!(error.code, "TypeMismatch");
+    fn outputs_booleans_as_lowercase_ascii_and_mixes_int_output() {
+        assert_eq!(run("genesis 1; sprout main() { echo(7); echo(true); echo(8); echo(false); echo(!false); echo(1 < 2); }").unwrap(),
+            vec!["7", "true", "8", "false", "true", "true"]);
+    }
+
+    #[test]
+    fn rejects_non_int_output_in_genesis_zero() {
+        let error = run("sprout main() { echo(true); }").unwrap_err();
+        assert_eq!(error.phase, Phase::Type);
+        assert_eq!(error.code, "UndefinedName");
     }
 
     #[test]

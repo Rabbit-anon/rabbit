@@ -1,0 +1,67 @@
+# Genesis 1 Acceptance Audit
+
+**Audit status: NOT READY TO DECLARE STABLE**
+
+**Audited candidate:** PR #24 head `ec501cfb489164b2625829f8f6c461dc16511433` (includes this audit report)  
+**Normative contract:** `spec/GENESIS_1_STATE_AND_CONTROL_FLOW.md`  
+**Scope:** Genesis 1 source parsing through typed IR, semantic analysis, reference evaluation, diagnostics, and conformance. This is not a release audit for the complete RABBIT language.
+
+## 1. Evidence and branch integrity
+
+The implementation is a stacked draft-PR chain. Every listed CI run checked the exact head SHA shown below and ran `cargo test --workspace`.
+
+| PR | Exact tested head | GitHub Actions | Evaluator | Semantic/compiler | Parser | Total |
+|---|---|---|---:|---:|---:|---:|
+| #20 Boolean operators | `41b713cb5bb955c642e3e4d3d1308ddcbf358f80` | [#52456245383](https://github.com/Rabbit-anon/rabbit/actions/runs/52456245383) | 23 | 60 | 14 | 97 |
+| #21 Mutable bindings | `2ce4e8dbb6490f5d44dfe6d4eda2eb98104654f1` | [#52457460671](https://github.com/Rabbit-anon/rabbit/actions/runs/52457460671) | 32 | 62 | 17 | 111 |
+| #22 General loops | `01da103a0d8b0977340151e1d8318cecd6d84050` | [#52457879596](https://github.com/Rabbit-anon/rabbit/actions/runs/52457879596) | 36 | 62 | 20 | 118 |
+| #23 Loop control | `fb77b91f360f26a61e9c19ef52085365654ac896` | [#52458860521](https://github.com/Rabbit-anon/rabbit/actions/runs/52458860521) | 44 | 62 | 23 | 129 |
+| #24 Boolean output and conformance + audit report | `ec501cfb489164b2625829f8f6c461dc16511433` | [#52460175475](https://github.com/Rabbit-anon/rabbit/actions/runs/52460175475) | 47 | 62 | 23 | 132 |
+
+All five implementation runs and the final PR #24 audit-document run completed successfully with zero failures. The final PR #24 run tested the exact head that contains this audit report. These totals are per-run suite counts, not a count of unique tests across the PR chain.
+
+At audit time, PRs #20–#24 are open, draft, and unmerged. PR #19 remains closed as a duplicate of PR #18. The default branch `main` is at `87e2b51b68d6fc1b9025d84533210376314f408b`. No merge or deployment is part of this work.
+
+## 2. Feature acceptance matrix
+
+| Contract area | Result | Evidence / notes |
+|---|---|---|
+| Genesis 0 default and explicit Genesis 1 profile | PASS | Parser and evaluator tests; Genesis 0 fixture remains in CI. |
+| Genesis 0 keyword compatibility | PASS | New Genesis 1 keywords are retained as Genesis 0 identifiers where permitted; regression tests cover the added words. |
+| Distinct Int and Bool types; checked integer arithmetic | PASS | Type and runtime tests cover strict conditions, overflow, and division by zero. |
+| Boolean precedence and short-circuiting | PASS | Source-to-evaluator tests cover precedence, nesting, both skipped-RHS directions, and type errors. |
+| if/else and bounded half-open for ranges | PASS | Branch, empty/descending range, nested branch, and loop-carried phi tests. |
+| Mutable bindings and assignment | PASS | Immutable/unknown/type mismatch errors; repeated assignment; branch and loop SSA versions; RHS runtime timing. |
+| while and unconditional loop | PASS | Zero, one, and multiple while iterations; mutable loop-header phis; unconditional loop budget behavior. |
+| break and continue | PASS | for/while/loop targets, nested-loop nearest target, conditional edges, scope unwinding, and unreachable-after-control diagnostics. |
+| Boolean and integer output | PASS | Lowercase Boolean output and mixed Int/Bool output tests. |
+| Execution budget | PASS | Fixed 1,000,000 basic-block-visit limit documented; exhaustion has distinct `ExecutionStepLimit` diagnostic and does not become normal termination. |
+| Conformance fixtures | PASS | Genesis 0 and Genesis 1 suites are tested; both fixtures are validated against the committed Draft 2020-12 JSON Schema. |
+| CFG dominance and edge-specific phi validation | PASS for tested invariants | Dominance, predecessor coverage, selected-edge execution, and loop-carried phi regressions are covered by tests. |
+| Fixed-point semantic analysis on supported cyclic CFGs | PARTIAL | Worklist/fixed-point implementation and finite-domain/adversarial tests exist. The project does not have a mechanized soundness proof; tests are evidence, not a proof. |
+| Resource cleanup/destructors | DEFERRED BY CONTRACT | The spec explicitly defers executable cleanup. Resource-owning values must not cross exits until cleanup semantics are implemented. |
+| Native code generation and production runtime | OUT OF SCOPE FOR GENESIS 1 ACCEPTANCE | The current executable is a reference evaluator over the typed graph. Native compilation is not implemented. |
+
+## 3. Blocking acceptance gap: typed-IR positions
+
+The normative contract requires every source statement and executable operation to have a valid owning basic block **and a defined source/operation position**. It also requires same-block uses to occur after their definitions.
+
+The current typed graph does not yet fully encode or validate that contract:
+
+- `TypedValue` records `defining_block`, but no explicit definition position.
+- `TypedStatement` records `block`, but no statement position or source span.
+- `TypedOperation` is nested in a block's operation vector, but has no explicit block/operation-position fields.
+- The value validator uses the value vector's global index to approximate same-block definition order. It does not validate explicit per-block operation or statement ordering.
+- The syntax AST does not preserve source spans through lowering. Parser diagnostics can report byte offsets, but compiler/type/IR diagnostics generally cannot point back to the originating source expression or statement.
+
+This means CFG block ownership and dominance are checked, but the full source/operation-position invariant and source-aware compiler diagnostics are not yet met.
+
+**Required remediation:** a follow-up compiler/IR slice must add explicit per-block positions for values, statements, and operations; validate uniqueness, ordering, ownership, and same-block use-before-definition; and preserve source spans far enough to attach locations to source-level diagnostics. Add malformed-position and source-location regression tests, then rerun the complete workspace suite on the new exact head.
+
+## 4. Final decision
+
+Genesis 1's planned language features are implemented across the current draft branch chain and the five exact-head workspace test runs are green.
+
+**Do not label Genesis 1 stable yet.** The typed-IR position/source-location gap in section 3 is a blocking acceptance item. The fixed-point analyzer's soundness argument also remains supported by design and tests rather than a mechanized proof; track that as a research assurance limitation rather than claiming it is proven.
+
+The next step is a reviewable follow-up PR for typed-IR positions and source-span propagation. After that PR passes the complete source-to-evaluator and adversarial conformance suite, repeat this audit against its exact head.

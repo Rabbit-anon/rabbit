@@ -374,6 +374,7 @@ struct Compiler {
     next_block: u32,
     next_scope: u32,
     next_binding: u32,
+    language_version: u32,
     current_block: u32,
     current_terminated: bool,
     scope_stack: Vec<String>,
@@ -567,7 +568,9 @@ impl Compiler {
                 Statement::Output(value) => {
                     let value_id = self.expression(value)?;
                     let actual = self.type_of(value_id);
-                    if actual != SemanticType::Int {
+                    let output_supported = actual == SemanticType::Int
+                        || (self.language_version >= 1 && actual == SemanticType::Bool);
+                    if !output_supported {
                         return Err(CompileError::TypeMismatch { expected: SemanticType::Int, actual });
                     }
                     self.statements.push(TypedStatement::Output { block: self.current_block, value: value_id });
@@ -1035,7 +1038,8 @@ pub fn compile_source(source: &str) -> Result<TypedSemanticGraph, CompileError> 
 
 fn lower_parsed(program: &ParsedProgram) -> Result<TypedSemanticGraph, CompileError> {
     let mut compiler = Compiler {
-        next_node: 0, next_value: 0, next_block: 1, next_scope: 0, next_binding: 0, current_block: 0,
+        next_node: 0, next_value: 0, next_block: 1, next_scope: 0, next_binding: 0,
+        language_version: program.language_version, current_block: 0,
         current_terminated: false, scope_stack: Vec::new(), loop_stack: Vec::new(),
         value_types: BTreeMap::new(), binding_values: BTreeMap::new(),
         binding_ids: BTreeMap::new(), binding_mutability: BTreeMap::new(), bindings: Vec::new(),

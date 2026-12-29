@@ -198,6 +198,9 @@ Every new source feature must preserve these invariants:
 - Budget exhaustion must be reported distinctly, with a stable diagnostic category and enough context to identify the exhausted resource.
 - A budget is not part of the source language's truth or termination semantics.
 - Static proof of termination is not required for general `while` or `loop` constructs.
+- The reference evaluator currently enforces a fixed limit of 1,000,000 executed basic-block visits per run.
+- This implementation limit is not source-language semantics and is not configurable through the current public API.
+- Exhaustion is reported as the runtime diagnostic `ExecutionStepLimit`; it never causes a loop to exit normally.
 - The evaluator must never reinterpret exhaustion as a normal loop exit.
 - The implementation must document which budgets are active, their units, and whether callers can configure them.
 
