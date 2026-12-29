@@ -779,36 +779,61 @@ impl Compiler {
                         self.binding_values.insert(binding_name.clone(), phi);
                     }
 
-                    // The condition is lowered at the header, so it is reevaluated
-                    // exactly once on every entry, including the first.
+                    // The condition is lowered at the header and reevaluated once
+                    // on every loop test, including the initial test.
                     let condition_id = self.expression(condition)?;
                     let actual = self.type_of(condition_id);
                     if actual != SemanticType::Bool {
                         return Err(CompileError::TypeMismatch { expected: SemanticType::Bool, actual });
                     }
+                    let condition_predecessor = self.current_block;
                     self.terminate(Terminator::Branch {
                         then_target: body_block, else_target: exit,
                     }, Some(condition_id));
 
+                    let loop_scope_depth = self.scope_stack.len();
+                    self.loop_stack.push(LoopContext {
+                        break_target: exit,
+                        continue_target: latch,
+                        break_scope_depth: loop_scope_depth,
+                        continue_scope_depth: loop_scope_depth,
+                        break_edges: Vec::new(),
+                        continue_edges: Vec::new(),
+                    });
+                    self.current_terminated = false;
                     self.switch_to(body_block);
                     self.compile_scoped_body(body, "while.body")?;
+                    let body_terminated = self.current_terminated;
                     let body_bindings = self.binding_values.clone();
-                    self.terminate(Terminator::Jump { target: latch }, None);
+                    let mut backedge_edges = Vec::new();
+                    if !body_terminated {
+                        let predecessor = self.current_block;
+                        self.terminate(Terminator::Jump { target: latch }, None);
+                        backedge_edges.push((predecessor, body_bindings));
+                    }
+                    let loop_context = self.loop_stack.pop().expect("while loop context exists");
+                    backedge_edges.extend(loop_context.continue_edges);
 
-                    self.switch_to(latch);
-                    self.add_loop_backedge_values(
-                        &loop_binding_phis, &body_bindings, &outer_ids, &outer_types, latch,
-                    );
-                    self.terminate(Terminator::Jump { target: header }, None);
+                    if !backedge_edges.is_empty() {
+                        self.switch_to(latch);
+                        self.add_loop_backedge_edges(
+                            &loop_binding_phis, &backedge_edges, &outer_ids, &outer_types, latch,
+                        );
+                        self.terminate(Terminator::Jump { target: header }, None);
+                    }
 
-                    self.value_types = outer_types;
+                    self.value_types = outer_types.clone();
                     self.binding_values = outer_bindings;
                     self.binding_ids = outer_ids;
                     self.binding_mutability = outer_mutability;
-                    for (binding_name, phi) in loop_binding_phis {
-                        self.binding_values.insert(binding_name, phi);
+                    for (binding_name, phi) in &loop_binding_phis {
+                        self.binding_values.insert(binding_name.clone(), *phi);
                     }
                     self.switch_to(exit);
+                    self.merge_loop_exit_values(
+                        &loop_binding_phis, condition_predecessor, &loop_context.break_edges, &outer_types,
+                    );
+                    self.current_terminated = false;
                 }
                 Statement::Loop { body } => {
                     let preheader = self.current_block;
@@ -833,32 +858,56 @@ impl Compiler {
                         self.binding_values.insert(binding_name.clone(), phi);
                     }
 
-                    // A constant-true branch is the CFG lowering of source-level
-                    // unconditional control transfer. Its false edge is never taken.
+                    // The constant-true edge models an unconditional loop. A
+                    // break statement adds the only executable route to its exit.
                     let always_true = self.define_value(SemanticType::Bool, TypedValueKind::Boolean(true));
                     self.terminate(Terminator::Branch {
                         then_target: body_block, else_target: exit,
                     }, Some(always_true));
 
+                    let loop_scope_depth = self.scope_stack.len();
+                    self.loop_stack.push(LoopContext {
+                        break_target: exit,
+                        continue_target: latch,
+                        break_scope_depth: loop_scope_depth,
+                        continue_scope_depth: loop_scope_depth,
+                        break_edges: Vec::new(),
+                        continue_edges: Vec::new(),
+                    });
+                    self.current_terminated = false;
                     self.switch_to(body_block);
                     self.compile_scoped_body(body, "loop.body")?;
+                    let body_terminated = self.current_terminated;
                     let body_bindings = self.binding_values.clone();
-                    self.terminate(Terminator::Jump { target: latch }, None);
+                    let mut backedge_edges = Vec::new();
+                    if !body_terminated {
+                        let predecessor = self.current_block;
+                        self.terminate(Terminator::Jump { target: latch }, None);
+                        backedge_edges.push((predecessor, body_bindings));
+                    }
+                    let loop_context = self.loop_stack.pop().expect("loop context exists");
+                    backedge_edges.extend(loop_context.continue_edges);
 
-                    self.switch_to(latch);
-                    self.add_loop_backedge_values(
-                        &loop_binding_phis, &body_bindings, &outer_ids, &outer_types, latch,
-                    );
-                    self.terminate(Terminator::Jump { target: header }, None);
+                    if !backedge_edges.is_empty() {
+                        self.switch_to(latch);
+                        self.add_loop_backedge_edges(
+                            &loop_binding_phis, &backedge_edges, &outer_ids, &outer_types, latch,
+                        );
+                        self.terminate(Terminator::Jump { target: header }, None);
+                    }
 
-                    self.value_types = outer_types;
+                    self.value_types = outer_types.clone();
                     self.binding_values = outer_bindings;
                     self.binding_ids = outer_ids;
                     self.binding_mutability = outer_mutability;
-                    for (binding_name, phi) in loop_binding_phis {
-                        self.binding_values.insert(binding_name, phi);
+                    for (binding_name, phi) in &loop_binding_phis {
+                        self.binding_values.insert(binding_name.clone(), *phi);
                     }
                     self.switch_to(exit);
+                    self.merge_loop_exit_values(
+                        &loop_binding_phis, header, &loop_context.break_edges, &outer_types,
+                    );
+                    self.current_terminated = false;
                 }
             }
         }
