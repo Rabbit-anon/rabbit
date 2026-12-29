@@ -22,9 +22,19 @@ pub struct SourceMap<'a> {
 impl<'a> SourceMap<'a> {
     pub fn new(source: &'a str) -> Self {
         let mut line_starts = vec![0];
-        for (index, byte) in source.bytes().enumerate() {
-            if byte == b'\n' {
-                line_starts.push(index + 1);
+        let bytes = source.as_bytes();
+        let mut index = 0;
+        while index < bytes.len() {
+            match bytes[index] {
+                b'\r' if bytes.get(index + 1) == Some(&b'\n') => {
+                    index += 2;
+                    line_starts.push(index);
+                }
+                b'\r' | b'\n' => {
+                    index += 1;
+                    line_starts.push(index);
+                }
+                _ => index += 1,
             }
         }
         Self { source, line_starts }
@@ -43,8 +53,12 @@ impl<'a> SourceMap<'a> {
         // CRLF is one line break. Offsets on either byte of the newline map
         // to the content end of the preceding line, never a phantom CR column.
         let offset = offset.min(self.line_end(line_start));
-        let character = self.source[line_start..offset].encode_utf16().count() as u32;
-        SourcePosition { line: line_index as u32, character }
+        let character = u32::try_from(self.source[line_start..offset].encode_utf16().count())
+            .unwrap_or(u32::MAX);
+        SourcePosition {
+            line: u32::try_from(line_index).unwrap_or(u32::MAX),
+            character,
+        }
     }
 
     /// Convert a zero-based LSP position to a UTF-8 byte offset.
@@ -79,13 +93,10 @@ impl<'a> SourceMap<'a> {
     }
 
     fn line_end(&self, line_start: usize) -> usize {
-        let rest = &self.source[line_start..];
-        let end = rest.find('\n').map_or(self.source.len(), |index| line_start + index);
-        if end > line_start && self.source.as_bytes()[end - 1] == b'\r' {
-            end - 1
-        } else {
-            end
-        }
+        self.source.as_bytes()[line_start..]
+            .iter()
+            .position(|byte| matches!(byte, b'\r' | b'\n'))
+            .map_or(self.source.len(), |relative| line_start + relative)
     }
 
     fn floor_char_boundary(&self, mut offset: usize) -> usize {
@@ -134,6 +145,16 @@ mod tests {
         let map = SourceMap::new("abc");
         assert_eq!(map.position_at(usize::MAX), SourcePosition { line: 0, character: 3 });
         assert_eq!(map.offset_at(SourcePosition { line: 50, character: 0 }), 3);
+    }
+
+    #[test]
+    fn handles_standalone_carriage_return_line_endings() {
+        let map = SourceMap::new("one\rtwo\r");
+        assert_eq!(map.position_at(3), SourcePosition { line: 0, character: 3 });
+        assert_eq!(map.position_at(4), SourcePosition { line: 1, character: 0 });
+        assert_eq!(map.offset_at(SourcePosition { line: 0, character: 99 }), 3);
+        assert_eq!(map.position_at(8), SourcePosition { line: 2, character: 0 });
+        assert_eq!(map.offset_at(SourcePosition { line: 2, character: 0 }), 8);
     }
 
     #[test]
