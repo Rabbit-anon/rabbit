@@ -4,5 +4,4 @@ members = ["crates/rabbit-syntax", "crates/rabbit-eval", "crates/rabbit-semantic
 
 [workspace.package]
 edition = "2021"
-license = "MIT"
 version = "0.1.0"
