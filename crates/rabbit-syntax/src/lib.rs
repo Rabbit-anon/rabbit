@@ -9,11 +9,28 @@ pub enum TokenKind {
     Plus, Minus, Star, Slash, Eof,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Token { pub kind: TokenKind, pub offset: usize }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SourceSpan {
+    pub start_byte: usize,
+    pub end_byte: usize,
+}
+
+impl SourceSpan {
+    pub const fn new(start_byte: usize, end_byte: usize) -> Self { Self { start_byte, end_byte } }
+
+    pub fn is_valid_for(self, source: &str) -> bool {
+        self.start_byte <= self.end_byte
+            && self.end_byte <= source.len()
+            && source.is_char_boundary(self.start_byte)
+            && source.is_char_boundary(self.end_byte)
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParseError { pub offset: usize, pub message: String }
+pub struct Token { pub kind: TokenKind, pub offset: usize, pub span: SourceSpan }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseError { pub offset: usize, pub span: SourceSpan, pub message: String }
 
 impl std::fmt::Display for ParseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -23,7 +40,11 @@ impl std::fmt::Display for ParseError {
 impl std::error::Error for ParseError {}
 
 fn error(offset: usize, message: impl Into<String>) -> ParseError {
-    ParseError { offset, message: message.into() }
+    error_span(SourceSpan::new(offset, offset), message)
+}
+
+fn error_span(span: SourceSpan, message: impl Into<String>) -> ParseError {
+    ParseError { offset: span.start_byte, span, message: message.into() }
 }
 
 pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
@@ -47,7 +68,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
                 "true" => TokenKind::True, "false" => TokenKind::False,
                 word => TokenKind::Ident(word.to_owned()),
             };
-            tokens.push(Token { kind, offset: start });
+            tokens.push(Token { kind, offset: start, span: SourceSpan::new(start, i) });
             continue;
         }
         if b.is_ascii_digit() {
@@ -55,7 +76,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
             i += 1;
             while i < bytes.len() && bytes[i].is_ascii_digit() { i += 1; }
             let value = source[start..i].parse::<i64>()
-                .map_err(|_| error(start, "integer literal is out of range"))?;
+                .map_err(|_| error_span(SourceSpan::new(start, i), "integer literal is out of range"))?;
             tokens.push(Token { kind: TokenKind::Integer(value), offset: start });
             continue;
         }
@@ -74,12 +95,16 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
             b'=' => (TokenKind::Equal, 1), b'<' => (TokenKind::Less, 1), b'>' => (TokenKind::Greater, 1),
             b'+' => (TokenKind::Plus, 1), b'-' => (TokenKind::Minus, 1),
             b'*' => (TokenKind::Star, 1), b'/' => (TokenKind::Slash, 1),
-            _ => return Err(error(i, format!("unexpected character '{}'", b as char))),
+            _ => {
+                let character = source[i..].chars().next().expect("i is within source");
+                return Err(error_span(SourceSpan::new(i, i + character.len_utf8()),
+                    format!("unexpected character '{}'", character)));
+            },
         };
-        tokens.push(Token { kind, offset: i });
+        tokens.push(Token { kind, offset: i, span: SourceSpan::new(i, i + width) });
         i += width;
     }
-    tokens.push(Token { kind: TokenKind::Eof, offset: source.len() });
+    tokens.push(Token { kind: TokenKind::Eof, offset: source.len(), span: SourceSpan::new(source.len(), source.len()) });
     Ok(tokens)
 }
 
@@ -87,10 +112,11 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
 pub enum TypeName { Int, Bool }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Program { pub language_version: u32, pub name: String, pub statements: Vec<Statement> }
+pub struct Program { pub span: SourceSpan, pub language_version: u32, pub name: String, pub statements: Vec<Statement> }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Statement {
+    Located { span: SourceSpan, statement: Box<Statement> },
     Binding { name: String, ty: TypeName, value: Expr, mutable: bool },
     Assignment { name: String, value: Expr },
     Output(Expr),
@@ -104,6 +130,7 @@ pub enum Statement {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr {
+    Located { span: SourceSpan, expression: Box<Expr> },
     Integer(i64), Boolean(bool), Name(String),
     Binary { op: BinaryOp, left: Box<Expr>, right: Box<Expr> },
     Compare { op: CompareOp, left: Box<Expr>, right: Box<Expr> },
@@ -136,7 +163,7 @@ impl Parser {
     }
     fn consume(&mut self, expected: TokenKind, message: &str) -> Result<Token, ParseError> {
         if self.current().kind == expected { Ok(self.advance()) }
-        else { Err(error(self.current().offset, message)) }
+        else { Err(error_span(self.current().span, message)) }
     }
     fn identifier(&mut self, message: &str) -> Result<String, ParseError> {
         let token = self.advance();
@@ -150,12 +177,13 @@ impl Parser {
                 TokenKind::While => Ok("while".into()), TokenKind::Loop => Ok("loop".into()),
                 TokenKind::Break => Ok("break".into()), TokenKind::Continue => Ok("continue".into()),
                 TokenKind::True => Ok("true".into()), TokenKind::False => Ok("false".into()),
-                _ => Err(error(token.offset, message)),
+                _ => Err(error_span(token.span, message)),
             },
             _ => Err(error(token.offset, message)),
         }
     }
     fn program(mut self) -> Result<Program, ParseError> {
+        let program_start = self.current().span.start_byte;
         if matches!(self.current().kind, TokenKind::Genesis) {
             self.advance();
             let version = match self.advance().kind {
@@ -174,7 +202,8 @@ impl Parser {
         if !matches!(self.current().kind, TokenKind::Eof) {
             return Err(error(self.current().offset, "unexpected tokens after function"));
         }
-        Ok(Program { language_version: self.language_version, name, statements })
+        let program_end = self.tokens[self.current.saturating_sub(1)].span.end_byte;
+        Ok(Program { span: SourceSpan::new(program_start, program_end), language_version: self.language_version, name, statements })
     }
     fn block_body(&mut self, message: &str) -> Result<Vec<Statement>, ParseError> {
         self.consume(TokenKind::LeftBrace, message)?;
@@ -186,6 +215,13 @@ impl Parser {
         Ok(statements)
     }
     fn statement(&mut self) -> Result<Statement, ParseError> {
+        let start = self.current().span.start_byte;
+        let statement = self.statement_inner()?;
+        let end = self.tokens[self.current.saturating_sub(1)].span.end_byte;
+        Ok(Statement::Located { span: SourceSpan::new(start, end), statement: Box::new(statement) })
+    }
+
+    fn statement_inner(&mut self) -> Result<Statement, ParseError> {
         match self.current().kind {
             TokenKind::Seed | TokenKind::Let => {
                 let mutable = matches!(self.current().kind, TokenKind::Let);
@@ -282,6 +318,13 @@ impl Parser {
     }
     fn expression(&mut self) -> Result<Expr, ParseError> { self.parse_precedence(0) }
     fn parse_precedence(&mut self, min_precedence: u8) -> Result<Expr, ParseError> {
+        let start = self.current().span.start_byte;
+        let expression = self.parse_precedence_inner(min_precedence)?;
+        let end = self.tokens[self.current.saturating_sub(1)].span.end_byte;
+        Ok(Expr::Located { span: SourceSpan::new(start, end), expression: Box::new(expression) })
+    }
+
+    fn parse_precedence_inner(&mut self, min_precedence: u8) -> Result<Expr, ParseError> {
         let mut left = self.primary()?;
         loop {
             let (precedence, operator) = match self.current().kind {
@@ -342,6 +385,13 @@ impl Parser {
         Ok(left)
     }
     fn primary(&mut self) -> Result<Expr, ParseError> {
+        let start = self.current().span.start_byte;
+        let expression = self.primary_inner()?;
+        let end = self.tokens[self.current.saturating_sub(1)].span.end_byte;
+        Ok(Expr::Located { span: SourceSpan::new(start, end), expression: Box::new(expression) })
+    }
+
+    fn primary_inner(&mut self) -> Result<Expr, ParseError> {
         let token = self.advance();
         if token.kind == TokenKind::Bang {
             if self.language_version < 1 {
