@@ -758,6 +758,44 @@ mod tests {
     }
 
     #[test]
+    fn compiler_diagnostics_retain_the_failing_expression_span() {
+        let source = "sprout main() { echo(missing); }";
+        let diagnostic = run(source).unwrap_err();
+        let start = source.find("missing").unwrap();
+        assert_eq!(diagnostic.code, "UndefinedName");
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + "missing".len())));
+        assert_eq!(diagnostic.byte_offset, Some(start));
+    }
+
+    #[test]
+    fn runtime_division_by_zero_retains_the_expression_span() {
+        let source = "sprout main() { echo(1 / 0); }";
+        let diagnostic = run(source).unwrap_err();
+        let start = source.find("1 / 0").unwrap();
+        assert_eq!(diagnostic.code, "DivisionByZero");
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + "1 / 0".len())));
+    }
+
+    #[test]
+    fn runtime_overflow_retains_the_expression_span() {
+        let expression = "9223372036854775807 + 1";
+        let source = format!("sprout main() {{ echo({expression}); }}");
+        let diagnostic = run(&source).unwrap_err();
+        let start = source.find(expression).unwrap();
+        assert_eq!(diagnostic.code, "ArithmeticOverflow");
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + expression.len())));
+    }
+
+    #[test]
+    fn parser_diagnostics_retain_unicode_safe_spans() {
+        let source = "sprout main() { echo(1); é }";
+        let diagnostic = run(source).unwrap_err();
+        let start = source.find("é").unwrap();
+        assert_eq!(diagnostic.phase, Phase::Parse);
+        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + "é".len())));
+    }
+
+    #[test]
     fn statement_vector_order_does_not_change_position_order_execution() {
         let mut graph = rabbit_semantics::compiler::compile_and_check(
             "sprout main() { echo(1); echo(2); }",
