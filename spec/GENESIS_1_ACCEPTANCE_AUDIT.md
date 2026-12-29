@@ -223,7 +223,7 @@ This section records the current integrated candidate after a repository-wide re
 
 ### Candidate and branch topology
 
-The source-location and semantic implementation was validated at cf5e24d9b5c6bd5c55cae3eb4541102dbd2fadca. The documentation/package-metadata head c7def2cff5f4d115a2b8b6c3f00ab025d945c5de removed an unapproved license choice. The later audit-document head cfcfc4f97dae3b21c32a7935972f02303c627482 passed exact-head workspace and editor CI.
+The source-location, semantic, toolchain, and packaging candidate validated in this section is 0ca80ec27ff186f473f4d64382f79216c82d2e0f. It includes the final source-location fixes, the explicit Rust 1.101.0 toolchain with Clippy installed, and the package metadata with no license selected. The audit document is refreshed in a documentation-only commit on top of this verified candidate.
 
 The review confirmed this stacked dependency order:
 
@@ -242,19 +242,19 @@ PRs #25–#29 are still open, draft, and unmerged. main has not been changed. No
 - Diagnostic precision: assignment target tokens retain their own spans. Undefined assignment targets now identify only the target identifier. Type mismatch checks now identify the actual invalid expression/operand across binding initializers, assignments, output, arithmetic, comparisons, Boolean operators, conditions, and range bounds.
 - Runtime/semantic resource boundary: both the CFG fixed-point checker and the direct straight-line checker reject an owned Resource still live at function/program return. The test for loop fixed-point convergence now uses a Copy binding, and the ownership join regression uses an Identity binding, so those tests exercise their intended invariants rather than being pre-empted by resource cleanup checks.
 - Exclusive-borrow consistency: CopyOut now rejects copying a binding while it has an active exclusive borrow in both checker entry paths.
-- Compiler lint and reproducibility: strict Clippy is enforced; a committed Cargo.lock is used with --locked for both Clippy and tests.
-- CI configuration: GitHub Actions are pinned to immutable commit SHAs, use Node 24 for the editor workflow, have read-only repository token permissions, and use an explicit Ubuntu runner image.
+- Compiler lint and reproducibility: strict Clippy is enforced; a committed Cargo.lock is used with --locked for both Clippy and tests. rust-toolchain.toml pins Rust 1.101.0 and installs Clippy explicitly.
+- CI configuration: GitHub Actions are pinned to immutable commit SHAs, use Node 24 for the editor workflow, have read-only repository token permissions, and use an explicit Ubuntu runner image. The VSIX packaging CLI is pinned to @vscode/vsce 4.1.1.
 - Editor packaging: VSIX packaging is part of editor CI. No project license has been selected; the repository has no LICENSE file or license package metadata. The packager reports the missing-license warning and still creates the VSIX. This remains an explicit project decision.
 - Documentation: stale README, semantic-checker, and abstract-state-analysis statements that described only an integer, single-block evaluator or claimed phi execution was unsupported were corrected. A broken Genesis 1 specification link was repaired.
 
 ### Exact-head verification
 
-For the implementation candidate cf5e24d9b5c6bd5c55cae3eb4541102dbd2fadca:
+For the integrated candidate 0ca80ec27ff186f473f4d64382f79216c82d2e0f:
 
-- GitHub Actions workspace run [#52577102445](https://github.com/Rabbit-anon/rabbit/actions/runs/52577102445) succeeded. Strict cargo clippy --workspace --all-targets --locked -- -D warnings passed, and cargo test --workspace --locked passed.
-- GitHub Actions VS Code run [#52577926637](https://github.com/Rabbit-anon/rabbit/actions/runs/52577926637) succeeded for the package-metadata head c7def2cff5f4d115a2b8b6c3f00ab025d945c5de. All five Node tests passed, and the workflow built a seven-file VSIX package. The latest audit head was also checked by [run #52578168376](https://github.com/Rabbit-anon/rabbit/actions/runs/52578168376), which passed the same tests and package step. vsce reports a missing-LICENSE warning because no license has been selected; the warning is not suppressed.
+- GitHub Actions workspace runs [#52578805429](https://github.com/Rabbit-anon/rabbit/actions/runs/52578805429) and [#52578808496](https://github.com/Rabbit-anon/rabbit/actions/runs/52578808496) succeeded for the exact integrated candidate. Both installed Rust 1.101.0 with Clippy, passed strict cargo clippy --workspace --all-targets --locked -- -D warnings, and passed cargo test --workspace --locked.
+- GitHub Actions VS Code run [#52578808500](https://github.com/Rabbit-anon/rabbit/actions/runs/52578808500) succeeded for the exact integrated candidate. All five Node tests passed, and the workflow built a seven-file VSIX package using the pinned @vscode/vsce 4.1.1 CLI. vsce reports a missing-LICENSE warning because no license has been selected; the warning is not suppressed.
 - The implementation candidate's 18 Markdown files were scanned for relative local links; no broken local links were found. The abstract-state-analysis document was subsequently corrected, and its local links are included in the current recheck.
-- The package-metadata head c7def2cff5f4d115a2b8b6c3f00ab025d945c5de passed workspace run [#52577926511](https://github.com/Rabbit-anon/rabbit/actions/runs/52577926511). The later audit-document head cfcfc4f97dae3b21c32a7935972f02303c627482 passed exact-head workspace runs [#52578158732](https://github.com/Rabbit-anon/rabbit/actions/runs/52578158732) and [#52578168411](https://github.com/Rabbit-anon/rabbit/actions/runs/52578168411), both including strict Clippy and locked workspace tests. No local Cargo run is claimed.
+- No local Cargo run is claimed. CI is the available exact-head verification.
 
 The tests covering exact nested AST ranges, undefined-name spans, operand-specific type mismatch spans, and Unicode-aware UTF-16 positions all passed as part of the exact-head workspace run. The four previously stated prerequisites for starting LSP implementation are therefore met. The LSP implementation itself has not started.
 
