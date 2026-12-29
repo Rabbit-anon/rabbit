@@ -2,7 +2,7 @@
 
 **Audit status: NOT READY TO DECLARE STABLE**
 
-**Audited candidate:** PR #24 head `7b1ad945010f00e4f36d4339d8d806701b519951`  
+**Audited candidate:** PR #24 head `ec501cfb489164b2625829f8f6c461dc16511433` (includes this audit report)  
 **Normative contract:** `spec/GENESIS_1_STATE_AND_CONTROL_FLOW.md`  
 **Scope:** Genesis 1 source parsing through typed IR, semantic analysis, reference evaluation, diagnostics, and conformance. This is not a release audit for the complete RABBIT language.
 
@@ -16,9 +16,9 @@ The implementation is a stacked draft-PR chain. Every listed CI run checked the 
 | #21 Mutable bindings | `2ce4e8dbb6490f5d44dfe6d4eda2eb98104654f1` | [#52457460671](https://github.com/Rabbit-anon/rabbit/actions/runs/52457460671) | 32 | 62 | 17 | 111 |
 | #22 General loops | `01da103a0d8b0977340151e1d8318cecd6d84050` | [#52457879596](https://github.com/Rabbit-anon/rabbit/actions/runs/52457879596) | 36 | 62 | 20 | 118 |
 | #23 Loop control | `fb77b91f360f26a61e9c19ef52085365654ac896` | [#52458860521](https://github.com/Rabbit-anon/rabbit/actions/runs/52458860521) | 44 | 62 | 23 | 129 |
-| #24 Boolean output and conformance | `7b1ad945010f00e4f36d4339d8d806701b519951` | [#52459845047](https://github.com/Rabbit-anon/rabbit/actions/runs/52459845047) | 47 | 62 | 23 | 132 |
+| #24 Boolean output and conformance + audit report | `ec501cfb489164b2625829f8f6c461dc16511433` | [#52460175475](https://github.com/Rabbit-anon/rabbit/actions/runs/52460175475) | 47 | 62 | 23 | 132 |
 
-All five runs completed successfully with zero failures. These totals are per-run suite counts, not a count of unique tests across the PR chain.
+All five implementation runs and the final PR #24 audit-document run completed successfully with zero failures. The final PR #24 run tested the exact head that contains this audit report. These totals are per-run suite counts, not a count of unique tests across the PR chain.
 
 At audit time, PRs #20–#24 are open, draft, and unmerged. PR #19 remains closed as a duplicate of PR #18. The default branch `main` is at `87e2b51b68d6fc1b9025d84533210376314f408b`. No merge or deployment is part of this work.
 
