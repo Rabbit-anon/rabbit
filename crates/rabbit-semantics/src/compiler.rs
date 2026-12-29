@@ -4,8 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rabbit_syntax::{parse, Expr, ParseError, Program as ParsedProgram, Statement, TypeName};
-pub use rabbit_syntax::{BinaryOp, CompareOp};
+use rabbit_syntax::{parse, Expr, LogicalOp, ParseError, Program as ParsedProgram, Statement, TypeName};
+pub use rabbit_syntax::{BinaryOp, CompareOp, LogicalOp};
 
 use crate::cfg::{BasicBlock, ControlFlowDiagnostic, ControlFlowGraph, Terminator};
 use crate::dataflow::check_dataflow;
@@ -27,6 +27,7 @@ pub enum TypedValueKind {
     Integer(i64),
     Boolean(bool),
     Compare { op: CompareOp, left: ValueId, right: ValueId },
+    Not { operand: ValueId },
     ReadBinding { name: String, source: ValueId },
     Binary { op: BinaryOp, left: ValueId, right: ValueId },
     /// Explicit control-flow merge. Each predecessor contributes exactly one value.
@@ -137,6 +138,12 @@ impl TypedSemanticGraph {
                         if self.values[definitions[&operand]].ty != value.ty {
                             return Err(ValueGraphError::TypeMismatch { value: value.id, operand });
                         }
+                    }
+                }
+                TypedValueKind::Not { operand } => {
+                    check_use(value.id, *operand, value.defining_block, index)?;
+                    if self.values[definitions[operand]].ty != SemanticType::Bool || value.ty != SemanticType::Bool {
+                        return Err(ValueGraphError::TypeMismatch { value: value.id, operand: *operand });
                     }
                 }
                 TypedValueKind::Compare { left, right, .. } => {
@@ -363,6 +370,51 @@ impl Compiler {
                 Ok(self.define_value(SemanticType::Int, TypedValueKind::Binary {
                     op: *op, left: left_id, right: right_id,
                 }))
+            }
+            Expr::Not(operand) => {
+                let operand_id = self.expression(operand)?;
+                let actual = self.type_of(operand_id);
+                if actual != SemanticType::Bool {
+                    return Err(CompileError::TypeMismatch { expected: SemanticType::Bool, actual });
+                }
+                Ok(self.define_value(SemanticType::Bool, TypedValueKind::Not { operand: operand_id }))
+            }
+            Expr::Logical { op, left, right } => {
+                let left_id = self.expression(left)?;
+                let left_ty = self.type_of(left_id);
+                if left_ty != SemanticType::Bool {
+                    return Err(CompileError::TypeMismatch { expected: SemanticType::Bool, actual: left_ty });
+                }
+                let rhs_block = self.new_block();
+                let short_block = self.new_block();
+                let join_block = self.new_block();
+                let (then_target, else_target) = match op {
+                    LogicalOp::And => (rhs_block, short_block),
+                    LogicalOp::Or => (short_block, rhs_block),
+                };
+                self.terminate(Terminator::Branch { then_target, else_target }, Some(left_id));
+
+                self.switch_to(short_block);
+                let short_value = self.define_value(SemanticType::Bool,
+                    TypedValueKind::Boolean(matches!(op, LogicalOp::Or)));
+                let short_predecessor = self.current_block;
+                self.terminate(Terminator::Jump { target: join_block }, None);
+
+                self.switch_to(rhs_block);
+                let right_id = self.expression(right)?;
+                let right_ty = self.type_of(right_id);
+                if right_ty != SemanticType::Bool {
+                    return Err(CompileError::TypeMismatch { expected: SemanticType::Bool, actual: right_ty });
+                }
+                let right_predecessor = self.current_block;
+                self.terminate(Terminator::Jump { target: join_block }, None);
+
+                self.switch_to(join_block);
+                let incoming = match op {
+                    LogicalOp::And => vec![(short_predecessor, short_value), (right_predecessor, right_id)],
+                    LogicalOp::Or => vec![(short_predecessor, short_value), (right_predecessor, right_id)],
+                };
+                Ok(self.define_phi(SemanticType::Bool, incoming))
             }
             Expr::Compare { op, left, right } => {
                 let left_id = self.expression(left)?;
