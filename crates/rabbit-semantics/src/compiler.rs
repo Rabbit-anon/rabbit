@@ -4,7 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rabbit_syntax::{parse, Expr, ParseError, Program as ParsedProgram, SourceSpan, Statement, TypeName};
+use rabbit_syntax::{parse, Expr, ParseError, Program as ParsedProgram, Statement, TypeName};
+pub use rabbit_syntax::SourceSpan;
 pub use rabbit_syntax::{BinaryOp, CompareOp, LogicalOp};
 
 use crate::cfg::{BasicBlock, ControlFlowDiagnostic, ControlFlowGraph, Terminator};
