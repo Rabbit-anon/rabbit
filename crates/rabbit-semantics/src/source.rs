@@ -28,16 +28,23 @@ mod tests {
 
     #[test]
     fn rejects_use_before_definition_during_typed_lowering() {
-        let error = check_source("sprout main() { echo(missing); }", &Policy::default()).unwrap_err();
-        assert!(matches!(error, CompileCheckError::Compile(CompileError::UndefinedName(_))));
+        let source = "sprout main() { echo(missing); }";
+        let error = check_source(source, &Policy::default()).unwrap_err();
+        let start = source.find("missing").unwrap();
+        assert!(matches!(error, CompileCheckError::Compile(CompileError::AtSpan { span, error })
+            if span == crate::compiler::SourceSpan::new(start, start + "missing".len())
+                && matches!(error.as_ref(), CompileError::UndefinedName(_))));
     }
 
     #[test]
     fn rejects_duplicate_source_binding() {
-        let source = "sprout main() { seed x: Int = 1; seed x: Int = 2; }";
-        let error = check_source(source, &Policy::default()).unwrap_err();
-        assert!(matches!(error, CompileCheckError::Semantic(ref diagnostic)
-            if diagnostic.code == "DuplicateBinding"));
+        let second = "seed x: Int = 2;";
+        let source = format!("sprout main() {{ seed x: Int = 1; {second} }}");
+        let error = check_source(&source, &Policy::default()).unwrap_err();
+        let start = source.find(second).unwrap();
+        assert!(matches!(error, CompileCheckError::SemanticAt { diagnostic, span }
+            if diagnostic.code == "DuplicateBinding"
+                && span == Some(crate::compiler::SourceSpan::new(start, start + second.len()))));
     }
 
     #[test]
