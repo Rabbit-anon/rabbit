@@ -2,7 +2,6 @@
 name = "rabbit-eval"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
 description = "Reference evaluator for the implemented RABBIT Genesis 0/1 source subset"
 
 [dependencies]
