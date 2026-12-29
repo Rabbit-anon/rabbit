@@ -290,15 +290,24 @@ mod tests {
         Error { phase: String, code: String },
     }
 
-    #[test]
-    fn json_conformance_suite() {
-        let suite: Suite = serde_json::from_str(include_str!("../../../tests/conformance/genesis-0.json"))
+    fn run_conformance_suite(json: &str, expected_version: &str) {
+        let suite: Suite = serde_json::from_str(json)
             .expect("conformance fixture must be valid JSON");
         assert_eq!(suite.format_version, 1);
-        assert_eq!(suite.language_version, "genesis-0");
+        assert_eq!(suite.language_version, expected_version);
+        assert!(!suite.language_version.is_empty(), "language_version must satisfy the schema");
+        assert!(!suite.cases.is_empty(), "conformance suites must contain at least one case");
         let mut ids = std::collections::HashSet::new();
         for case in suite.cases {
+            let mut chars = case.id.chars();
+            let valid_id = matches!(chars.next(), Some(first) if first.is_ascii_uppercase())
+                && chars.all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '-');
+            assert!(valid_id, "conformance id does not match the schema pattern: {}", case.id);
             assert!(ids.insert(case.id.clone()), "duplicate conformance id {}", case.id);
+            if let Expected::Error { phase, code } = &case.expected {
+                assert!(matches!(phase.as_str(), "parse" | "type" | "runtime"), "invalid phase for {}", case.id);
+                assert!(!code.is_empty(), "error code must be non-empty for {}", case.id);
+            }
             let actual = run(&case.source);
             match (case.expected, actual) {
                 (Expected::Success { stdout }, Ok(actual_stdout)) => assert_eq!(actual_stdout, stdout, "case {}", case.id),
@@ -309,6 +318,30 @@ mod tests {
                 (expected, actual) => panic!("case {} mismatch: expected {expected:?}, got {actual:?}", case.id),
             }
         }
+    }
+
+    #[test]
+    fn genesis_0_json_conformance_suite() {
+        run_conformance_suite(include_str!("../../../tests/conformance/genesis-0.json"), "genesis-0");
+    }
+
+    #[test]
+    fn genesis_1_json_conformance_suite() {
+        run_conformance_suite(include_str!("../../../tests/conformance/genesis-1.json"), "genesis-1");
+    }
+
+    #[test]
+    fn conformance_schema_declares_the_enforced_fixture_contract() {
+        let schema: serde_json::Value = serde_json::from_str(
+            include_str!("../../../tests/schema/conformance.schema.json"),
+        ).expect("conformance schema must be valid JSON");
+        assert_eq!(schema["properties"]["format_version"]["const"], 1);
+        assert_eq!(schema["properties"]["cases"]["minItems"], 1);
+        assert_eq!(
+            schema["properties"]["cases"]["items"]["properties"]["id"]["pattern"],
+            "^[A-Z][A-Z0-9-]+$",
+        );
+        assert_eq!(schema["additionalProperties"], false);
     }
 
     #[test]
