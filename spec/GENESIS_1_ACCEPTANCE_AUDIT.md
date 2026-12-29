@@ -223,7 +223,7 @@ This section records the current integrated candidate after a repository-wide re
 
 ### Candidate and branch topology
 
-The current integrated PR #29 candidate is cf5e24d9b5c6bd5c55cae3eb4541102dbd2fadca.
+The source-location and semantic implementation was validated at cf5e24d9b5c6bd5c55cae3eb4541102dbd2fadca. The later documentation/package-metadata head c7def2cff5f4d115a2b8b6c3f00ab025d945c5de also removes an unapproved license choice; its latest workspace run is in progress.
 
 The review confirmed this stacked dependency order:
 
@@ -244,17 +244,17 @@ PRs #25–#29 are still open, draft, and unmerged. main has not been changed. No
 - Exclusive-borrow consistency: CopyOut now rejects copying a binding while it has an active exclusive borrow in both checker entry paths.
 - Compiler lint and reproducibility: strict Clippy is enforced; a committed Cargo.lock is used with --locked for both Clippy and tests.
 - CI configuration: GitHub Actions are pinned to immutable commit SHAs, use Node 24 for the editor workflow, have read-only repository token permissions, and use an explicit Ubuntu runner image.
-- Editor packaging: VSIX packaging is now part of editor CI, with the license included in the package.
-- Documentation: stale README and semantic-checker statements that described only an integer, single-block evaluator were corrected. A broken Genesis 1 specification link was repaired.
+- Editor packaging: VSIX packaging is part of editor CI. No project license has been selected; the repository has no LICENSE file or license package metadata. The packager reports the missing-license warning and still creates the VSIX. This remains an explicit project decision.
+- Documentation: stale README, semantic-checker, and abstract-state-analysis statements that described only an integer, single-block evaluator or claimed phi execution was unsupported were corrected. A broken Genesis 1 specification link was repaired.
 
 ### Exact-head verification
 
-For the current candidate cf5e24d9b5c6bd5c55cae3eb4541102dbd2fadca:
+For the implementation candidate cf5e24d9b5c6bd5c55cae3eb4541102dbd2fadca:
 
 - GitHub Actions workspace run [#52577102445](https://github.com/Rabbit-anon/rabbit/actions/runs/52577102445) succeeded. Strict cargo clippy --workspace --all-targets --locked -- -D warnings passed, and cargo test --workspace --locked passed.
-- GitHub Actions VS Code run [#52577102492](https://github.com/Rabbit-anon/rabbit/actions/runs/52577102492) succeeded. All five Node tests passed, and the workflow built an eight-file VSIX package.
-- The candidate's 18 Markdown files were scanned for relative local links; no broken local links were found.
-- No local Cargo run is claimed.
+- GitHub Actions VS Code run [#52577926637](https://github.com/Rabbit-anon/rabbit/actions/runs/52577926637) succeeded for the later package-metadata head c7def2cff5f4d115a2b8b6c3f00ab025d945c5de. All five Node tests passed, and the workflow built a seven-file VSIX package. vsce reports a missing-LICENSE warning because no license has been selected; the warning is not suppressed.
+- The implementation candidate's 18 Markdown files were scanned for relative local links; no broken local links were found. The abstract-state-analysis document was subsequently corrected, and its local links are included in the current recheck.
+- The later exact-head workspace run for c7def2cff5f4d115a2b8b6c3f00ab025d945c5de is still running; the earlier cf5e24d implementation head passed. No local Cargo run is claimed.
 
 The tests covering exact nested AST ranges, undefined-name spans, operand-specific type mismatch spans, and Unicode-aware UTF-16 positions all passed as part of the exact-head workspace run. The four previously stated prerequisites for starting LSP implementation are therefore met. The LSP implementation itself has not started.
 
@@ -262,6 +262,7 @@ The tests covering exact nested AST ranges, undefined-name spans, operand-specif
 
 - Independent review: GitHub still reports no submitted formal independent contributor review for PR #25 or this stack. Assistant-performed source inspection and passing CI are not a substitute.
 - Pre-1.0 API surface: the public AST/parser model now includes source-location structure. Downstream Rust code that constructs these public AST types directly may need source changes. This API surface needs review before any stable public crate release.
+- Licensing: no license has been selected. Do not distribute the repository or VSIX under an assumed MIT or other grant; the packager's missing-license warning remains visible until the project owner decides.
 - Dependency security: a committed lockfile makes resolution reproducible; it does not prove dependencies are vulnerability-free. No cargo audit or Dependabot advisory review is claimed.
 - Editor behavior: the extension's metadata, grammar, snippets, tests, and VSIX packaging pass. A manual VS Code Extension Host UI session has not been performed.
 - Semantic assurance: the abstract dataflow analyzer has no mechanized soundness proof. Tests validate modeled cases, not full language soundness or memory safety.
