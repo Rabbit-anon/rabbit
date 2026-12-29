@@ -542,6 +542,21 @@ mod tests {
     fn rejects_unexpected_character() { assert!(lex("sprout main() { @ }").is_err()); }
 
     #[test]
+    fn legacy_lexer_and_parser_errors_keep_their_original_public_shape() {
+        let tokens = lex("sprout").unwrap();
+        assert_eq!(tokens[0].offset, 0);
+        assert_eq!(tokens[0].kind, TokenKind::Sprout);
+
+        let error = lex("@").unwrap_err();
+        assert_eq!(error.offset, 0);
+        assert!(error.message.contains("unexpected character"));
+
+        let parse_error = parse("sprout main() { seed x: Int = 1 }").unwrap_err();
+        assert_eq!(parse_error.offset, 33);
+        assert!(parse_error.message.contains("expected ';'"));
+    }
+
+    #[test]
     fn token_spans_cover_multichar_operators_and_eof() {
         let tokens = lex_spanned("a == b..c").unwrap();
         assert_eq!(tokens[1].span, SourceSpan { start: 2, end: 4 });
