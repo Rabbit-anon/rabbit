@@ -302,6 +302,13 @@ impl TypedSemanticGraph {
         };
 
         for value in &self.values {
+            if value.defining_block == self.entry
+                && matches!(&value.kind, TypedValueKind::Phi { .. }) {
+                // The evaluator starts at entry without traversing a CFG edge.
+                // This IR has no synthetic initial predecessor, so an entry phi
+                // cannot select a well-defined initial input.
+                return Err(ValueGraphError::PhiInEntryBlock(value.id));
+            }
             if !dominance.is_reachable(value.defining_block)
                 && matches!(&value.kind, TypedValueKind::Phi { .. }) {
                 return Err(ValueGraphError::InvalidUnreachablePhi(value.id));
@@ -674,6 +681,7 @@ pub enum ValueGraphError {
     NonDominatingOperationInput { operation: SemanticNodeId, value: ValueId },
     InvalidControlFlow(DominanceError),
     InvalidUnreachablePhi(ValueId),
+    PhiInEntryBlock(ValueId),
     InvalidComparisonType(ValueId),
 }
 
@@ -2313,5 +2321,59 @@ mod tests {
     fn preserves_parser_errors() {
         let error = compile_and_check("sprout main() { seed x: Int = 1 }", &Policy::default()).unwrap_err();
         assert!(matches!(error, CompileCheckError::Compile(CompileError::Parse(_))));
+    }
+
+    #[test]
+    fn rejects_phi_in_entry_block_without_an_initial_predecessor() {
+        let graph = TypedSemanticGraph {
+            function_name: "entry-phi".into(),
+            source_text: String::new(),
+            entry: 0,
+            blocks: vec![
+                TypedBasicBlock {
+                    id: 0, operations: vec![], branch_condition: Some(ValueId(3)),
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Branch { then_target: 1, else_target: 2 },
+                },
+                TypedBasicBlock {
+                    id: 1, operations: vec![], branch_condition: None,
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Jump { target: 0 },
+                },
+                TypedBasicBlock {
+                    id: 2, operations: vec![], branch_condition: None,
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Jump { target: 0 },
+                },
+            ],
+            values: vec![
+                TypedValue {
+                    id: ValueId(0), ty: SemanticType::Int, defining_block: 1,
+                    position: BlockPosition::body(0), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Integer(10),
+                },
+                TypedValue {
+                    id: ValueId(1), ty: SemanticType::Int, defining_block: 2,
+                    position: BlockPosition::body(0), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Integer(20),
+                },
+                TypedValue {
+                    id: ValueId(2), ty: SemanticType::Int, defining_block: 0,
+                    position: BlockPosition::entry(0), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Phi {
+                        binding: None, incoming: vec![(1, ValueId(0)), (2, ValueId(1))],
+                    },
+                },
+                TypedValue {
+                    id: ValueId(3), ty: SemanticType::Bool, defining_block: 0,
+                    position: BlockPosition::body(0), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Boolean(true),
+                },
+            ],
+            statements: vec![],
+            bindings: vec![],
+            value_types: BTreeMap::new(),
+        };
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::PhiInEntryBlock(ValueId(2))));
     }
 }
