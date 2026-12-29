@@ -239,7 +239,7 @@ impl TypedSemanticGraph {
                 }
                 TypedValueKind::Compare { left, right, .. } => {
                     for operand in [*left, *right] {
-                        check_use(value.id, operand, value.defining_block, index)?;
+                        check_use(value.id, operand, value.defining_block, value.position)?;
                         if self.values[definitions[&operand]].ty != SemanticType::Int {
                             return Err(ValueGraphError::TypeMismatch { value: value.id, operand });
                         }
@@ -289,7 +289,7 @@ impl TypedSemanticGraph {
             let (block, position, value) = match statement {
                 TypedStatement::Binding { block, position, value, .. }
                 | TypedStatement::Assignment { block, position, value, .. }
-                | TypedStatement::Output { block, position, value } => (*block, *position, *value),
+                | TypedStatement::Output { block, position, value, .. } => (*block, *position, *value),
             };
             match (statement_source_derived(statement), statement_source_span(statement)) {
                 (true, None) => return Err(ValueGraphError::MissingStatementSourceSpan { block, position }),
