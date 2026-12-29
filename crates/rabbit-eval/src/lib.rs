@@ -1018,7 +1018,7 @@ mod tests {
             test_block(3, Terminator::Return),
         ], vec![
             test_value(0, 0, TypedValueKind::Integer(1)),
-            test_value(1, 1, TypedValueKind::Phi { binding: None, incoming: vec![(0, ValueId(0)), (2, ValueId(3))] }),
+            test_value(1, 1, TypedValueKind::Phi { binding: Some(BindingId(0)), incoming: vec![(0, ValueId(0)), (2, ValueId(3))] }),
             test_value(5, 1, TypedValueKind::Integer(0)),
             test_value(6, 1, TypedValueKind::Compare {
                 op: rabbit_semantics::compiler::CompareOp::Greater, left: ValueId(1), right: ValueId(5),
@@ -1039,6 +1039,19 @@ mod tests {
             name: "result".into(),
             binding: BindingId(0),
             value: ValueId(0),
+        });
+        // The loop-carried phi is the current SSA version of this mutable
+        // binding. Model the backedge update as an assignment so the validator
+        // can verify both incoming versions independently.
+        graph.bindings[0].mutability = BindingMutability::Mutable;
+        graph.statements.push(TypedStatement::Assignment {
+            block: 2,
+            position: rabbit_semantics::compiler::BlockPosition::body(2),
+            source_span: None,
+            source_derived: false,
+            name: "result".into(),
+            binding: BindingId(0),
+            value: ValueId(3),
         });
         // Keep the test graph faithful to the IR contract: Use precedes the
         // ReadBinding output and explicitly names its reaching SSA source.
