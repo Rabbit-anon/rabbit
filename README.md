@@ -23,7 +23,7 @@ Features are implemented only when source code and tests demonstrate them. A des
 
 ## RABBIT source files
 
-The official RABBIT source-file extension is `.rt`, for example `hello.rt`. The earlier `.rabbit` extension remains accepted for compatibility; new examples and projects should use `.rt`.
+The official RABBIT source-file extension is `.rt`, for example `hello.rt`. The earlier `.rabbit` extension remains accepted for compatibility; new examples and projects should use `.rt`. A preview Visual Studio Code language extension is available in [`editors/vscode`](editors/vscode/README.md), with syntax highlighting and basic editor configuration.
 
 ## Run the Genesis 0 reference evaluator
 

@@ -1,0 +1,34 @@
+{
+  "name": "rabbit-language-support",
+  "displayName": "RABBIT Language Support",
+  "description": "Syntax highlighting and editor configuration for RABBIT source files.",
+  "version": "0.1.0",
+  "publisher": "rabbit-anon",
+  "license": "MIT",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Programming Languages"],
+  "keywords": ["rabbit", "programming language", "syntax highlighting"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Rabbit-anon/rabbit.git",
+    "directory": "editors/vscode"
+  },
+  "contributes": {
+    "languages": [{
+      "id": "rabbit",
+      "aliases": ["RABBIT", "rabbit"],
+      "extensions": [".rt", ".rabbit"],
+      "configuration": "./language-configuration.json"
+    }],
+    "grammars": [{
+      "language": "rabbit",
+      "scopeName": "source.rabbit",
+      "path": "./syntaxes/rabbit.tmLanguage.json"
+    }],
+    "snippets": [{
+      "language": "rabbit",
+      "path": "./snippets/rabbit.json"
+    }]
+  },
+  "scripts": { "test": "node --test" }
+}

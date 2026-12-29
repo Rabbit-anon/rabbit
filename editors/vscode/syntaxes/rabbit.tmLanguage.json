@@ -1,0 +1,28 @@
+{
+  "scopeName": "source.rabbit",
+  "patterns": [
+    {
+      "name": "meta.function.rabbit",
+      "match": "\\b(sprout)(\\s+)([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": { "name": "keyword.declaration.function.rabbit" },
+        "3": { "name": "entity.name.function.rabbit" }
+      }
+    },
+    {
+      "name": "keyword.control.rabbit",
+      "match": "\\b(genesis|sprout|seed|echo|if|else|for|in|let|mut|while|loop|break|continue)\\b"
+    },
+    { "name": "storage.type.rabbit", "match": "\\b(Int|Bool)\\b" },
+    { "name": "constant.language.boolean.rabbit", "match": "\\b(true|false)\\b" },
+    { "name": "constant.numeric.integer.rabbit", "match": "\\b[0-9]+\\b" },
+    {
+      "name": "keyword.operator.rabbit",
+      "match": "==|!=|<=|>=|&&|\\|\\||\\.\\.|[=<>!+*/-]"
+    },
+    { "name": "punctuation.separator.rabbit", "match": "[;:,]" },
+    { "name": "punctuation.section.group.begin.rabbit", "match": "[({]" },
+    { "name": "punctuation.section.group.end.rabbit", "match": "[)}]" },
+    { "name": "variable.other.rabbit", "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b" }
+  ]
+}
