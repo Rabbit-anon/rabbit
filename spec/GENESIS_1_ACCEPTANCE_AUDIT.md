@@ -65,3 +65,153 @@ Genesis 1's planned language features are implemented across the current draft b
 **Do not label Genesis 1 stable yet.** The typed-IR position/source-location gap in section 3 is a blocking acceptance item. The fixed-point analyzer's soundness argument also remains supported by design and tests rather than a mechanized proof; track that as a research assurance limitation rather than claiming it is proven.
 
 The next step is a reviewable follow-up PR for typed-IR positions and source-span propagation. After that PR passes the complete source-to-evaluator and adversarial conformance suite, repeat this audit against its exact head.
+
+## 5. PR #25 follow-up: typed-IR integrity remediation
+
+This section is an additive follow-up to the historical PR #24 audit above. It does not erase or rewrite the original finding: at PR #24 head `ec501cfb489164b2625829f8f6c461dc16511433`, explicit per-block positions and source-span propagation were still missing.
+
+**Remediation candidate:** PR #25, branch `compiler/typed-ir-integrity-source-spans`, head `1070479801b7c2446689daf1398f597a264b7bb9`.
+
+### Remediation evidence
+
+- `TypedValue`, `TypedStatement`, and `TypedOperation` now carry explicit unified block-local positions.
+- Positions use separate Entry and Body phases. Values, statements, and operations share one uniqueness/density domain within each block.
+- The validator rejects duplicate/colliding positions, non-dense ordinals, invalid phases, same-block use-before-definition, invalid operation ownership, duplicate operation IDs, operation input/output arity and ordering errors, mismatched `Use` outputs, and orphaned/mismatched `Declare` operations.
+- Value, statement, and operation vector order is no longer used as the execution-order authority. Evaluator statements and semantic CFG instructions are scheduled by explicit positions.
+- Lexer tokens carry half-open byte spans. Program, statement, and expression AST nodes preserve spans. Parser errors retain exact token spans, including zero-width EOF spans and UTF-8-safe character ranges.
+- The typed graph retains its source text so span bounds and UTF-8 boundaries can be validated. Source-derived values, statements, operations, and CFG terminators carry source spans; synthetic entities are explicitly marked and do not receive fabricated spans.
+- Source spans reach compiler/type errors, semantic diagnostics, and relevant runtime diagnostics, including checked arithmetic failures and execution-budget exhaustion.
+- Malformed-IR tests cover duplicate and colliding positions, vector reordering, reordered definitions, use-before-definition, invalid operation ownership, operation input/output inconsistencies, missing spans, reversed/out-of-bounds spans, and invalid UTF-8 boundaries.
+- End-to-end tests cover source-to-evaluator behavior, Genesis 0 compatibility, Genesis 1 cross-feature behavior, and source-located diagnostics.
+
+### Exact-head CI evidence
+
+Two PR-triggered GitHub Actions runs succeeded for PR #25 head `1070479801b7c2446689daf1398f597a264b7bb9`:
+
+- [Run #52465475855](https://github.com/Rabbit-anon/rabbit/actions/runs/52465475855)
+- [Run #52465485585](https://github.com/Rabbit-anon/rabbit/actions/runs/52465485585)
+
+Both runs checked out merge ref `96eff8b`, which combines the PR #25 head above with its PR #24 base `e66cd1711f0d834bb3519eba69d39d0b64e018a7`. Both ran `cargo test --workspace` and completed successfully:
+
+| Suite | Passed | Failed |
+|---|---:|---:|
+| Evaluator and conformance | 55 | 0 |
+| Semantic/compiler/typed-IR | 90 | 0 |
+| Parser/syntax | 27 | 0 |
+| **Total** | **172** | **0** |
+
+### Follow-up assessment
+
+The specific typed-IR position and source-location blockers identified in section 3 are implemented and pass the malformed-IR and source-to-evaluator tests on this PR #25 candidate. This closes the implementation gap for this milestone; it does not retroactively change the historical PR #24 audit result.
+
+**Genesis 1 is still not declared stable.** PR #25 remains draft, open, and unmerged. The remediation is pending independent review and explicit acceptance. No merge or deployment has occurred.
+
+The fixed-point analyzer still lacks a mechanized semantic-soundness proof; tests are evidence, not proof. Resource destruction/cleanup remains deferred by the language contract. Native code generation, production runtime, standard library, package manager, and self-hosting remain outside Genesis 1 acceptance and are separate roadmap milestones.
+
+
+## 6. PR #25 review follow-up: binding-version integrity and runtime operand spans
+
+This section records the remediation of two additional findings raised during review of PR #25. It supplements, and does not replace, the original PR #24 audit or the typed-IR remediation evidence in section 5.
+
+### Review findings addressed
+
+- **P1 — Use/SSA consistency:** Instruction::Use now carries the exact source SSA value as its single operation input. Its output must be a matching ReadBinding for the same name and BindingId. The validator checks that the source is defined before the operation and is the binding version reaching that exact position. Mutable-binding merge phis carry their associated BindingId, and each incoming edge is checked against the binding version reaching the predecessor; only a ReadBinding alias of that exact version is accepted.
+- **Adversarial regressions:** rejects_use_when_its_source_is_defined_after_the_operation rejects a read whose source is defined after the Use; rejects_use_of_a_stale_ssa_version_after_assignment rejects a read that points to the pre-assignment value after a newer assignment; rejects_binding_phi_with_stale_predecessor_version rejects a merge phi whose predecessor input is not that binding's current SSA version.
+- **P2 — right-operand runtime spans:** arithmetic and comparison right-operand type failures now use the expression's source span, matching the existing left-operand diagnostic behavior.
+- **Diagnostic regressions:** malformed typed-graph tests exercise the evaluator's arithmetic and comparison right-operand failure paths directly and assert that each diagnostic retains the expression span.
+
+### Exact-head workspace CI
+
+The implementation checkpoint for this addendum is PR #25 head ba82da0bc87d459ca39c121d8537dfc9c22b0110. GitHub Actions [run #52474668296](https://github.com/Rabbit-anon/rabbit/actions/runs/52474668296) succeeded for that exact head. The workflow checked out merge ref 2b2c24b, combining the PR head with PR #24 base e66cd1711f0d834bb3519eba69d39d0b64e018a7, and ran cargo test --workspace.
+
+| Suite | Passed | Failed |
+|---|---:|---:|
+| Evaluator and conformance | 57 | 0 |
+| Semantic/compiler/typed-IR | 93 | 0 |
+| Parser/syntax | 27 | 0 |
+| **Total** | **177** | **0** |
+
+The passing run includes all three Use/SSA adversarial tests (including predecessor-edge phi validation) and both right-operand source-span tests. No local Rust/Cargo run is claimed.
+
+### Acceptance status remains unchanged
+
+**Genesis 1 is still not declared stable.** PR #25 remains draft, open, and unmerged pending review by someone other than the PR author and explicit acceptance. The fixed-point analyzer still lacks a mechanized semantic-soundness proof; resource destruction/cleanup remains deferred. No merge or deployment has occurred.
+
+
+## 7. PR #25 follow-up: exact-head validation after Finding 1 remediation
+
+**Current PR #25 head:** `c646455899ab4dba480558fccab5aef2275a84ce`.
+
+### Finding 1 remediation and regression evidence
+
+The earlier Finding 1 was that a `ReadBinding` could omit its matching `Instruction::Use`, bypassing the current-SSA-version check. The validator now requires every `ReadBinding` output to have exactly one matching `Use` operation, verifies the operation input equals the read's source, and independently validates the current binding version at the operation position. Binding-associated phi nodes carry a `BindingId`; their incoming versions are checked on predecessor edges.
+
+Adversarial tests now reject:
+
+- a stale `ReadBinding` with no corresponding `Use` operation;
+- duplicate `Use` operations for one `ReadBinding`;
+- a `Use` whose source is defined after the operation;
+- a stale SSA source after an intervening assignment;
+- a binding-associated phi with a stale predecessor-edge input.
+
+The loop-carried-phi evaluator fixture was corrected to model a mutable binding declaration and backedge assignment, with the phi associated with that binding. The validator was not relaxed to make the fixture pass.
+
+### Exact-head CI evidence
+
+GitHub Actions [run #52525390641](https://github.com/Rabbit-anon/rabbit/actions/runs/52525390641) succeeded for PR #25 head `c646455899ab4dba480558fccab5aef2275a84ce`. The workflow checked out merge commit `9e59af789fda85753a3fa0a26f096486714f79e5`, combining that PR head with PR #24 base `e66cd1711f0d834bb3519eba69d39d0b64e018a7`, and ran the complete `cargo test --workspace` workflow.
+
+| Suite | Passed | Failed |
+|---|---:|---:|
+| Evaluator and conformance | 57 | 0 |
+| Semantic/compiler/typed-IR | 95 | 0 |
+| Parser/syntax | 27 | 0 |
+| **Total** | **179** | **0** |
+
+This exact-head run includes the new orphaned-read and duplicate-Use regressions, the stale-version tests, the loop-carried-phi evaluator fixture, and the Genesis 0/Genesis 1 conformance suites. No local Cargo run is claimed.
+
+### Repeat static review
+
+The complete PR #25 changed-file set and patch were re-inspected, including the typed-IR validator, evaluator, lexer/parser span propagation, acceptance audit, and typed-IR contract. The Finding 1 invariant is present in both directions: every read must have one Use, and each Use must point to its matching ReadBinding and current binding version. No additional P1/P2 defect was identified in this repeat static review.
+
+This is an assistant-performed static review, not an independent GitHub contributor approval. Formal review by someone other than the PR author is still outstanding.
+
+### Acceptance status remains unchanged
+
+**Genesis 1 is not declared stable or accepted.** PR #25 remains draft, open, and unmerged. The fixed-point analyzer still lacks a mechanized semantic-soundness proof; tests are evidence, not proof. Resource destruction/cleanup remains deferred. No merge or deployment has occurred.
+
+
+## 8. Current final-gate status (2026-12-29)
+
+This section supersedes earlier checkpoint SHAs and review-status snapshots above. Sections 1–7 are retained as historical audit evidence; their older candidate heads and CI counts are not the current branch state.
+
+**Current PR:** [#25](https://github.com/Rabbit-anon/rabbit/pull/25)  
+**Current branch:** `compiler/typed-ir-integrity-source-spans`  
+**Current implementation head:** `c646455899ab4dba480558fccab5aef2275a84ce`  
+**Current audit-document head before this addendum:** `ac77dc4753edbcb6192e5d38f5c756bb45ec3c5c`
+
+### Verified implementation and test evidence
+
+- Finding 1 is remediated: every `ReadBinding` requires exactly one matching `Use`; the source identity and current reaching SSA version are validated independently of whether a Use is present in malformed input.
+- Adversarial coverage includes omitted Use, duplicate Use, stale SSA after assignment, stale predecessor-edge phi input, and invalid source ordering.
+- The evaluator loop-carried-phi fixture models its mutable binding and backedge assignment; the validator was not weakened to accommodate the fixture.
+- Exact implementation-head run [#52525390641](https://github.com/Rabbit-anon/rabbit/actions/runs/52525390641) passed the complete `cargo test --workspace` suite: evaluator/conformance 57, semantic/compiler/typed-IR 95, parser/syntax 27; **179 passed, 0 failed**.
+- The documentation-only current-head run [#52527227390](https://github.com/Rabbit-anon/rabbit/actions/runs/52527227390) also passed `cargo test --workspace` with **179 passed, 0 failed**. It tested PR head `ac77dc4753edbcb6192e5d38f5c756bb45ec3c5c` combined with base `e66cd1711f0d834bb3519eba69d39d0b64e018a7`.
+- Repeat assistant static review found no additional P1/P2 defect. This is not an independent contributor review.
+
+### Independent review and acceptance gate
+
+At this audit refresh, GitHub reports **zero submitted PR reviews and zero inline review threads** for PR #25. No reviewer has been requested. The PR author is `Rabbit-anon`; a review submitted by that same account cannot satisfy the independent-review requirement.
+
+The remaining acceptance actions are:
+1. A reviewer other than the PR author examines the current PR head and submits a formal GitHub review.
+2. Any findings are triaged and fixed; the full workspace suite is rerun against the resulting exact head, followed by another review.
+3. The audit is refreshed with the independent review outcome and exact-head CI evidence.
+4. The project owner explicitly accepts Genesis 1.
+
+### Final decision
+
+**Audit implementation evidence: COMPLETE FOR THE CURRENT CANDIDATE. Genesis 1 acceptance: BLOCKED.**
+
+The candidate is not accepted and must not be described as stable. The outstanding independent review and explicit owner acceptance are hard gates, not paperwork that can be replaced by assistant self-review or passing CI.
+
+The fixed-point analyzer still lacks a mechanized semantic-soundness proof; tests are evidence, not proof. Resource destruction/cleanup remains deferred by contract. Native code generation, production runtime, standard library, package manager, and self-hosting remain outside Genesis 1 acceptance. PR #25 remains open and draft; no merge or deployment has occurred; `main` remains untouched.
