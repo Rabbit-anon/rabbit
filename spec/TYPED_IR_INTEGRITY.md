@@ -26,11 +26,14 @@ Positions are local to a block. A position in one block is never compared numeri
 
 ### 2.2 Required metadata
 
-Every typed entity must carry:
+Every executable typed entity must carry:
 
-- **Typed value:** owning block (already present), explicit `BlockPosition`, and source span when source-derived.
-- **Typed statement:** owning block, explicit `BlockPosition`, and source span.
-- **Typed operation:** owning block, explicit `BlockPosition`, and source span when source-derived.
+- **Typed value:** owning block (already present), explicit `BlockPosition`, source span, and an explicit source-derived/synthetic marker.
+- **Typed statement:** owning block, explicit `BlockPosition`, source span, and source-derived/synthetic marker.
+- **Typed operation:** owning block, explicit `BlockPosition`, source span, and source-derived/synthetic marker.
+- **Typed CFG terminator:** source span and source-derived/synthetic marker so `if`, loop, `break`, and `continue` control transfers retain their originating syntax.
+
+The graph retains the original source text (or an equivalent immutable source-map owner) so the validator can verify both byte bounds and UTF-8 character boundaries. Synthetic values, operations, and terminators must have no fabricated source span and must be explicitly marked synthetic.
 
 A typed operation's block must agree with the containing `TypedBasicBlock`. The containing vector's order is not authoritative; the explicit position is authoritative. The evaluator must execute statements in validated position order, not incidental vector insertion order.
 
@@ -92,7 +95,7 @@ Tokens preserve start and end byte offsets. Parse errors preserve a span (or a z
 
 Preserve the originating span through:
 
-`source -> tokens -> AST -> typed values/statements/operations -> compiler and semantic diagnostics`
+`source -> tokens -> AST -> typed values/statements/operations/CFG terminators -> compiler, semantic, and runtime diagnostics`
 
 Generated IR entities that have no direct source construct (for example, compiler-generated phi nodes and synthetic control-flow operations) must be marked as synthetic rather than assigned a fabricated source range. When a diagnostic concerns a generated entity, use the closest originating source span only when that relationship is explicitly retained; otherwise report no source span and identify the synthetic entity.
 
