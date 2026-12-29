@@ -55,7 +55,7 @@ Let F_i# be the abstract transfer for instruction i. The implemented transfers a
 - Borrow(x,b,k): requires x available and no conflicting borrow; adds a definitely active borrow.
 - EndBorrow(b): requires b definitely active; a possibly active borrow cannot be ended unconditionally.
 - EnterRegion/ExitRegion: enforce unique active region names and stack nesting; exiting with a live borrow is rejected.
-- CopyOut: permits only a region-bound Copy value and creates a non-region-bound copy.
+- CopyOut: permits only a region-bound Copy value, rejects an active exclusive borrow, and creates a non-region-bound copy.
 - Perform: requires the effect declared, mapped to the requested capability, and granted by policy.
 
 A transfer is sound when every concrete state represented by its input either satisfies the instruction's preconditions and maps to a concrete state represented by its output, or is rejected. The current tests check selected instances and finite-domain laws; they are not a mechanized proof of every transfer.
@@ -70,13 +70,21 @@ All CFG edges are considered feasible. The analysis does not use branch predicat
 
 ## 5. Compiler-owned SSA value graph
 
-The compiler IR assigns a unique ValueId to every typed value definition. Integer constants, binding reads, and binary operations are explicit value definitions. Phi is an explicit merge node carrying (predecessor block, incoming ValueId) pairs. Typed statements refer to values by ID, and typed semantic operations retain input/output value references alongside the checker instruction.
+The compiler IR assigns a unique ValueId to every typed value definition. Integer and Boolean constants, binding reads, arithmetic/comparison/logical expressions, and phi values are explicit definitions. Phi is an explicit merge node carrying predecessor-block and incoming-ValueId pairs associated with the source binding where applicable. Typed statements refer to values by ID, and typed semantic operations retain their input/output references alongside the checker instruction.
 
-Each compiled Genesis function is now wrapped in an explicit lexical scope. Scope entry/exit are semantic IR instructions, not new source syntax. Scope exit removes local bindings, rejects borrows and regions that cross the scope boundary, and conservatively rejects live Resource values until runtime cleanup exists. A loop-body scope can therefore reset local names on each back-edge. The current Genesis source grammar lowers to one block and therefore emits no phi nodes. Explicit phi values are tested with multi-block typed graphs. The validator checks unique IDs, existing blocks, typed operands, direct predecessor membership, exactly one phi input per predecessor, and that each phi input is defined in its stated predecessor. Ordinary same-block operands must be defined earlier. Full dominance-frontier construction, cross-block dominance, and source-to-SSA lowering remain unimplemented; this is an initial SSA value graph, not a complete optimizer-grade SSA implementation.
+The implemented Genesis source subset is versioned: Genesis 0 remains the default integer profile; an explicit Genesis 1 header enables Boolean expressions/output, mutable bindings and assignment, if/else, bounded for-ranges, while, unconditional loop, break, and continue. The parser lowers these constructs into a multi-block CFG. The compiler creates SSA versions for mutable bindings and predecessor-indexed phi nodes at control-flow joins and loop headers.
+
+Each compiled Genesis function is wrapped in an explicit lexical scope. Scope entry/exit are semantic IR instructions, not new source syntax. Scope exit removes local bindings, rejects borrows and regions that cross the scope boundary, and conservatively rejects live Resource values until deterministic runtime cleanup exists. Loop-body scopes allow per-iteration locals to be redeclared on a back-edge.
+
+The typed-graph validator checks unique IDs, existing blocks, typed operands, source-span validity, unified block-local entity positions, definition-before-use, ordinary cross-block dominance, predecessor-edge phi completeness and binding-version consistency, and CFG terminator/branch-condition invariants. The evaluator uses the same typed graph and actual predecessor edges to select phi operands. The evaluator resolves all selected inputs against the predecessor's unchanged runtime state and installs the resulting phi values simultaneously on successor entry, including mutually dependent loop-carried phis.
+
+This is a source-to-SSA implementation for the narrow Genesis 0/1 subset, not a general optimizer-grade SSA framework. Parameters, multiple functions, user-defined types, generic types, source-level ownership/borrow/region/effect/capability constructs, and native code generation remain outside the current language implementation.
 
 ## 6. Evaluator integration
 
-The reference evaluator consumes the compiler-owned typed graph and follows SSA value references (including binding-read aliases). It no longer maintains a second parser/type-checker implementation. The semantic pipeline is parse → typed value graph → semantic CFG check → evaluate typed statements. Evaluation supports the existing Genesis integer subset; a phi node is rejected at runtime until source control flow and CFG execution are implemented.
+The reference evaluator consumes the compiler-owned typed graph and follows SSA value references, including binding-read aliases and predecessor-selected phi inputs. It no longer maintains a second parser/type-checker implementation. The canonical pipeline is parse → source-located AST → typed SSA graph → CFG/phi/position validation → fixed-point semantic analysis → evaluator.
+
+The evaluator executes the selected branch/loop edges, re-evaluates block-local SSA definitions on each block visit, and installs phi results simultaneously from the actual incoming predecessor. Execution has a configurable block-step budget (the default is 1,000,000) so a non-terminating program produces a controlled diagnostic rather than running indefinitely. Genesis 0 remains compatible as the default profile; Genesis 1 adds the documented Boolean, mutation, and control-flow subset. This does not imply support for functions with parameters, multiple functions, strings, modules, ownership source syntax, or the broader language roadmap.
 
 ## 7. Verification obligations and tests
 
@@ -86,6 +94,6 @@ The test suite must cover:
 - monotonicity of transfer behavior for each supported instruction;
 - positive and negative examples at branches, loop back-edges, moves, borrows, and region exits;
 - malformed SSA IDs, missing operands, type mismatches, and invalid phi inputs;
-- evaluator output and diagnostics against the versioned Genesis 0 conformance fixture.
+- evaluator output and diagnostics against the versioned Genesis 0 and Genesis 1 conformance fixtures.
 
-The finite-domain tests are exhaustive for the modeled scalar lattices. Scope tests cover loop-local redeclaration, out-of-scope access, borrow escape, region escape, resource abandonment, and mismatched scope joins. CFG tests are selected regression cases, not exhaustive over all graphs. No formal theorem prover, refinement proof, native backend, or runtime memory-safety proof is claimed.
+The finite-domain tests are exhaustive for the modeled scalar lattices. Scope tests cover loop-local redeclaration, out-of-scope access, borrow escape, region escape, resource abandonment, and mismatched scope joins. CFG tests cover selected branch and loop joins, fixed-point convergence, back-edge ownership changes, phi invariants, and evaluator execution; they are not exhaustive over all possible graphs. No formal theorem prover, refinement proof, native backend, or runtime memory-safety proof is claimed.
