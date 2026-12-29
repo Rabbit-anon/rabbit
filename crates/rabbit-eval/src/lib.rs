@@ -205,7 +205,7 @@ fn prepare_phi_edge(
     let selected_inputs: Vec<(ValueId, ValueId)> = graph.values.iter()
         .filter(|value| value.defining_block == target)
         .filter_map(|value| match &value.kind {
-            TypedValueKind::Phi { incoming } => Some((value.id, incoming.iter()
+            TypedValueKind::Phi { incoming, .. } => Some((value.id, incoming.iter()
                 .find(|(from, _)| *from == predecessor)
                 .map(|(_, input)| *input))),
             _ => None,
@@ -246,7 +246,7 @@ fn evaluate_value(
                 return Err(Diagnostic::runtime_error_at("InvalidOperandType", "arithmetic operands must be Int", value.source_span));
             };
             let RuntimeValue::Int(rhs) = evaluate_value(*right, graph, cache, predecessors)? else {
-                return Err(Diagnostic::runtime_error("InvalidOperandType", "arithmetic operands must be Int"));
+                return Err(Diagnostic::runtime_error_at("InvalidOperandType", "arithmetic operands must be Int", value.source_span));
             };
             let result = match op {
                 rabbit_semantics::compiler::BinaryOp::Add => lhs.checked_add(rhs),
@@ -269,7 +269,7 @@ fn evaluate_value(
                 return Err(Diagnostic::runtime_error_at("InvalidOperandType", "comparison operands must be Int", value.source_span));
             };
             let RuntimeValue::Int(rhs) = evaluate_value(*right, graph, cache, predecessors)? else {
-                return Err(Diagnostic::runtime_error("InvalidOperandType", "comparison operands must be Int"));
+                return Err(Diagnostic::runtime_error_at("InvalidOperandType", "comparison operands must be Int", value.source_span));
             };
             let result = match op {
                 rabbit_semantics::compiler::CompareOp::Equal => lhs == rhs,
@@ -281,7 +281,7 @@ fn evaluate_value(
             };
             RuntimeValue::Bool(result)
         }
-        TypedValueKind::Phi { incoming } => {
+        TypedValueKind::Phi { incoming, .. } => {
             let predecessor = predecessors.get(&value.defining_block).copied().ok_or_else(|| {
                 Diagnostic::runtime_error(
                     "MissingPhiPredecessor",
@@ -829,6 +829,38 @@ mod tests {
     }
 
     #[test]
+    fn malformed_arithmetic_right_operand_diagnostic_retains_expression_span() {
+        let mut graph = rabbit_semantics::compiler::compile_and_check(
+            "genesis 1; sprout main() { echo(1 + 2); }", &rabbit_semantics::Policy::default(),
+        ).unwrap();
+        let (right, expression_span) = graph.values.iter().find_map(|value| match &value.kind {
+            TypedValueKind::Binary { right, .. } => Some((*right, value.source_span)), _ => None,
+        }).unwrap();
+        let right_value = graph.values.iter_mut().find(|value| value.id == right).unwrap();
+        right_value.ty = SemanticType::Bool;
+        right_value.kind = TypedValueKind::Boolean(true);
+        let diagnostic = evaluate_graph(&graph).unwrap_err();
+        assert_eq!(diagnostic.code, "InvalidOperandType");
+        assert_eq!(diagnostic.source_span, expression_span);
+    }
+
+    #[test]
+    fn malformed_comparison_right_operand_diagnostic_retains_expression_span() {
+        let mut graph = rabbit_semantics::compiler::compile_and_check(
+            "genesis 1; sprout main() { echo(1 < 2); }", &rabbit_semantics::Policy::default(),
+        ).unwrap();
+        let (right, expression_span) = graph.values.iter().find_map(|value| match &value.kind {
+            TypedValueKind::Compare { right, .. } => Some((*right, value.source_span)), _ => None,
+        }).unwrap();
+        let right_value = graph.values.iter_mut().find(|value| value.id == right).unwrap();
+        right_value.ty = SemanticType::Bool;
+        right_value.kind = TypedValueKind::Boolean(true);
+        let diagnostic = evaluate_graph(&graph).unwrap_err();
+        assert_eq!(diagnostic.code, "InvalidOperandType");
+        assert_eq!(diagnostic.source_span, expression_span);
+    }
+
+    #[test]
     fn parser_diagnostics_retain_unicode_safe_spans() {
         let source = "sprout main() { echo(1); é }";
         let diagnostic = run(source).unwrap_err();
@@ -922,7 +954,7 @@ mod tests {
             test_value(3, 2, TypedValueKind::Binary {
                 op: rabbit_semantics::compiler::BinaryOp::Divide, left: ValueId(1), right: ValueId(2),
             }),
-            test_value(4, 3, TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(3))] }),
+            test_value(4, 3, TypedValueKind::Phi { binding: None, incoming: vec![(1, ValueId(0)), (2, ValueId(3))] }),
         ], vec![
             TypedStatement::Output { block: 1, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(0) },
             TypedStatement::Output { block: 2, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(3) },
@@ -983,7 +1015,7 @@ mod tests {
             test_block(3, Terminator::Return),
         ], vec![
             test_value(0, 0, TypedValueKind::Integer(1)),
-            test_value(1, 1, TypedValueKind::Phi { incoming: vec![(0, ValueId(0)), (2, ValueId(3))] }),
+            test_value(1, 1, TypedValueKind::Phi { binding: None, incoming: vec![(0, ValueId(0)), (2, ValueId(3))] }),
             test_value(5, 1, TypedValueKind::Integer(0)),
             test_value(6, 1, TypedValueKind::Compare {
                 op: rabbit_semantics::compiler::CompareOp::Greater, left: ValueId(1), right: ValueId(5),
