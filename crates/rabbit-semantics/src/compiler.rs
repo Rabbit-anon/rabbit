@@ -567,8 +567,10 @@ impl Compiler {
             Instruction::Use { .. } => self.current_expression_span,
             _ => None,
         };
+        let source_derived = matches!(&operation, Instruction::Declare { .. })
+            || matches!(&operation, Instruction::Use { .. }) && self.current_expression_span.is_some();
         block.operations.push(TypedOperation {
-            id, block: block_id, position, source_span, source_derived: source_span.is_some(),
+            id, block: block_id, position, source_span, source_derived,
             operation, input_values: inputs, output_value: output,
         });
     }
