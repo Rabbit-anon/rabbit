@@ -473,6 +473,29 @@ impl TypedSemanticGraph {
                 (_, None) => {}
             }
         }
+        // Every ReadBinding must be represented by exactly one Use operation.
+        // Checking only Use -> ReadBinding permits a malformed graph to omit the
+        // operation and thereby bypass current-SSA-version validation.
+        let mut read_use_counts = BTreeMap::<ValueId, usize>::new();
+        for block in &self.blocks {
+            for operation in &block.operations {
+                if matches!(&operation.operation, Instruction::Use { .. }) {
+                    if let Some(output) = operation.output_value {
+                        *read_use_counts.entry(output).or_default() += 1;
+                    }
+                }
+            }
+        }
+        for value in &self.values {
+            if matches!(&value.kind, TypedValueKind::ReadBinding { .. }) {
+                match read_use_counts.get(&value.id).copied().unwrap_or(0) {
+                    0 => return Err(ValueGraphError::ReadBindingWithoutUse(value.id)),
+                    1 => {}
+                    _ => return Err(ValueGraphError::DuplicateReadBindingUse(value.id)),
+                }
+            }
+        }
+
         let mut operation_ids = BTreeSet::new();
         for block in &self.blocks {
             for operation in &block.operations {
@@ -622,6 +645,8 @@ pub enum ValueGraphError {
     OperationInputNotAvailable { operation: SemanticNodeId, value: ValueId },
     OperationOutputNotAfterOperation { operation: SemanticNodeId, value: ValueId },
     OperationUseSourceMismatch { operation: SemanticNodeId, binding: BindingId, expected: ValueId, actual: ValueId },
+    ReadBindingWithoutUse(ValueId),
+    DuplicateReadBindingUse(ValueId),
     PhiBindingInputMismatch { phi: ValueId, binding: BindingId, predecessor: u32, expected: Option<ValueId>, actual: ValueId },
     DuplicateBinding(BindingId),
     UnknownBinding(BindingId),
@@ -2021,6 +2046,60 @@ mod tests {
         assert_eq!(graph.validate_values(), Err(ValueGraphError::OperationUseSourceMismatch {
             operation: SemanticNodeId(31), binding: BindingId(0), expected: ValueId(1), actual: ValueId(0),
         }));
+    }
+
+    #[test]
+    fn rejects_read_binding_without_use_operation_even_when_binding_version_is_stale() {
+        let mut graph = TypedSemanticGraph {
+            function_name: "orphan-stale-read".into(), source_text: String::new(), entry: 0,
+            blocks: vec![TypedBasicBlock { id: 0, operations: vec![], branch_condition: None,
+                terminator_source_span: None, terminator_source_derived: false, terminator: Terminator::Return }],
+            values: vec![
+                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
+                    position: BlockPosition::body(0), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Integer(3) },
+                TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 0,
+                    position: BlockPosition::body(2), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Integer(4) },
+                TypedValue { id: ValueId(2), ty: SemanticType::Int, defining_block: 0,
+                    position: BlockPosition::body(5), source_span: None, source_derived: false,
+                    kind: TypedValueKind::ReadBinding { name: "x".into(), binding: BindingId(0), source: ValueId(0) } },
+            ],
+            statements: vec![
+                TypedStatement::Binding { block: 0, position: BlockPosition::body(1), source_span: None,
+                    source_derived: false, name: "x".into(), binding: BindingId(0), value: ValueId(0) },
+                TypedStatement::Assignment { block: 0, position: BlockPosition::body(3), source_span: None,
+                    source_derived: false, name: "x".into(), binding: BindingId(0), value: ValueId(1) },
+                TypedStatement::Output { block: 0, position: BlockPosition::body(6), source_span: None,
+                    source_derived: false, value: ValueId(2) },
+            ],
+            bindings: vec![TypedBinding { id: BindingId(0), name: "x".into(), ty: SemanticType::Int,
+                mutability: BindingMutability::Mutable }],
+            value_types: BTreeMap::new(),
+        };
+        // Deliberately omit the Use operation that would normally validate
+        // ReadBinding(source=ValueId(0)) against the post-assignment version.
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::ReadBindingWithoutUse(ValueId(2))));
+    }
+
+    #[test]
+    fn rejects_duplicate_use_operations_for_one_read_binding() {
+        let mut graph = simple_positioned_graph();
+        // The existing helper graph has no ReadBinding, so derive a valid one
+        // from source and duplicate its corresponding Use operation.
+        graph = compile_source("sprout main() { seed x: Int = 1; echo(x); }").unwrap();
+        let read_id = graph.values.iter().find_map(|value| {
+            matches!(&value.kind, TypedValueKind::ReadBinding { .. }).then_some(value.id)
+        }).expect("compiled name read exists");
+        let block = graph.blocks.iter_mut().find(|block| {
+            block.operations.iter().any(|operation| operation.output_value == Some(read_id))
+        }).expect("read operation block exists");
+        let mut duplicate = block.operations.iter().find(|operation| operation.output_value == Some(read_id))
+            .expect("read operation exists").clone();
+        duplicate.id = SemanticNodeId(999);
+        duplicate.position = BlockPosition::body(99);
+        block.operations.push(duplicate);
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::DuplicateReadBindingUse(read_id)));
     }
 
     #[test]
