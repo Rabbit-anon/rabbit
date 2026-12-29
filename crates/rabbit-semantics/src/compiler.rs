@@ -201,7 +201,7 @@ impl TypedSemanticGraph {
             Ok(())
         };
 
-        for (index, value) in self.values.iter().enumerate() {
+        for value in &self.values {
             if !dominance.is_reachable(value.defining_block)
                 && matches!(&value.kind, TypedValueKind::Phi { .. }) {
                 return Err(ValueGraphError::InvalidUnreachablePhi(value.id));
@@ -491,6 +491,7 @@ pub enum CompileError {
     ContinueOutsideLoop,
     UnreachableStatement,
     AtSpan { span: SourceSpan, error: Box<CompileError> },
+}
 
 #[derive(Debug, Clone)]
 struct LoopContext {
