@@ -151,10 +151,12 @@ impl SpanMapper {
             Statement::If { condition, then_body: body, else_body: otherwise } => {
                 self.take_if(|kind| matches!(kind, TokenKind::If), "expected if keyword")?;
                 expressions.push(self.expression(condition)?);
-                (then_body, _) = self.block(body)?;
+                let (mapped, _) = self.block(body)?;
+                then_body = mapped;
                 if !otherwise.is_empty() || matches!(self.token().kind, TokenKind::Else) {
                     self.take_if(|kind| matches!(kind, TokenKind::Else), "expected else keyword")?;
-                    (else_body, _) = self.block(otherwise)?;
+                    let (mapped, _) = self.block(otherwise)?;
+                    else_body = mapped;
                 }
             }
             Statement::ForRange { start: from, end: to, body, .. } => {
@@ -164,7 +166,8 @@ impl SpanMapper {
                 expressions.push(self.expression(from)?);
                 self.take_if(|kind| matches!(kind, TokenKind::DotDot), "expected range separator")?;
                 expressions.push(self.expression(to)?);
-                (then_body, _) = self.block(body)?;
+                let (mapped, _) = self.block(body)?;
+                then_body = mapped;
             }
             Statement::While { condition, body } => {
                 self.take_if(|kind| matches!(kind, TokenKind::While), "expected while keyword")?;
