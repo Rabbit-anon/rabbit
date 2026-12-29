@@ -745,6 +745,16 @@ mod tests {
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["30"]);
     }
 
+    #[test]
+    fn statement_vector_order_does_not_change_position_order_execution() {
+        let mut graph = rabbit_semantics::compiler::compile_and_check(
+            "sprout main() { echo(1); echo(2); }",
+            &rabbit_semantics::Policy::default(),
+        ).unwrap();
+        graph.statements.reverse();
+        assert_eq!(evaluate_graph(&graph).unwrap(), vec!["1", "2"]);
+    }
+
     fn test_value(id: u32, block: u32, kind: TypedValueKind) -> rabbit_semantics::compiler::TypedValue {
         rabbit_semantics::compiler::TypedValue {
             id: ValueId(id),
