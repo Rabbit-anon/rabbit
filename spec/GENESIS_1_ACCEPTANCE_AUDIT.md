@@ -223,7 +223,7 @@ This section records the current integrated candidate after a repository-wide re
 
 ### Candidate and branch topology
 
-The source-location and semantic implementation was validated at cf5e24d9b5c6bd5c55cae3eb4541102dbd2fadca. The later documentation/package-metadata head c7def2cff5f4d115a2b8b6c3f00ab025d945c5de also removes an unapproved license choice; its latest workspace run is in progress.
+The source-location and semantic implementation was validated at cf5e24d9b5c6bd5c55cae3eb4541102dbd2fadca. The documentation/package-metadata head c7def2cff5f4d115a2b8b6c3f00ab025d945c5de removed an unapproved license choice. The later audit-document head cfcfc4f97dae3b21c32a7935972f02303c627482 passed exact-head workspace and editor CI.
 
 The review confirmed this stacked dependency order:
 
@@ -252,9 +252,9 @@ PRs #25–#29 are still open, draft, and unmerged. main has not been changed. No
 For the implementation candidate cf5e24d9b5c6bd5c55cae3eb4541102dbd2fadca:
 
 - GitHub Actions workspace run [#52577102445](https://github.com/Rabbit-anon/rabbit/actions/runs/52577102445) succeeded. Strict cargo clippy --workspace --all-targets --locked -- -D warnings passed, and cargo test --workspace --locked passed.
-- GitHub Actions VS Code run [#52577926637](https://github.com/Rabbit-anon/rabbit/actions/runs/52577926637) succeeded for the later package-metadata head c7def2cff5f4d115a2b8b6c3f00ab025d945c5de. All five Node tests passed, and the workflow built a seven-file VSIX package. vsce reports a missing-LICENSE warning because no license has been selected; the warning is not suppressed.
+- GitHub Actions VS Code run [#52577926637](https://github.com/Rabbit-anon/rabbit/actions/runs/52577926637) succeeded for the package-metadata head c7def2cff5f4d115a2b8b6c3f00ab025d945c5de. All five Node tests passed, and the workflow built a seven-file VSIX package. The latest audit head was also checked by [run #52578168376](https://github.com/Rabbit-anon/rabbit/actions/runs/52578168376), which passed the same tests and package step. vsce reports a missing-LICENSE warning because no license has been selected; the warning is not suppressed.
 - The implementation candidate's 18 Markdown files were scanned for relative local links; no broken local links were found. The abstract-state-analysis document was subsequently corrected, and its local links are included in the current recheck.
-- The later exact-head workspace run for c7def2cff5f4d115a2b8b6c3f00ab025d945c5de is still running; the earlier cf5e24d implementation head passed. No local Cargo run is claimed.
+- The package-metadata head c7def2cff5f4d115a2b8b6c3f00ab025d945c5de passed workspace run [#52577926511](https://github.com/Rabbit-anon/rabbit/actions/runs/52577926511). The later audit-document head cfcfc4f97dae3b21c32a7935972f02303c627482 passed exact-head workspace runs [#52578158732](https://github.com/Rabbit-anon/rabbit/actions/runs/52578158732) and [#52578168411](https://github.com/Rabbit-anon/rabbit/actions/runs/52578168411), both including strict Clippy and locked workspace tests. No local Cargo run is claimed.
 
 The tests covering exact nested AST ranges, undefined-name spans, operand-specific type mismatch spans, and Unicode-aware UTF-16 positions all passed as part of the exact-head workspace run. The four previously stated prerequisites for starting LSP implementation are therefore met. The LSP implementation itself has not started.
 
