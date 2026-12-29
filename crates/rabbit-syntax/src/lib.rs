@@ -41,6 +41,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
                 "genesis" => TokenKind::Genesis, "sprout" => TokenKind::Sprout, "seed" => TokenKind::Seed, "echo" => TokenKind::Echo,
                 "if" => TokenKind::If, "else" => TokenKind::Else, "for" => TokenKind::For, "in" => TokenKind::In,
                 "Int" => TokenKind::IntType, "Bool" => TokenKind::BoolType,
+                "let" => TokenKind::Let, "mut" => TokenKind::Mut,
                 "true" => TokenKind::True, "false" => TokenKind::False,
                 word => TokenKind::Ident(word.to_owned()),
             };
@@ -351,6 +352,9 @@ mod tests {
         let tokens = lex("genesis 1; sprout main() { if true { for i in 0..3 { echo(i); } } }").unwrap();
         assert!(tokens.iter().any(|t| t.kind == TokenKind::If));
         assert!(tokens.iter().any(|t| t.kind == TokenKind::DotDot));
+        let mutable = lex("let mut value: Int = 1;").unwrap();
+        assert!(mutable.iter().any(|t| t.kind == TokenKind::Let));
+        assert!(mutable.iter().any(|t| t.kind == TokenKind::Mut));
         let boolean = lex("!true && false || true").unwrap();
         assert!(boolean.iter().any(|t| t.kind == TokenKind::AndAnd));
         assert!(boolean.iter().any(|t| t.kind == TokenKind::OrOr));
