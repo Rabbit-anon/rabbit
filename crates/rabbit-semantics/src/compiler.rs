@@ -395,6 +395,32 @@ impl TypedSemanticGraph {
                         return Err(ValueGraphError::OperationInputNotAvailable { operation: operation.id, value: *value });
                     }
                 }
+                if let Instruction::Declare { name, .. } = &operation.operation {
+                    let input = operation.input_values[0];
+                    let input_index = definitions[&input];
+                    let mut matched_binding = false;
+                    for statement in &self.statements {
+                        let TypedStatement::Binding {
+                            block: statement_block, source_span: statement_span,
+                            name: statement_name, binding, value, ..
+                        } = statement else { continue; };
+                        if statement_name != name || *statement_span != operation.source_span { continue; }
+                        let Some(binding_index) = binding_definitions.get(binding).copied() else {
+                            return Err(ValueGraphError::OperationBindingMismatch(operation.id));
+                        };
+                        let metadata = &self.bindings[binding_index];
+                        if metadata.name != *name || metadata.ty != self.values[input_index].ty {
+                            return Err(ValueGraphError::OperationBindingMismatch(operation.id));
+                        }
+                        if *statement_block == block.id {
+                            if *value != input { return Err(ValueGraphError::OperationBindingMismatch(operation.id)); }
+                            matched_binding = true;
+                        } else if dominance.dominates(block.id, *statement_block) {
+                            matched_binding = true;
+                        }
+                    }
+                    if !matched_binding { return Err(ValueGraphError::OperationBindingMismatch(operation.id)); }
+                }
                 if let Some(output) = operation.output_value {
                     let Some(definition_index) = definitions.get(&output).copied() else {
                         return Err(ValueGraphError::UnknownOperationValue { operation: operation.id, value: output });
@@ -449,6 +475,7 @@ pub enum ValueGraphError {
     UnknownOperationBlock { operation: SemanticNodeId, block: u32 },
     OperationInputCountMismatch { operation: SemanticNodeId, expected: usize, actual: usize },
     OperationOutputMismatch(SemanticNodeId),
+    OperationBindingMismatch(SemanticNodeId),
     OperationInputNotAvailable { operation: SemanticNodeId, value: ValueId },
     OperationOutputNotAfterOperation { operation: SemanticNodeId, value: ValueId },
     DuplicateBinding(BindingId),
