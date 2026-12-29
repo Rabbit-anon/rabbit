@@ -2,6 +2,8 @@
 
 pub mod source_map;
 
+use source_map::SourceSpan;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
     Ident(String), Integer(i64), Genesis, Sprout, Seed, Echo, If, Else, For, In,
@@ -12,10 +14,10 @@ pub enum TokenKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Token { pub kind: TokenKind, pub offset: usize }
+pub struct Token { pub kind: TokenKind, pub offset: usize, pub span: SourceSpan }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParseError { pub offset: usize, pub message: String }
+pub struct ParseError { pub offset: usize, pub span: SourceSpan, pub message: String }
 
 impl std::fmt::Display for ParseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -25,7 +27,7 @@ impl std::fmt::Display for ParseError {
 impl std::error::Error for ParseError {}
 
 fn error(offset: usize, message: impl Into<String>) -> ParseError {
-    ParseError { offset, message: message.into() }
+    ParseError { offset, span: SourceSpan { start: offset, end: offset }, message: message.into() }
 }
 
 pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
@@ -49,7 +51,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
                 "true" => TokenKind::True, "false" => TokenKind::False,
                 word => TokenKind::Ident(word.to_owned()),
             };
-            tokens.push(Token { kind, offset: start });
+            tokens.push(Token { kind, offset: start, span: SourceSpan { start, end: i } });
             continue;
         }
         if b.is_ascii_digit() {
@@ -58,7 +60,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
             while i < bytes.len() && bytes[i].is_ascii_digit() { i += 1; }
             let value = source[start..i].parse::<i64>()
                 .map_err(|_| error(start, "integer literal is out of range"))?;
-            tokens.push(Token { kind: TokenKind::Integer(value), offset: start });
+            tokens.push(Token { kind: TokenKind::Integer(value), offset: start, span: SourceSpan { start, end: i } });
             continue;
         }
         let (kind, width) = match b {
@@ -78,10 +80,10 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
             b'*' => (TokenKind::Star, 1), b'/' => (TokenKind::Slash, 1),
             _ => return Err(error(i, format!("unexpected character '{}'", b as char))),
         };
-        tokens.push(Token { kind, offset: i });
+        tokens.push(Token { kind, offset: i, span: SourceSpan { start: i, end: i + width } });
         i += width;
     }
-    tokens.push(Token { kind: TokenKind::Eof, offset: source.len() });
+    tokens.push(Token { kind: TokenKind::Eof, offset: source.len(), span: SourceSpan { start: source.len(), end: source.len() } });
     Ok(tokens)
 }
 
@@ -388,6 +390,8 @@ mod tests {
     fn lexes_reserved_words_comparisons_boolean_operators_and_ranges() {
         let tokens = lex("genesis 1; sprout main() { if true { for i in 0..3 { echo(i); } } }").unwrap();
         assert!(tokens.iter().any(|t| t.kind == TokenKind::If));
+        let identifier = lex("sprout").unwrap().remove(0);
+        assert_eq!(identifier.span, SourceSpan { start: 0, end: 6 });
         assert!(tokens.iter().any(|t| t.kind == TokenKind::DotDot));
         let mutable = lex("let mut value: Int = 1;").unwrap();
         assert!(mutable.iter().any(|t| t.kind == TokenKind::Let));
@@ -516,4 +520,18 @@ mod tests {
     }
     #[test]
     fn rejects_unexpected_character() { assert!(lex("sprout main() { @ }").is_err()); }
+
+    #[test]
+    fn token_spans_cover_multichar_operators_and_eof() {
+        let tokens = lex("a == b..c").unwrap();
+        assert_eq!(tokens[1].span, SourceSpan { start: 2, end: 4 });
+        assert_eq!(tokens[3].span, SourceSpan { start: 7, end: 9 });
+        assert_eq!(tokens.last().unwrap().span, SourceSpan { start: 9, end: 9 });
+    }
+
+    #[test]
+    fn lexical_parse_errors_expose_empty_source_spans_at_error_offsets() {
+        let error = lex("@").unwrap_err();
+        assert_eq!(error.span, SourceSpan { start: 0, end: 0 });
+    }
 }
