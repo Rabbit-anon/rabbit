@@ -14,10 +14,23 @@ pub enum TokenKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Token { pub kind: TokenKind, pub offset: usize, pub span: SourceSpan }
+pub struct Token { pub kind: TokenKind, pub offset: usize }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParseError { pub offset: usize, pub span: SourceSpan, pub message: String }
+pub struct SpannedToken { pub kind: TokenKind, pub offset: usize, pub span: SourceSpan }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseError { pub offset: usize, pub message: String }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpannedParseError { pub offset: usize, pub span: SourceSpan, pub message: String }
+
+impl std::fmt::Display for SpannedParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} at byte {}", self.message, self.offset)
+    }
+}
+impl std::error::Error for SpannedParseError {}
 
 impl std::fmt::Display for ParseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -26,11 +39,17 @@ impl std::fmt::Display for ParseError {
 }
 impl std::error::Error for ParseError {}
 
-fn error(offset: usize, message: impl Into<String>) -> ParseError {
-    ParseError { offset, span: SourceSpan { start: offset, end: offset }, message: message.into() }
+fn error(offset: usize, message: impl Into<String>) -> SpannedParseError {
+    SpannedParseError { offset, span: SourceSpan { start: offset, end: offset }, message: message.into() }
 }
 
 pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
+    lex_spanned(source)
+        .map(|tokens| tokens.into_iter().map(|token| Token { kind: token.kind, offset: token.offset }).collect())
+        .map_err(|error| ParseError { offset: error.offset, message: error.message })
+}
+
+pub fn lex_spanned(source: &str) -> Result<Vec<SpannedToken>, SpannedParseError> {
     let bytes = source.as_bytes();
     let mut tokens = Vec::new();
     let mut i = 0;
@@ -51,7 +70,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
                 "true" => TokenKind::True, "false" => TokenKind::False,
                 word => TokenKind::Ident(word.to_owned()),
             };
-            tokens.push(Token { kind, offset: start, span: SourceSpan { start, end: i } });
+            tokens.push(SpannedToken { kind, offset: start, span: SourceSpan { start, end: i } });
             continue;
         }
         if b.is_ascii_digit() {
@@ -60,7 +79,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
             while i < bytes.len() && bytes[i].is_ascii_digit() { i += 1; }
             let value = source[start..i].parse::<i64>()
                 .map_err(|_| error(start, "integer literal is out of range"))?;
-            tokens.push(Token { kind: TokenKind::Integer(value), offset: start, span: SourceSpan { start, end: i } });
+            tokens.push(SpannedToken { kind: TokenKind::Integer(value), offset: start, span: SourceSpan { start, end: i } });
             continue;
         }
         let (kind, width) = match b {
@@ -80,10 +99,10 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
             b'*' => (TokenKind::Star, 1), b'/' => (TokenKind::Slash, 1),
             _ => return Err(error(i, format!("unexpected character '{}'", b as char))),
         };
-        tokens.push(Token { kind, offset: i, span: SourceSpan { start: i, end: i + width } });
+        tokens.push(SpannedToken { kind, offset: i, span: SourceSpan { start: i, end: i + width } });
         i += width;
     }
-    tokens.push(Token { kind: TokenKind::Eof, offset: source.len(), span: SourceSpan { start: source.len(), end: source.len() } });
+    tokens.push(SpannedToken { kind: TokenKind::Eof, offset: source.len(), span: SourceSpan { start: source.len(), end: source.len() } });
     Ok(tokens)
 }
 
@@ -124,25 +143,26 @@ pub enum CompareOp { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogicalOp { And, Or }
 
-pub fn parse(source: &str) -> Result<Program, ParseError> {
-    Parser::new(lex(source)?).program()
+pub fn parse(source: &str) -> Result<Program, SpannedParseError> {
+    Parser::new(lex_spanned(source).map_err(|error| ParseError { offset: error.offset, message: error.message })?)
+        .program().map_err(|error| ParseError { offset: error.offset, message: error.message })
 }
 
-struct Parser { tokens: Vec<Token>, current: usize, language_version: u32 }
+struct Parser { tokens: Vec<SpannedToken>, current: usize, language_version: u32 }
 
 impl Parser {
-    fn new(tokens: Vec<Token>) -> Self { Self { tokens, current: 0, language_version: 0 } }
+    fn new(tokens: Vec<SpannedToken>) -> Self { Self { tokens, current: 0, language_version: 0 } }
     fn current(&self) -> &Token { &self.tokens[self.current] }
-    fn advance(&mut self) -> Token {
+    fn advance(&mut self) -> SpannedToken {
         let token = self.tokens[self.current].clone();
         if !matches!(token.kind, TokenKind::Eof) { self.current += 1; }
         token
     }
-    fn consume(&mut self, expected: TokenKind, message: &str) -> Result<Token, ParseError> {
+    fn consume(&mut self, expected: TokenKind, message: &str) -> Result<SpannedToken, SpannedParseError> {
         if self.current().kind == expected { Ok(self.advance()) }
         else { Err(error(self.current().offset, message)) }
     }
-    fn identifier(&mut self, message: &str) -> Result<String, ParseError> {
+    fn identifier(&mut self, message: &str) -> Result<String, SpannedParseError> {
         let token = self.advance();
         match token.kind {
             TokenKind::Ident(name) => Ok(name),
@@ -180,7 +200,7 @@ impl Parser {
         }
         Ok(Program { language_version: self.language_version, name, statements })
     }
-    fn block_body(&mut self, message: &str) -> Result<Vec<Statement>, ParseError> {
+    fn block_body(&mut self, message: &str) -> Result<Vec<Statement>, SpannedParseError> {
         self.consume(TokenKind::LeftBrace, message)?;
         let mut statements = Vec::new();
         while !matches!(self.current().kind, TokenKind::RightBrace | TokenKind::Eof) {
@@ -189,7 +209,7 @@ impl Parser {
         self.consume(TokenKind::RightBrace, "expected '}' to close block")?;
         Ok(statements)
     }
-    fn statement(&mut self) -> Result<Statement, ParseError> {
+    fn statement(&mut self) -> Result<Statement, SpannedParseError> {
         match self.current().kind {
             TokenKind::Seed | TokenKind::Let => {
                 let mutable = matches!(self.current().kind, TokenKind::Let);
@@ -284,7 +304,7 @@ impl Parser {
             _ => Err(error(self.current().offset, "expected 'seed', 'let mut', assignment, 'echo', 'if', 'for', 'while', 'loop', 'break', or 'continue' statement")),
         }
     }
-    fn expression(&mut self) -> Result<Expr, ParseError> { self.parse_precedence(0) }
+    fn expression(&mut self) -> Result<Expr, SpannedParseError> { self.parse_precedence(0) }
     fn parse_precedence(&mut self, min_precedence: u8) -> Result<Expr, ParseError> {
         let mut left = self.primary()?;
         loop {
@@ -391,7 +411,7 @@ mod tests {
         let tokens = lex("genesis 1; sprout main() { if true { for i in 0..3 { echo(i); } } }").unwrap();
         assert!(tokens.iter().any(|t| t.kind == TokenKind::If));
         let identifier = lex("sprout").unwrap().remove(0);
-        assert_eq!(identifier.span, SourceSpan { start: 0, end: 6 });
+        assert_eq!(lex_spanned("sprout").unwrap()[0].span, SourceSpan { start: 0, end: 6 });
         assert!(tokens.iter().any(|t| t.kind == TokenKind::DotDot));
         let mutable = lex("let mut value: Int = 1;").unwrap();
         assert!(mutable.iter().any(|t| t.kind == TokenKind::Let));
@@ -523,7 +543,7 @@ mod tests {
 
     #[test]
     fn token_spans_cover_multichar_operators_and_eof() {
-        let tokens = lex("a == b..c").unwrap();
+        let tokens = lex_spanned("a == b..c").unwrap();
         assert_eq!(tokens[1].span, SourceSpan { start: 2, end: 4 });
         assert_eq!(tokens[3].span, SourceSpan { start: 6, end: 8 });
         assert_eq!(tokens.last().unwrap().span, SourceSpan { start: 9, end: 9 });
@@ -531,7 +551,7 @@ mod tests {
 
     #[test]
     fn lexical_parse_errors_expose_empty_source_spans_at_error_offsets() {
-        let error = lex("@").unwrap_err();
+        let error = lex_spanned("@").unwrap_err();
         assert_eq!(error.span, SourceSpan { start: 0, end: 0 });
     }
 }
