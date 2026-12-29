@@ -93,18 +93,28 @@ pub fn run(source: &str) -> Result<Vec<String>, Diagnostic> {
 /// Execute the typed CFG using typed Bool conditions and actual predecessor edges.
 /// Genesis 0 remains a single-block program; Genesis 1 source lowers if/range control flow.
 fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic> {
+    evaluate_graph_with_step_limit(graph, 1_000_000)
+}
+
+fn evaluate_graph_with_step_limit(
+    graph: &TypedSemanticGraph,
+    max_block_steps: usize,
+) -> Result<Vec<String>, Diagnostic> {
     graph.validate_values().map_err(|error| {
         Diagnostic::type_error("InvalidTypedGraph", format!("typed value graph is invalid: {error:?}"))
     })?;
 
-    const MAX_BLOCK_STEPS: usize = 1_000_000;
     let blocks: HashMap<u32, _> = graph.blocks.iter().map(|block| (block.id, block)).collect();
     let mut cache = HashMap::<ValueId, RuntimeValue>::new();
     let mut predecessors = HashMap::<u32, u32>::new();
+    // Phi results are computed simultaneously on incoming edges. Keep them
+    // separate from the cache because destination-block definitions are
+    // invalidated when that block is entered again.
+    let mut pending_phi_values = HashMap::<u32, HashMap<ValueId, RuntimeValue>>::new();
     let mut output = Vec::new();
     let mut current = graph.entry;
 
-    for _ in 0..MAX_BLOCK_STEPS {
+    for _ in 0..max_block_steps {
         let block = blocks.get(&current).ok_or_else(|| {
             Diagnostic::runtime_error("InvalidControlFlow", format!("block {current} does not exist"))
         })?;
@@ -114,12 +124,25 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
         for value in graph.values.iter().filter(|value| value.defining_block == current) {
             cache.remove(&value.id);
         }
-        // Phi nodes are evaluated at block entry, after recording the actual edge.
-        // evaluate_value follows exactly one incoming edge and never evaluates siblings.
-        for value in graph.values.iter().filter(|value| {
-            value.defining_block == current && matches!(&value.kind, TypedValueKind::Phi { .. })
-        }) {
-            evaluate_value(value.id, graph, &mut cache, &predecessors)?;
+        // Install the complete phi result set computed from the incoming edge.
+        // This is simultaneous assignment: mutually-referential loop phis read
+        // the predecessor iteration's values, not partially updated new values.
+        if let Some(phi_values) = pending_phi_values.remove(&current) {
+            cache.extend(phi_values);
+        }
+        // The entry block normally has no phis. Retain this path for a graph
+        // whose entry is reached without a prepared incoming edge, so malformed
+        // graphs still receive the existing MissingPhiPredecessor diagnostic.
+        let uncached_phi_ids: Vec<_> = graph.values.iter()
+            .filter(|value| {
+                value.defining_block == current
+                    && matches!(&value.kind, TypedValueKind::Phi { .. })
+                    && !cache.contains_key(&value.id)
+            })
+            .map(|value| value.id)
+            .collect();
+        for value_id in uncached_phi_ids {
+            evaluate_value(value_id, graph, &mut cache, &predecessors)?;
         }
 
         // The validated block-local positions, not vector insertion order,
@@ -161,7 +184,7 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
         match &block.terminator {
             rabbit_semantics::cfg::Terminator::Return => return Ok(output),
             rabbit_semantics::cfg::Terminator::Jump { target } => {
-                prepare_phi_edge(*target, current, graph, &mut cache, &mut predecessors)?;
+                prepare_phi_edge(*target, current, graph, &mut cache, &mut predecessors, &mut pending_phi_values)?;
                 current = *target;
             }
             rabbit_semantics::cfg::Terminator::Branch { then_target, else_target } => {
@@ -178,7 +201,7 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
                     )),
                 };
                 let target = if take_then { *then_target } else { *else_target };
-                prepare_phi_edge(target, current, graph, &mut cache, &mut predecessors)?;
+                prepare_phi_edge(target, current, graph, &mut cache, &mut predecessors, &mut pending_phi_values)?;
                 current = target;
             }
         }
@@ -186,7 +209,7 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
 
     Err(Diagnostic::runtime_error_at(
         "ExecutionStepLimit",
-        format!("execution exceeded the {MAX_BLOCK_STEPS}-block safety limit"),
+        format!("execution exceeded the {max_block_steps}-block safety limit"),
         blocks.get(&current).and_then(|block| block.terminator_source_span),
     ))
 }
@@ -200,6 +223,7 @@ fn prepare_phi_edge(
     graph: &TypedSemanticGraph,
     cache: &mut HashMap<ValueId, RuntimeValue>,
     predecessors: &mut HashMap<u32, u32>,
+    pending_phi_values: &mut HashMap<u32, HashMap<ValueId, RuntimeValue>>,
 ) -> Result<(), Diagnostic> {
     predecessors.insert(target, predecessor);
     let selected_inputs: Vec<(ValueId, ValueId)> = graph.values.iter()
@@ -219,9 +243,15 @@ fn prepare_phi_edge(
         }))
         .collect::<Result<_, _>>()?;
 
-    for (_phi, input) in selected_inputs {
-        evaluate_value(input, graph, cache, predecessors)?;
+    // Resolve every selected operand against the predecessor's unchanged
+    // runtime state before publishing any destination phi. Store the results
+    // outside `cache`: the destination block's definitions are cleared on entry.
+    let mut resolved_phi_values = HashMap::with_capacity(selected_inputs.len());
+    for (phi, input) in selected_inputs {
+        let result = evaluate_value(input, graph, cache, predecessors)?;
+        resolved_phi_values.insert(phi, result);
     }
+    pending_phi_values.insert(target, resolved_phi_values);
     Ok(())
 }
 
@@ -360,6 +390,173 @@ mod tests {
                 (expected, actual) => panic!("case {} mismatch: expected {expected:?}, got {actual:?}", case.id),
             }
         }
+    }
+
+    #[test]
+    fn evaluates_mutually_dependent_loop_phis_from_a_predecessor_snapshot() {
+        use rabbit_semantics::cfg::Terminator;
+        use rabbit_semantics::compiler::{
+            BlockPosition, SemanticType, TypedBasicBlock, TypedSemanticGraph, TypedValue,
+            TypedValueKind, ValueId,
+        };
+        use std::collections::BTreeMap;
+
+        // The loop header has two mutually dependent phis. The backedge swaps
+        // their values. The first visit takes the backedge; the second exits.
+        // A correct evaluator must read both old values simultaneously.
+        let graph = TypedSemanticGraph {
+            function_name: "mutually-dependent-loop-phis".into(),
+            source_text: String::new(),
+            entry: 0,
+            blocks: vec![
+                TypedBasicBlock {
+                    id: 0, operations: vec![], branch_condition: None,
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Jump { target: 1 },
+                },
+                TypedBasicBlock {
+                    id: 1, operations: vec![], branch_condition: Some(ValueId(4)),
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Branch { then_target: 2, else_target: 3 },
+                },
+                TypedBasicBlock {
+                    id: 2, operations: vec![], branch_condition: None,
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Jump { target: 1 },
+                },
+                TypedBasicBlock {
+                    id: 3, operations: vec![], branch_condition: None,
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Return,
+                },
+            ],
+            values: vec![
+                TypedValue {
+                    id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
+                    position: BlockPosition::body(0), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Integer(0),
+                },
+                TypedValue {
+                    id: ValueId(1), ty: SemanticType::Int, defining_block: 0,
+                    position: BlockPosition::body(1), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Integer(1),
+                },
+                TypedValue {
+                    id: ValueId(2), ty: SemanticType::Int, defining_block: 1,
+                    position: BlockPosition::entry(0), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Phi {
+                        binding: None, incoming: vec![(0, ValueId(0)), (2, ValueId(3))],
+                    },
+                },
+                TypedValue {
+                    id: ValueId(3), ty: SemanticType::Int, defining_block: 1,
+                    position: BlockPosition::entry(1), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Phi {
+                        binding: None, incoming: vec![(0, ValueId(1)), (2, ValueId(2))],
+                    },
+                },
+                TypedValue {
+                    id: ValueId(4), ty: SemanticType::Bool, defining_block: 1,
+                    position: BlockPosition::body(0), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Compare {
+                        op: rabbit_semantics::compiler::CompareOp::Less,
+                        left: ValueId(2), right: ValueId(1),
+                    },
+                },
+            ],
+            statements: vec![
+                TypedStatement::Output {
+                    block: 3,
+                    position: BlockPosition::body(0),
+                    source_span: None,
+                    source_derived: false,
+                    value: ValueId(2),
+                },
+                TypedStatement::Output {
+                    block: 3,
+                    position: BlockPosition::body(1),
+                    source_span: None,
+                    source_derived: false,
+                    value: ValueId(3),
+                },
+            ],
+            bindings: vec![],
+            value_types: BTreeMap::new(),
+        };
+
+        graph.validate_values().expect("mutually dependent loop phis are valid SSA");
+        assert_eq!(evaluate_graph(&graph).unwrap(), vec!["1", "0"]);
+    }
+
+    #[test]
+    fn mutually_dependent_three_block_loop_phis_end_at_the_execution_limit() {
+        use rabbit_semantics::cfg::Terminator;
+        use rabbit_semantics::compiler::{
+            BlockPosition, SemanticType, TypedBasicBlock, TypedSemanticGraph, TypedValue,
+            TypedValueKind, ValueId,
+        };
+        use std::collections::BTreeMap;
+
+        // Exact three-block loop shape: entry -> header -> latch -> header.
+        // The two header phis depend on one another on the backedge. The
+        // evaluator must keep iterating to its budget and return a diagnostic,
+        // never recurse indefinitely while trying to resolve the phi cycle.
+        let graph = TypedSemanticGraph {
+            function_name: "three-block-mutually-dependent-phis".into(),
+            source_text: String::new(),
+            entry: 0,
+            blocks: vec![
+                TypedBasicBlock {
+                    id: 0, operations: vec![], branch_condition: None,
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Jump { target: 1 },
+                },
+                TypedBasicBlock {
+                    id: 1, operations: vec![], branch_condition: None,
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Jump { target: 2 },
+                },
+                TypedBasicBlock {
+                    id: 2, operations: vec![], branch_condition: None,
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Jump { target: 1 },
+                },
+            ],
+            values: vec![
+                TypedValue {
+                    id: ValueId(0), ty: SemanticType::Int, defining_block: 0,
+                    position: BlockPosition::body(0), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Integer(10),
+                },
+                TypedValue {
+                    id: ValueId(1), ty: SemanticType::Int, defining_block: 0,
+                    position: BlockPosition::body(1), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Integer(20),
+                },
+                TypedValue {
+                    id: ValueId(2), ty: SemanticType::Int, defining_block: 1,
+                    position: BlockPosition::entry(0), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Phi {
+                        binding: None, incoming: vec![(0, ValueId(0)), (2, ValueId(3))],
+                    },
+                },
+                TypedValue {
+                    id: ValueId(3), ty: SemanticType::Int, defining_block: 1,
+                    position: BlockPosition::entry(1), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Phi {
+                        binding: None, incoming: vec![(0, ValueId(1)), (2, ValueId(2))],
+                    },
+                },
+            ],
+            statements: vec![],
+            bindings: vec![],
+            value_types: BTreeMap::new(),
+        };
+
+        graph.validate_values().expect("the three-block phi cycle is valid SSA");
+        let error = evaluate_graph_with_step_limit(&graph, 8).unwrap_err();
+        assert_eq!(error.phase, Phase::Runtime);
+        assert_eq!(error.code, "ExecutionStepLimit");
     }
 
     #[test]
