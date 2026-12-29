@@ -853,7 +853,7 @@ mod tests {
             *ordinal += 1;
         }
         TypedSemanticGraph {
-            function_name: "cfg_test".into(), source_len: 0, entry, blocks, values, statements,
+            function_name: "cfg_test".into(), source_text: String::new(), entry, blocks, values, statements,
             bindings: vec![TypedBinding {
                 id: BindingId(0), name: "result".into(), ty: SemanticType::Int,
                 mutability: BindingMutability::Immutable,
