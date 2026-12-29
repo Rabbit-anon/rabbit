@@ -4,11 +4,11 @@ use std::{env, fs, io::{self, Read}, process};
 fn main() {
     let mut args = env::args().skip(1);
     let Some(path) = args.next() else {
-        eprintln!("usage: rabbit-eval <source.rabbit|->");
+        eprintln!("usage: rabbit-eval <source.rt|source.rabbit|->");
         process::exit(64);
     };
     if args.next().is_some() {
-        eprintln!("usage: rabbit-eval <source.rabbit|->");
+        eprintln!("usage: rabbit-eval <source.rt|source.rabbit|->");
         process::exit(64);
     }
 
