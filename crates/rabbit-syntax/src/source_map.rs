@@ -76,10 +76,10 @@ impl<'a> SourceMap<'a> {
                 return line_start + byte_index;
             }
             let width = ch.len_utf16() as u32;
-            if units + width > position.character {
+            if position.character - units < width {
                 return line_start + byte_index;
             }
-            units += width;
+            units = units.saturating_add(width);
         }
         line_end
     }
