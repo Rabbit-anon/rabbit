@@ -5,7 +5,7 @@ pub enum TokenKind {
     Ident(String), Integer(i64), Genesis, Sprout, Seed, Echo, If, Else, For, In,
     IntType, BoolType, True, False,
     LeftParen, RightParen, LeftBrace, RightBrace, Colon, Semicolon,
-    Equal, EqualEqual, BangEqual, Less, LessEqual, Greater, GreaterEqual, DotDot,
+    Equal, EqualEqual, Bang, BangEqual, AndAnd, OrOr, Less, LessEqual, Greater, GreaterEqual, DotDot,
     Plus, Minus, Star, Slash, Eof,
 }
 
@@ -59,6 +59,9 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
         let (kind, width) = match b {
             b'=' if bytes.get(i + 1) == Some(&b'=') => (TokenKind::EqualEqual, 2),
             b'!' if bytes.get(i + 1) == Some(&b'=') => (TokenKind::BangEqual, 2),
+            b'!' => (TokenKind::Bang, 1),
+            b'&' if bytes.get(i + 1) == Some(&b'&') => (TokenKind::AndAnd, 2),
+            b'|' if bytes.get(i + 1) == Some(&b'|') => (TokenKind::OrOr, 2),
             b'<' if bytes.get(i + 1) == Some(&b'=') => (TokenKind::LessEqual, 2),
             b'>' if bytes.get(i + 1) == Some(&b'=') => (TokenKind::GreaterEqual, 2),
             b'.' if bytes.get(i + 1) == Some(&b'.') => (TokenKind::DotDot, 2),
@@ -96,6 +99,8 @@ pub enum Expr {
     Integer(i64), Boolean(bool), Name(String),
     Binary { op: BinaryOp, left: Box<Expr>, right: Box<Expr> },
     Compare { op: CompareOp, left: Box<Expr>, right: Box<Expr> },
+    Not(Box<Expr>),
+    Logical { op: LogicalOp, left: Box<Expr>, right: Box<Expr> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +108,9 @@ pub enum BinaryOp { Add, Subtract, Multiply, Divide }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompareOp { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogicalOp { And, Or }
 
 pub fn parse(source: &str) -> Result<Program, ParseError> {
     Parser::new(lex(source)?).program()
@@ -220,43 +228,71 @@ impl Parser {
     fn parse_precedence(&mut self, min_precedence: u8) -> Result<Expr, ParseError> {
         let mut left = self.primary()?;
         loop {
-            let (precedence, comparison) = match self.current().kind {
-                TokenKind::EqualEqual => (0, Some(CompareOp::Equal)),
-                TokenKind::BangEqual => (0, Some(CompareOp::NotEqual)),
-                TokenKind::Less => (0, Some(CompareOp::Less)),
-                TokenKind::LessEqual => (0, Some(CompareOp::LessEqual)),
-                TokenKind::Greater => (0, Some(CompareOp::Greater)),
-                TokenKind::GreaterEqual => (0, Some(CompareOp::GreaterEqual)),
-                TokenKind::Plus | TokenKind::Minus => (1, None),
-                TokenKind::Star | TokenKind::Slash => (2, None),
+            let (precedence, operator) = match self.current().kind {
+                TokenKind::OrOr => (0, 0),
+                TokenKind::AndAnd => (1, 1),
+                TokenKind::EqualEqual => (2, 2),
+                TokenKind::BangEqual => (2, 3),
+                TokenKind::Less => (2, 4),
+                TokenKind::LessEqual => (2, 5),
+                TokenKind::Greater => (2, 6),
+                TokenKind::GreaterEqual => (2, 7),
+                TokenKind::Plus => (3, 8),
+                TokenKind::Minus => (3, 9),
+                TokenKind::Star => (4, 10),
+                TokenKind::Slash => (4, 11),
                 _ => break,
             };
             if precedence < min_precedence { break; }
-            if precedence == 0 && self.language_version < 1 {
-                return Err(error(self.current().offset, "comparisons require the Genesis 1 profile; add 'genesis 1;'"));
+            if self.language_version < 1 && matches!(
+                self.current().kind,
+                TokenKind::OrOr | TokenKind::AndAnd |
+                TokenKind::EqualEqual | TokenKind::BangEqual |
+                TokenKind::Less | TokenKind::LessEqual |
+                TokenKind::Greater | TokenKind::GreaterEqual
+            ) {
+                return Err(error(self.current().offset, "Boolean and comparison operators require the Genesis 1 profile; add 'genesis 1;'"));
             }
             let token = self.advance();
             let right = self.parse_precedence(precedence + 1)?;
-            left = if let Some(op) = comparison {
-                if matches!(self.current().kind,
-                    TokenKind::EqualEqual | TokenKind::BangEqual | TokenKind::Less |
-                    TokenKind::LessEqual | TokenKind::Greater | TokenKind::GreaterEqual) {
-                    return Err(error(self.current().offset, "chained comparisons are not supported"));
+            left = match operator {
+                0 | 1 => Expr::Logical {
+                    op: if operator == 0 { LogicalOp::Or } else { LogicalOp::And },
+                    left: Box::new(left), right: Box::new(right),
+                },
+                2..=7 => {
+                    if matches!(self.current().kind,
+                        TokenKind::EqualEqual | TokenKind::BangEqual | TokenKind::Less |
+                        TokenKind::LessEqual | TokenKind::Greater | TokenKind::GreaterEqual) {
+                        return Err(error(self.current().offset, "chained comparisons are not supported"));
+                    }
+                    let op = match operator {
+                        2 => CompareOp::Equal, 3 => CompareOp::NotEqual, 4 => CompareOp::Less,
+                        5 => CompareOp::LessEqual, 6 => CompareOp::Greater, 7 => CompareOp::GreaterEqual,
+                        _ => unreachable!(),
+                    };
+                    Expr::Compare { op, left: Box::new(left), right: Box::new(right) }
                 }
-                Expr::Compare { op, left: Box::new(left), right: Box::new(right) }
-            } else {
-                let op = match token.kind {
-                    TokenKind::Plus => BinaryOp::Add, TokenKind::Minus => BinaryOp::Subtract,
-                    TokenKind::Star => BinaryOp::Multiply, TokenKind::Slash => BinaryOp::Divide,
-                    _ => unreachable!(),
-                };
-                Expr::Binary { op, left: Box::new(left), right: Box::new(right) }
+                _ => {
+                    let op = match token.kind {
+                        TokenKind::Plus => BinaryOp::Add, TokenKind::Minus => BinaryOp::Subtract,
+                        TokenKind::Star => BinaryOp::Multiply, TokenKind::Slash => BinaryOp::Divide,
+                        _ => unreachable!(),
+                    };
+                    Expr::Binary { op, left: Box::new(left), right: Box::new(right) }
+                }
             };
         }
         Ok(left)
     }
     fn primary(&mut self) -> Result<Expr, ParseError> {
         let token = self.advance();
+        if token.kind == TokenKind::Bang {
+            if self.language_version < 1 {
+                return Err(error(token.offset, "Boolean operators require the Genesis 1 profile; add 'genesis 1;'"));
+            }
+            return Ok(Expr::Not(Box::new(self.parse_precedence(5)?)));
+        }
         match token.kind {
             TokenKind::Integer(value) => Ok(Expr::Integer(value)),
             TokenKind::True if self.language_version >= 1 => Ok(Expr::Boolean(true)),
@@ -288,10 +324,13 @@ impl Parser {
 mod tests {
     use super::*;
     #[test]
-    fn lexes_reserved_words_comparisons_and_ranges() {
+    fn lexes_reserved_words_comparisons_boolean_operators_and_ranges() {
         let tokens = lex("genesis 1; sprout main() { if true { for i in 0..3 { echo(i); } } }").unwrap();
         assert!(tokens.iter().any(|t| t.kind == TokenKind::If));
         assert!(tokens.iter().any(|t| t.kind == TokenKind::DotDot));
+        let boolean = lex("!true && false || true").unwrap();
+        assert!(boolean.iter().any(|t| t.kind == TokenKind::AndAnd));
+        assert!(boolean.iter().any(|t| t.kind == TokenKind::OrOr));
     }
     #[test]
     fn parses_binding_and_output() {
@@ -305,6 +344,28 @@ mod tests {
         let program = parse("genesis 1; sprout main() { if 2 < 3 { for i in 0..2 { echo(i); } } else { echo(9); } }").unwrap();
         assert!(matches!(&program.statements[0], Statement::If { then_body, else_body, .. }
             if matches!(then_body.first(), Some(Statement::ForRange { .. })) && else_body.len() == 1));
+    }
+    #[test]
+    fn parses_boolean_precedence_and_unary_not() {
+        let program = parse("genesis 1; sprout main() { if !false || true && false { echo(1); } }").unwrap();
+        let Statement::If { condition: Expr::Logical { op: LogicalOp::Or, right, .. }, .. } = &program.statements[0] else { panic!("expected OR at the root"); };
+        assert!(matches!(right.as_ref(), Expr::Logical { op: LogicalOp::And, .. }));
+    }
+    #[test]
+    fn rejects_boolean_operators_in_genesis_zero() {
+        assert!(parse("sprout main() { if !true { echo(1); } }").is_err());
+        assert!(parse("sprout main() { seed x: Int = 1 && 2; }").is_err());
+    }
+    #[test]
+    fn genesis_zero_keeps_arithmetic_operators_available() {
+        assert!(parse("sprout main() { seed x: Int = 20 - 5 - 3; echo((0 - 7) / 2); }").is_ok());
+    }
+    #[test]
+    fn genesis_zero_rejects_comparison_operators() {
+        for operator in ["==", "!=", "<", "<=", ">", ">="] {
+            let source = format!("sprout main() {{ seed x: Int = 1 {operator} 2; }}");
+            assert!(parse(&source).is_err(), "Genesis 0 unexpectedly accepted {operator}");
+        }
     }
     #[test]
     fn rejects_missing_semicolon() {
