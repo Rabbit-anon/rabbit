@@ -136,3 +136,45 @@ The passing run includes all three Use/SSA adversarial tests (including predeces
 ### Acceptance status remains unchanged
 
 **Genesis 1 is still not declared stable.** PR #25 remains draft, open, and unmerged pending review by someone other than the PR author and explicit acceptance. The fixed-point analyzer still lacks a mechanized semantic-soundness proof; resource destruction/cleanup remains deferred. No merge or deployment has occurred.
+
+
+## 7. PR #25 follow-up: exact-head validation after Finding 1 remediation
+
+**Current PR #25 head:** `c646455899ab4dba480558fccab5aef2275a84ce`.
+
+### Finding 1 remediation and regression evidence
+
+The earlier Finding 1 was that a `ReadBinding` could omit its matching `Instruction::Use`, bypassing the current-SSA-version check. The validator now requires every `ReadBinding` output to have exactly one matching `Use` operation, verifies the operation input equals the read's source, and independently validates the current binding version at the operation position. Binding-associated phi nodes carry a `BindingId`; their incoming versions are checked on predecessor edges.
+
+Adversarial tests now reject:
+
+- a stale `ReadBinding` with no corresponding `Use` operation;
+- duplicate `Use` operations for one `ReadBinding`;
+- a `Use` whose source is defined after the operation;
+- a stale SSA source after an intervening assignment;
+- a binding-associated phi with a stale predecessor-edge input.
+
+The loop-carried-phi evaluator fixture was corrected to model a mutable binding declaration and backedge assignment, with the phi associated with that binding. The validator was not relaxed to make the fixture pass.
+
+### Exact-head CI evidence
+
+GitHub Actions [run #52525390641](https://github.com/Rabbit-anon/rabbit/actions/runs/52525390641) succeeded for PR #25 head `c646455899ab4dba480558fccab5aef2275a84ce`. The workflow checked out merge commit `9e59af789fda85753a3fa0a26f096486714f79e5`, combining that PR head with PR #24 base `e66cd1711f0d834bb3519eba69d39d0b64e018a7`, and ran the complete `cargo test --workspace` workflow.
+
+| Suite | Passed | Failed |
+|---|---:|---:|
+| Evaluator and conformance | 57 | 0 |
+| Semantic/compiler/typed-IR | 95 | 0 |
+| Parser/syntax | 27 | 0 |
+| **Total** | **179** | **0** |
+
+This exact-head run includes the new orphaned-read and duplicate-Use regressions, the stale-version tests, the loop-carried-phi evaluator fixture, and the Genesis 0/Genesis 1 conformance suites. No local Cargo run is claimed.
+
+### Repeat static review
+
+The complete PR #25 changed-file set and patch were re-inspected, including the typed-IR validator, evaluator, lexer/parser span propagation, acceptance audit, and typed-IR contract. The Finding 1 invariant is present in both directions: every read must have one Use, and each Use must point to its matching ReadBinding and current binding version. No additional P1/P2 defect was identified in this repeat static review.
+
+This is an assistant-performed static review, not an independent GitHub contributor approval. Formal review by someone other than the PR author is still outstanding.
+
+### Acceptance status remains unchanged
+
+**Genesis 1 is not declared stable or accepted.** PR #25 remains draft, open, and unmerged. The fixed-point analyzer still lacks a mechanized semantic-soundness proof; tests are evidence, not proof. Resource destruction/cleanup remains deferred. No merge or deployment has occurred.
