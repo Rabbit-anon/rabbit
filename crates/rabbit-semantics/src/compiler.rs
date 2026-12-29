@@ -587,41 +587,66 @@ impl Compiler {
                     let outer_bindings = self.binding_values.clone();
                     let outer_ids = self.binding_ids.clone();
                     let outer_mutability = self.binding_mutability.clone();
+
+                    self.current_terminated = false;
                     self.switch_to(then_block);
                     self.compile_scoped_body(then_body, "if.then")?;
+                    let then_terminated = self.current_terminated;
                     let then_bindings = self.binding_values.clone();
                     let then_predecessor = self.current_block;
-                    self.terminate(Terminator::Jump { target: join_block }, None);
+                    if !then_terminated {
+                        self.terminate(Terminator::Jump { target: join_block }, None);
+                    }
 
                     self.value_types = outer_types.clone();
                     self.binding_values = outer_bindings.clone();
                     self.binding_ids = outer_ids.clone();
                     self.binding_mutability = outer_mutability.clone();
+                    self.current_terminated = false;
                     self.switch_to(else_block);
                     self.compile_scoped_body(else_body, "if.else")?;
+                    let else_terminated = self.current_terminated;
                     let else_bindings = self.binding_values.clone();
                     let else_predecessor = self.current_block;
-                    self.terminate(Terminator::Jump { target: join_block }, None);
+                    if !else_terminated {
+                        self.terminate(Terminator::Jump { target: join_block }, None);
+                    }
 
                     self.value_types = outer_types;
                     self.binding_values = outer_bindings;
                     self.binding_ids = outer_ids;
                     self.binding_mutability = outer_mutability;
                     self.switch_to(join_block);
-                    let mutable_names: Vec<String> = self.binding_mutability.iter()
-                        .filter(|(_, mutability)| **mutability == BindingMutability::Mutable)
-                        .map(|(name, _)| name.clone()).collect();
-                    for name in mutable_names {
-                        let before = self.binding_values.get(&name).copied()
-                            .ok_or_else(|| CompileError::UndefinedName(name.clone()))?;
-                        let then_value = then_bindings.get(&name).copied().unwrap_or(before);
-                        let else_value = else_bindings.get(&name).copied().unwrap_or(before);
-                        if then_value != else_value {
-                            let ty = self.value_types[&name];
-                            let merged = self.define_phi(ty, vec![
-                                (then_predecessor, then_value), (else_predecessor, else_value),
-                            ]);
-                            self.binding_values.insert(name, merged);
+                    match (!then_terminated, !else_terminated) {
+                        (true, true) => {
+                            self.current_terminated = false;
+                            let mutable_names: Vec<String> = self.binding_mutability.iter()
+                                .filter(|(_, mutability)| **mutability == BindingMutability::Mutable)
+                                .map(|(name, _)| name.clone()).collect();
+                            for name in mutable_names {
+                                let before = self.binding_values.get(&name).copied()
+                                    .ok_or_else(|| CompileError::UndefinedName(name.clone()))?;
+                                let then_value = then_bindings.get(&name).copied().unwrap_or(before);
+                                let else_value = else_bindings.get(&name).copied().unwrap_or(before);
+                                if then_value != else_value {
+                                    let ty = self.value_types[&name];
+                                    let merged = self.define_phi(ty, vec![
+                                        (then_predecessor, then_value), (else_predecessor, else_value),
+                                    ]);
+                                    self.binding_values.insert(name, merged);
+                                }
+                            }
+                        }
+                        (true, false) => {
+                            self.current_terminated = false;
+                            self.binding_values = then_bindings;
+                        }
+                        (false, true) => {
+                            self.current_terminated = false;
+                            self.binding_values = else_bindings;
+                        }
+                        (false, false) => {
+                            self.current_terminated = true;
                         }
                     }
                 }
