@@ -1715,6 +1715,59 @@ mod tests {
     }
 
     #[test]
+    fn rejects_source_derived_value_without_a_span() {
+        let mut graph = simple_positioned_graph();
+        graph.values[0].source_derived = true;
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::MissingValueSourceSpan(ValueId(0))));
+    }
+
+    #[test]
+    fn rejects_source_span_outside_the_original_source() {
+        let mut graph = simple_positioned_graph();
+        graph.source_len = 8;
+        graph.values[0].source_derived = true;
+        graph.values[0].source_span = Some(SourceSpan::new(7, 9));
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::InvalidValueSourceSpan(ValueId(0))));
+    }
+
+    #[test]
+    fn rejects_source_derived_statement_without_a_span() {
+        let mut graph = simple_positioned_graph();
+        if let TypedStatement::Output { source_derived, .. } = &mut graph.statements[0] {
+            *source_derived = true;
+        }
+        assert!(matches!(graph.validate_values(),
+            Err(ValueGraphError::MissingStatementSourceSpan { block: 0, position: BlockPosition { phase: PositionPhase::Body, ordinal: 2 } })));
+    }
+
+    #[test]
+    fn rejects_source_derived_operation_without_a_span() {
+        let mut graph = simple_positioned_graph();
+        graph.blocks[0].operations.push(TypedOperation {
+            id: SemanticNodeId(14), block: 0, position: BlockPosition::body(3),
+            source_span: None, source_derived: true,
+            operation: Instruction::EnterScope { name: "source".into() },
+            input_values: vec![], output_value: None,
+        });
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::MissingOperationSourceSpan(SemanticNodeId(14))));
+    }
+
+    #[test]
+    fn compiled_source_preserves_spans_on_source_derived_ir_entities() {
+        let source = "sprout main() { seed count: Int = 4; echo(count + 1); }";
+        let graph = compile_source(source).unwrap();
+        assert!(graph.values.iter().filter(|value| value.source_derived)
+            .all(|value| value.source_span.is_some_and(|span| span.is_valid_for(source))));
+        assert!(graph.statements.iter().all(|statement| {
+            statement_source_derived(statement)
+                && statement_source_span(statement).is_some_and(|span| span.is_valid_for(source))
+        }));
+        let operations: Vec<_> = graph.blocks.iter().flat_map(|block| block.operations.iter()).collect();
+        assert!(operations.iter().filter(|operation| operation.source_derived)
+            .all(|operation| operation.source_span.is_some_and(|span| span.is_valid_for(source))));
+    }
+
+    #[test]
     fn preserves_parser_errors() {
         let error = compile_and_check("sprout main() { seed x: Int = 1 }", &Policy::default()).unwrap_err();
         assert!(matches!(error, CompileCheckError::Compile(CompileError::Parse(_))));
