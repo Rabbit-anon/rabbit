@@ -1,5 +1,7 @@
 //! Small, dependency-free lexer and parser for the RABBIT Genesis syntax experiment.
 
+pub mod source_map;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
     Ident(String), Integer(i64), Genesis, Sprout, Seed, Echo, If, Else, For, In,
