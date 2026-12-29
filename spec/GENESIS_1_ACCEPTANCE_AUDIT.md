@@ -122,7 +122,7 @@ This section records the remediation of two additional findings raised during re
 
 ### Exact-head workspace CI
 
-The latest candidate is PR #25 head 77c20a46e2f9f190feb185d1a8bb9799a8710323. GitHub Actions [run #52473700285](https://github.com/Rabbit-anon/rabbit/actions/runs/52473700285) succeeded for that exact head. The workflow checked out merge ref a01a51b, combining the PR head with PR #24 base e66cd1711f0d834bb3519eba69d39d0b64e018a7, and ran cargo test --workspace.
+The latest candidate is PR #25 head 0bdac16048b51d3de9b89830839f6474582940d2. GitHub Actions [run #52474489476](https://github.com/Rabbit-anon/rabbit/actions/runs/52474489476) succeeded for that exact head. The workflow checked out merge ref d2b8dba, combining the PR head with PR #24 base e66cd1711f0d834bb3519eba69d39d0b64e018a7, and ran cargo test --workspace.
 
 | Suite | Passed | Failed |
 |---|---:|---:|
