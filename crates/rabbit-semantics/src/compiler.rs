@@ -662,7 +662,9 @@ impl Compiler {
                     let preheader = self.current_block;
                     let loop_scope = self.next_scope;
                     self.next_scope += 1;
-                    self.emit(Instruction::EnterScope { name: format!("for.{name}.{loop_scope}") }, Vec::new(), None);
+                    let for_scope_name = format!("for.{name}.{loop_scope}");
+                    self.emit(Instruction::EnterScope { name: for_scope_name.clone() }, Vec::new(), None);
+                    self.scope_stack.push(for_scope_name.clone());
                     self.emit(Instruction::Declare { name: name.clone(), kind: ValueKind::Copy, region: None },
                         vec![start_id], None);
 
@@ -701,33 +703,58 @@ impl Compiler {
                         block: header, name: name.clone(), binding: loop_binding, value: index_id,
                     });
 
+                    let loop_scope_depth = self.scope_stack.len();
+                    self.loop_stack.push(LoopContext {
+                        break_target: exit,
+                        continue_target: latch,
+                        break_scope_depth: loop_scope_depth,
+                        continue_scope_depth: loop_scope_depth,
+                        break_edges: Vec::new(),
+                        continue_edges: Vec::new(),
+                    });
+                    self.current_terminated = false;
                     self.switch_to(body_block);
                     self.compile_scoped_body(body, &format!("for.body.{name}.{loop_scope}"))?;
+                    let body_terminated = self.current_terminated;
                     let body_bindings = self.binding_values.clone();
-                    self.terminate(Terminator::Jump { target: latch }, None);
+                    let mut backedge_edges = Vec::new();
+                    if !body_terminated {
+                        let predecessor = self.current_block;
+                        self.terminate(Terminator::Jump { target: latch }, None);
+                        backedge_edges.push((predecessor, body_bindings));
+                    }
+                    let loop_context = self.loop_stack.pop().expect("for loop context exists");
+                    backedge_edges.extend(loop_context.continue_edges);
 
-                    self.switch_to(latch);
-                    let one = self.define_value(SemanticType::Int, TypedValueKind::Integer(1));
-                    let next = self.define_value(SemanticType::Int, TypedValueKind::Binary {
-                        op: BinaryOp::Add, left: index_id, right: one,
-                    });
-                    self.add_loop_backedge_values(
-                        &loop_binding_phis, &body_bindings, &outer_ids, &outer_types, latch,
-                    );
-                    self.terminate(Terminator::Jump { target: header }, None);
-                    if let Some(phi) = self.values.iter_mut().find(|value| value.id == index_id) {
-                        if let TypedValueKind::Phi { incoming } = &mut phi.kind { incoming.push((latch, next)); }
+                    if !backedge_edges.is_empty() {
+                        self.switch_to(latch);
+                        let one = self.define_value(SemanticType::Int, TypedValueKind::Integer(1));
+                        let next = self.define_value(SemanticType::Int, TypedValueKind::Binary {
+                            op: BinaryOp::Add, left: index_id, right: one,
+                        });
+                        self.add_loop_backedge_edges(
+                            &loop_binding_phis, &backedge_edges, &outer_ids, &outer_types, latch,
+                        );
+                        self.terminate(Terminator::Jump { target: header }, None);
+                        if let Some(phi) = self.values.iter_mut().find(|value| value.id == index_id) {
+                            if let TypedValueKind::Phi { incoming } = &mut phi.kind { incoming.push((latch, next)); }
+                        }
                     }
 
                     self.value_types = outer_types;
                     self.binding_values = outer_bindings;
                     self.binding_ids = outer_ids;
                     self.binding_mutability = outer_mutability;
-                    for (binding_name, phi) in loop_binding_phis {
-                        self.binding_values.insert(binding_name, phi);
+                    for (binding_name, phi) in &loop_binding_phis {
+                        self.binding_values.insert(binding_name.clone(), *phi);
                     }
                     self.switch_to(exit);
-                    self.emit(Instruction::ExitScope { name: format!("for.{name}.{loop_scope}") }, Vec::new(), None);
+                    self.merge_loop_exit_values(
+                        &loop_binding_phis, header, &loop_context.break_edges, &outer_types,
+                    );
+                    self.emit(Instruction::ExitScope { name: for_scope_name }, Vec::new(), None);
+                    self.scope_stack.pop();
+                    self.current_terminated = false;
                 }
                 Statement::While { condition, body } => {
                     let preheader = self.current_block;
