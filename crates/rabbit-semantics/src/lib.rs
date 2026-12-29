@@ -1,8 +1,8 @@
-//! Executable semantic model for the Genesis 0 research subset.
+//! Executable semantic model for the implemented Genesis 0/1 source subset.
 //!
-//! The compiler module lowers the unchanged source grammar into a typed value graph
-//! and semantic CFG. The legacy check function remains a straight-line API for direct
-//! instruction tests; CFG programs use the fixed-point dataflow checker.
+//! The compiler lowers parsed source into a source-located typed SSA graph and CFG;
+//! the canonical source path validates and checks that graph with fixed-point dataflow.
+//! The lower-level straight-line checker remains available for direct instruction tests.
 
 use std::collections::{BTreeMap, BTreeSet};
 
