@@ -1738,6 +1738,18 @@ mod tests {
     }
 
     #[test]
+    fn rejects_declare_operation_without_a_matching_binding_statement() {
+        let mut graph = simple_positioned_graph();
+        graph.blocks[0].operations.push(TypedOperation {
+            id: SemanticNodeId(16), block: 0, position: BlockPosition::body(3),
+            source_span: None, source_derived: false,
+            operation: Instruction::Declare { name: "orphan".into(), kind: ValueKind::Copy, region: None },
+            input_values: vec![ValueId(0)], output_value: None,
+        });
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::OperationBindingMismatch(SemanticNodeId(16))));
+    }
+
+    #[test]
     fn rejects_operation_instruction_input_arity_mismatch() {
         let mut graph = simple_positioned_graph();
         graph.blocks[0].operations.push(TypedOperation {
