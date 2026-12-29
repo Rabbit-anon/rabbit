@@ -16,8 +16,8 @@ RABBIT is an experimental language project. Its source grammar and semantics are
 From the repository root:
 
 ```sh
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
 For the declarative Visual Studio Code extension:
