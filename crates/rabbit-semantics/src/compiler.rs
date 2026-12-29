@@ -1071,9 +1071,6 @@ impl Compiler {
                     self.value_types.insert(name.clone(), SemanticType::Int);
                     self.binding_values.insert(name.clone(), index_id);
                     let loop_binding = self.declare_binding(name, SemanticType::Int, BindingMutability::Immutable);
-                    if let Some(phi) = self.values.iter_mut().find(|value| value.id == index_id) {
-                        if let TypedValueKind::Phi { binding, .. } = &mut phi.kind { *binding = Some(loop_binding); }
-                    }
                     let position = self.allocate_position(header, PositionPhase::Body);
                     self.statements.push(TypedStatement::Binding {
                         block: header, position, source_span: self.current_statement_span, source_derived: true, name: name.clone(), binding: loop_binding, value: index_id,
