@@ -2084,10 +2084,8 @@ mod tests {
 
     #[test]
     fn rejects_duplicate_use_operations_for_one_read_binding() {
-        let mut graph = simple_positioned_graph();
-        // The existing helper graph has no ReadBinding, so derive a valid one
-        // from source and duplicate its corresponding Use operation.
-        graph = compile_source("sprout main() { seed x: Int = 1; echo(x); }").unwrap();
+        // Derive a valid graph with one binding read, then duplicate its Use.
+        let mut graph = compile_source("sprout main() { seed x: Int = 1; echo(x); }").unwrap();
         let read_id = graph.values.iter().find_map(|value| {
             matches!(&value.kind, TypedValueKind::ReadBinding { .. }).then_some(value.id)
         }).expect("compiled name read exists");
