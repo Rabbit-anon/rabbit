@@ -39,10 +39,6 @@ impl std::fmt::Display for ParseError {
 }
 impl std::error::Error for ParseError {}
 
-fn error(offset: usize, message: impl Into<String>) -> ParseError {
-    error_span(SourceSpan::new(offset, offset), message)
-}
-
 fn error_span(span: SourceSpan, message: impl Into<String>) -> ParseError {
     ParseError { offset: span.start_byte, span, message: message.into() }
 }
