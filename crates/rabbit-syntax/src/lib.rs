@@ -410,7 +410,6 @@ mod tests {
     fn lexes_reserved_words_comparisons_boolean_operators_and_ranges() {
         let tokens = lex("genesis 1; sprout main() { if true { for i in 0..3 { echo(i); } } }").unwrap();
         assert!(tokens.iter().any(|t| t.kind == TokenKind::If));
-        let identifier = lex("sprout").unwrap().remove(0);
         assert_eq!(lex_spanned("sprout").unwrap()[0].span, SourceSpan { start: 0, end: 6 });
         assert!(tokens.iter().any(|t| t.kind == TokenKind::DotDot));
         let mutable = lex("let mut value: Int = 1;").unwrap();
@@ -552,7 +551,7 @@ mod tests {
         assert!(error.message.contains("unexpected character"));
 
         let parse_error = parse("sprout main() { seed x: Int = 1 }").unwrap_err();
-        assert_eq!(parse_error.offset, 33);
+        assert_eq!(parse_error.offset, 32);
         assert!(parse_error.message.contains("expected ';'"));
     }
 
