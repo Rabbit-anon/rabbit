@@ -916,37 +916,6 @@ impl Compiler {
         Ok(())
     }
 
-    fn add_loop_backedge_values(
-        &mut self,
-        loop_binding_phis: &BTreeMap<String, ValueId>,
-        body_bindings: &BTreeMap<String, ValueId>,
-        binding_ids: &BTreeMap<String, BindingId>,
-        binding_types: &BTreeMap<String, SemanticType>,
-        latch: u32,
-    ) {
-        for (binding_name, phi_id) in loop_binding_phis {
-            let body_value = body_bindings.get(binding_name).copied().unwrap_or(*phi_id);
-            let backedge_value = if body_value == *phi_id {
-                // Materialize the previous iteration's phi value outside the header
-                // so re-entering the header can invalidate its old SSA cache entry.
-                let binding = binding_ids[binding_name];
-                let alias = self.define_value(binding_types[binding_name],
-                    TypedValueKind::ReadBinding {
-                        name: binding_name.clone(), binding, source: *phi_id,
-                    });
-                self.emit(Instruction::Use { name: binding_name.clone() }, Vec::new(), Some(alias));
-                alias
-            } else {
-                body_value
-            };
-            if let Some(phi) = self.values.iter_mut().find(|value| value.id == *phi_id) {
-                if let TypedValueKind::Phi { incoming } = &mut phi.kind {
-                    incoming.push((latch, backedge_value));
-                }
-            }
-        }
-    }
-
     fn emit_loop_control(&mut self, is_break: bool) -> Result<(), CompileError> {
         let predecessor = self.current_block;
         let state = self.binding_values.clone();
