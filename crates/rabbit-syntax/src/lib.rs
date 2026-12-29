@@ -601,7 +601,7 @@ mod tests {
         let right_span = match right.as_ref() { Expr::Located { span, .. } => *span, _ => unreachable!() };
         assert_eq!(&source[right_span.start_byte..right_span.end_byte], "(2 * 3)");
         let _ = left;
-        let statement_span = match &program.statements[0].unspanned() { Statement::Located { span, .. } => *span, _ => unreachable!() };
+        let statement_span = match &program.statements[0] { Statement::Located { span, .. } => *span, _ => unreachable!() };
         assert_eq!(&source[statement_span.start_byte..statement_span.end_byte], "echo(1 + (2 * 3));");
     }
 
