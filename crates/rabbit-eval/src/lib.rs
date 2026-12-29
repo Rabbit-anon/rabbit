@@ -50,6 +50,8 @@ fn compile_error(error: CompileCheckError) -> Diagnostic {
             Diagnostic::type_error("InvalidTypedGraph", format!("compiler emitted an invalid graph: {error:?}")),
         CompileCheckError::Compile(CompileError::TypeMismatch { expected, actual }) =>
             Diagnostic::type_error("TypeMismatch", format!("expected {expected:?}, found {actual:?}")),
+        CompileCheckError::Compile(CompileError::AssignmentToImmutable(name)) =>
+            Diagnostic::type_error("AssignmentToImmutable", format!("binding '{name}' is immutable and cannot be assigned")),
         CompileCheckError::ValueGraph(error) =>
             Diagnostic::type_error("InvalidTypedGraph", format!("typed value graph is invalid: {error:?}")),
         CompileCheckError::Semantic(error) =>
@@ -100,7 +102,9 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
         // selected block execute; structured source lowering assigns them during CFG construction.
         for statement in &graph.statements {
             let (statement_block, value_id) = match statement {
-                TypedStatement::Binding { block, value, .. } | TypedStatement::Output { block, value } => (*block, *value),
+                TypedStatement::Binding { block, value, .. }
+                | TypedStatement::Assignment { block, value, .. }
+                | TypedStatement::Output { block, value } => (*block, *value),
             };
             if statement_block != current { continue; }
             if !graph.values.iter().any(|value| value.id == value_id) {
@@ -109,7 +113,9 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
                 ));
             }
             match statement {
-                TypedStatement::Binding { .. } => {
+                TypedStatement::Binding { .. } | TypedStatement::Assignment { .. } => {
+                    // Assignment evaluates its RHS at the statement's source position.
+                    // The compiler has already advanced the binding's current SSA version.
                     evaluate_value(value_id, graph, &mut cache, &predecessors)?;
                 }
                 TypedStatement::Output { .. } => {
@@ -264,7 +270,7 @@ fn evaluate_value(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rabbit_semantics::compiler::SemanticType;
+    use rabbit_semantics::compiler::{BindingId, BindingMutability, SemanticType, TypedBinding};
     use serde::Deserialize;
 
     #[derive(Debug, Deserialize)]
@@ -325,6 +331,96 @@ mod tests {
         assert_eq!(run("genesis 1; sprout main() { if 1 && true { echo(1); } }").unwrap_err().code, "TypeMismatch");
         assert_eq!(run("genesis 1; sprout main() { if true || 1 { echo(1); } }").unwrap_err().code, "TypeMismatch");
         assert_eq!(run("genesis 1; sprout main() { if !1 { echo(1); } }").unwrap_err().code, "TypeMismatch");
+    }
+
+    #[test]
+    fn executes_mutable_assignments_as_new_ssa_versions() {
+        let source = "genesis 1; sprout main() {
+            let mut count: Int = 1;
+            seed snapshot: Int = count;
+            count = count + 1;
+            echo(snapshot);
+            echo(count);
+        }";
+        assert_eq!(run(source).unwrap(), vec!["1", "2"]);
+    }
+
+    #[test]
+    fn rejects_assignment_to_immutable_unknown_or_wrongly_typed_bindings() {
+        let immutable = run("genesis 1; sprout main() { seed count: Int = 1; count = 2; }").unwrap_err();
+        assert_eq!(immutable.code, "AssignmentToImmutable");
+        let unknown = run("genesis 1; sprout main() { missing = 2; }").unwrap_err();
+        assert_eq!(unknown.code, "UndefinedName");
+        let mismatch = run("genesis 1; sprout main() { let mut count: Int = 1; count = true; }").unwrap_err();
+        assert_eq!(mismatch.code, "TypeMismatch");
+    }
+
+    #[test]
+    fn mutable_assignment_rhs_is_evaluated_at_the_assignment_statement() {
+        let error = run("genesis 1; sprout main() { let mut count: Int = 1; count = 1 / 0; }").unwrap_err();
+        assert_eq!(error.phase, Phase::Runtime);
+        assert_eq!(error.code, "DivisionByZero");
+    }
+
+    #[test]
+    fn merges_mutable_versions_across_if_branches() {
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut count: Int = 0;
+            if true { count = 10; } else { count = 20; }
+            echo(count);
+        }").unwrap(), vec!["10"]);
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut count: Int = 3;
+            if false { count = 10; }
+            echo(count);
+        }").unwrap(), vec!["3"]);
+    }
+
+    #[test]
+    fn carries_mutable_ssa_versions_across_range_loop_iterations() {
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut count: Int = 0;
+            for i in 0..3 { count = count + 1; }
+            echo(count);
+        }").unwrap(), vec!["3"]);
+    }
+
+    #[test]
+    fn preserves_mutable_values_across_range_loops_without_assignment() {
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut count: Int = 7;
+            for i in 0..2 { echo(count); }
+            echo(count);
+        }").unwrap(), vec!["7", "7", "7"]);
+    }
+
+    #[test]
+    fn carries_conditional_mutable_updates_across_range_loop_iterations() {
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut count: Int = 0;
+            for i in 0..3 { if i == 1 { count = count + 10; } }
+            echo(count);
+        }").unwrap(), vec!["10"]);
+    }
+
+    #[test]
+    fn rejects_assignment_to_binding_after_its_scope_ends() {
+        let error = run("genesis 1; sprout main() {
+            if true { let mut local: Int = 1; }
+            local = 2;
+        }").unwrap_err();
+        assert_eq!(error.code, "UndefinedName");
+    }
+
+    #[test]
+    fn merges_mutable_assignments_inside_range_loop_branches() {
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut count: Int = 0;
+            for i in 0..3 {
+                if i == 1 { count = count + 10; } else { count = count + 1; }
+            }
+            echo(count);
+        }").unwrap(), vec!["12"]);
     }
 
     #[test]
@@ -450,6 +546,10 @@ mod tests {
     ) -> TypedSemanticGraph {
         TypedSemanticGraph {
             function_name: "cfg_test".into(), entry, blocks, values, statements,
+            bindings: vec![TypedBinding {
+                id: BindingId(0), name: "result".into(), ty: SemanticType::Int,
+                mutability: BindingMutability::Immutable,
+            }],
             value_types: std::collections::BTreeMap::new(),
         }
     }
@@ -540,7 +640,7 @@ mod tests {
             test_value(3, 2, TypedValueKind::Binary {
                 op: rabbit_semantics::compiler::BinaryOp::Subtract, left: ValueId(1), right: ValueId(2),
             }),
-            test_value(4, 3, TypedValueKind::ReadBinding { name: "result".into(), source: ValueId(1) }),
+            test_value(4, 3, TypedValueKind::ReadBinding { name: "result".into(), binding: BindingId(0), source: ValueId(1) }),
         ], vec![TypedStatement::Output { block: 3, value: ValueId(4) }]);
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["0"]);
     }

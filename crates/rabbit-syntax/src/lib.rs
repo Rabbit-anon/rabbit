@@ -3,7 +3,7 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
     Ident(String), Integer(i64), Genesis, Sprout, Seed, Echo, If, Else, For, In,
-    IntType, BoolType, True, False,
+    IntType, BoolType, True, False, Let, Mut,
     LeftParen, RightParen, LeftBrace, RightBrace, Colon, Semicolon,
     Equal, EqualEqual, Bang, BangEqual, AndAnd, OrOr, Less, LessEqual, Greater, GreaterEqual, DotDot,
     Plus, Minus, Star, Slash, Eof,
@@ -41,6 +41,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
                 "genesis" => TokenKind::Genesis, "sprout" => TokenKind::Sprout, "seed" => TokenKind::Seed, "echo" => TokenKind::Echo,
                 "if" => TokenKind::If, "else" => TokenKind::Else, "for" => TokenKind::For, "in" => TokenKind::In,
                 "Int" => TokenKind::IntType, "Bool" => TokenKind::BoolType,
+                "let" => TokenKind::Let, "mut" => TokenKind::Mut,
                 "true" => TokenKind::True, "false" => TokenKind::False,
                 word => TokenKind::Ident(word.to_owned()),
             };
@@ -88,7 +89,8 @@ pub struct Program { pub language_version: u32, pub name: String, pub statements
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Statement {
-    Binding { name: String, ty: TypeName, value: Expr },
+    Binding { name: String, ty: TypeName, value: Expr, mutable: bool },
+    Assignment { name: String, value: Expr },
     Output(Expr),
     If { condition: Expr, then_body: Vec<Statement>, else_body: Vec<Statement> },
     ForRange { name: String, start: Expr, end: Expr, body: Vec<Statement> },
@@ -138,6 +140,7 @@ impl Parser {
                 TokenKind::Genesis => Ok("genesis".into()), TokenKind::If => Ok("if".into()),
                 TokenKind::Else => Ok("else".into()), TokenKind::For => Ok("for".into()),
                 TokenKind::In => Ok("in".into()), TokenKind::BoolType => Ok("Bool".into()),
+                TokenKind::Let => Ok("let".into()), TokenKind::Mut => Ok("mut".into()),
                 TokenKind::True => Ok("true".into()), TokenKind::False => Ok("false".into()),
                 _ => Err(error(token.offset, message)),
             },
@@ -176,8 +179,15 @@ impl Parser {
     }
     fn statement(&mut self) -> Result<Statement, ParseError> {
         match self.current().kind {
-            TokenKind::Seed => {
+            TokenKind::Seed | TokenKind::Let => {
+                let mutable = matches!(self.current().kind, TokenKind::Let);
+                if mutable && self.language_version < 1 {
+                    return Err(error(self.current().offset, "mutable bindings require the Genesis 1 profile; add 'genesis 1;'"));
+                }
                 self.advance();
+                if mutable {
+                    self.consume(TokenKind::Mut, "expected 'mut' after 'let'")?;
+                }
                 let name = self.identifier("expected binding name")?;
                 self.consume(TokenKind::Colon, "expected ':' after binding name")?;
                 let ty = match self.advance().kind {
@@ -189,7 +199,20 @@ impl Parser {
                 self.consume(TokenKind::Equal, "expected '=' in binding")?;
                 let value = self.expression()?;
                 self.consume(TokenKind::Semicolon, "expected ';' after binding")?;
-                Ok(Statement::Binding { name, ty, value })
+                Ok(Statement::Binding { name, ty, value, mutable })
+            }
+            TokenKind::Ident(_) if matches!(self.tokens.get(self.current + 1).map(|t| &t.kind), Some(TokenKind::Equal)) => {
+                if self.language_version < 1 {
+                    return Err(error(self.current().offset, "assignment requires the Genesis 1 profile; add 'genesis 1;'"));
+                }
+                let name = match self.advance().kind {
+                    TokenKind::Ident(name) => name,
+                    _ => unreachable!(),
+                };
+                self.consume(TokenKind::Equal, "expected '=' in assignment")?;
+                let value = self.expression()?;
+                self.consume(TokenKind::Semicolon, "expected ';' after assignment")?;
+                Ok(Statement::Assignment { name, value })
             }
             TokenKind::Echo => {
                 self.advance();
@@ -221,7 +244,7 @@ impl Parser {
                 let body = self.block_body("expected '{' after range bounds")?;
                 Ok(Statement::ForRange { name, start, end, body })
             }
-            _ => Err(error(self.current().offset, "expected 'seed', 'echo', 'if', or 'for' statement")),
+            _ => Err(error(self.current().offset, "expected 'seed', 'let mut', assignment, 'echo', 'if', or 'for' statement")),
         }
     }
     fn expression(&mut self) -> Result<Expr, ParseError> { self.parse_precedence(0) }
@@ -299,11 +322,12 @@ impl Parser {
             TokenKind::False if self.language_version >= 1 => Ok(Expr::Boolean(false)),
             TokenKind::True if self.language_version == 0 => Ok(Expr::Name("true".into())),
             TokenKind::False if self.language_version == 0 => Ok(Expr::Name("false".into())),
-            TokenKind::If | TokenKind::Else | TokenKind::For | TokenKind::In | TokenKind::BoolType | TokenKind::Genesis
+            TokenKind::If | TokenKind::Else | TokenKind::For | TokenKind::In | TokenKind::BoolType | TokenKind::Genesis | TokenKind::Let | TokenKind::Mut
                 if self.language_version == 0 => {
                     let name = match token.kind {
                         TokenKind::If => "if", TokenKind::Else => "else", TokenKind::For => "for",
                         TokenKind::In => "in", TokenKind::BoolType => "Bool", TokenKind::Genesis => "genesis",
+                        TokenKind::Let => "let", TokenKind::Mut => "mut",
                         _ => unreachable!(),
                     };
                     Ok(Expr::Name(name.into()))
@@ -328,6 +352,9 @@ mod tests {
         let tokens = lex("genesis 1; sprout main() { if true { for i in 0..3 { echo(i); } } }").unwrap();
         assert!(tokens.iter().any(|t| t.kind == TokenKind::If));
         assert!(tokens.iter().any(|t| t.kind == TokenKind::DotDot));
+        let mutable = lex("let mut value: Int = 1;").unwrap();
+        assert!(mutable.iter().any(|t| t.kind == TokenKind::Let));
+        assert!(mutable.iter().any(|t| t.kind == TokenKind::Mut));
         let boolean = lex("!true && false || true").unwrap();
         assert!(boolean.iter().any(|t| t.kind == TokenKind::AndAnd));
         assert!(boolean.iter().any(|t| t.kind == TokenKind::OrOr));
@@ -366,6 +393,21 @@ mod tests {
             let source = format!("sprout main() {{ seed x: Int = 1 {operator} 2; }}");
             assert!(parse(&source).is_err(), "Genesis 0 unexpectedly accepted {operator}");
         }
+    }
+    #[test]
+    fn parses_mutable_binding_and_assignment() {
+        let program = parse("genesis 1; sprout main() { let mut count: Int = 0; count = count + 1; }").unwrap();
+        assert!(matches!(&program.statements[0], Statement::Binding { mutable: true, name, .. } if name == "count"));
+        assert!(matches!(&program.statements[1], Statement::Assignment { name, .. } if name == "count"));
+    }
+    #[test]
+    fn rejects_mutable_syntax_in_genesis_zero() {
+        assert!(parse("sprout main() { let mut count: Int = 0; }").is_err());
+        assert!(parse("sprout main() { count = 1; }").is_err());
+    }
+    #[test]
+    fn genesis_zero_keeps_let_and_mut_available_as_identifiers() {
+        assert!(parse("sprout main() { seed let: Int = 1; seed mut: Int = let; echo(mut); }").is_ok());
     }
     #[test]
     fn rejects_missing_semicolon() {
