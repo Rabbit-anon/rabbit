@@ -239,7 +239,7 @@ fn evaluate_value(
         TypedValueKind::ReadBinding { source, .. } => evaluate_value(*source, graph, cache, predecessors)?,
         TypedValueKind::Binary { op, left, right } => {
             let RuntimeValue::Int(lhs) = evaluate_value(*left, graph, cache, predecessors)? else {
-                return Err(Diagnostic::runtime_error("InvalidOperandType", "arithmetic operands must be Int"));
+                return Err(Diagnostic::runtime_error_at("InvalidOperandType", "arithmetic operands must be Int", value.source_span));
             };
             let RuntimeValue::Int(rhs) = evaluate_value(*right, graph, cache, predecessors)? else {
                 return Err(Diagnostic::runtime_error("InvalidOperandType", "arithmetic operands must be Int"));
@@ -256,13 +256,13 @@ fn evaluate_value(
         }
         TypedValueKind::Not { operand } => {
             let RuntimeValue::Bool(value) = evaluate_value(*operand, graph, cache, predecessors)? else {
-                return Err(Diagnostic::runtime_error("InvalidOperandType", "logical NOT operand must be Bool"));
+                return Err(Diagnostic::runtime_error_at("InvalidOperandType", "logical NOT operand must be Bool", value.source_span));
             };
             RuntimeValue::Bool(!value)
         }
         TypedValueKind::Compare { op, left, right } => {
             let RuntimeValue::Int(lhs) = evaluate_value(*left, graph, cache, predecessors)? else {
-                return Err(Diagnostic::runtime_error("InvalidOperandType", "comparison operands must be Int"));
+                return Err(Diagnostic::runtime_error_at("InvalidOperandType", "comparison operands must be Int", value.source_span));
             };
             let RuntimeValue::Int(rhs) = evaluate_value(*right, graph, cache, predecessors)? else {
                 return Err(Diagnostic::runtime_error("InvalidOperandType", "comparison operands must be Int"));
