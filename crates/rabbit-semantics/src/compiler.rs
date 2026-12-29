@@ -353,6 +353,9 @@ pub enum CompileError {
     InvalidGraph(ValueGraphError),
     TypeMismatch { expected: SemanticType, actual: SemanticType },
     AssignmentToImmutable(String),
+    BreakOutsideLoop,
+    ContinueOutsideLoop,
+    UnreachableStatement,
 }
 
 #[derive(Debug, Clone)]
@@ -835,6 +838,83 @@ impl Compiler {
                     incoming.push((latch, backedge_value));
                 }
             }
+        }
+    }
+
+    fn emit_loop_control(&mut self, is_break: bool) -> Result<(), CompileError> {
+        let predecessor = self.current_block;
+        let state = self.binding_values.clone();
+        let (target, scope_depth) = {
+            let Some(context) = self.loop_stack.last_mut() else {
+                return Err(if is_break { CompileError::BreakOutsideLoop } else { CompileError::ContinueOutsideLoop });
+            };
+            if is_break {
+                context.break_edges.push((predecessor, state));
+                (context.break_target, context.break_scope_depth)
+            } else {
+                context.continue_edges.push((predecessor, state));
+                (context.continue_target, context.continue_scope_depth)
+            }
+        };
+        let scopes: Vec<String> = self.scope_stack.iter().skip(scope_depth).rev().cloned().collect();
+        for scope in scopes {
+            self.emit(Instruction::ExitScope { name: scope }, Vec::new(), None);
+        }
+        self.terminate(Terminator::Jump { target }, None);
+        self.current_terminated = true;
+        Ok(())
+    }
+
+    fn add_loop_backedge_edges(
+        &mut self,
+        loop_binding_phis: &BTreeMap<String, ValueId>,
+        edges: &[(u32, BTreeMap<String, ValueId>)],
+        binding_ids: &BTreeMap<String, BindingId>,
+        binding_types: &BTreeMap<String, SemanticType>,
+        latch: u32,
+    ) {
+        if edges.is_empty() { return; }
+        for (binding_name, phi_id) in loop_binding_phis {
+            let incoming: Vec<(u32, ValueId)> = edges.iter().map(|(predecessor, values)| {
+                (*predecessor, values.get(binding_name).copied().unwrap_or(*phi_id))
+            }).collect();
+            let backedge_value = if incoming.len() == 1 && incoming[0].1 == *phi_id {
+                // Preserve the previous iteration's value outside the header cache.
+                let binding = binding_ids[binding_name];
+                let alias = self.define_value(binding_types[binding_name],
+                    TypedValueKind::ReadBinding {
+                        name: binding_name.clone(), binding, source: *phi_id,
+                    });
+                self.emit(Instruction::Use { name: binding_name.clone() }, Vec::new(), Some(alias));
+                alias
+            } else if incoming.len() == 1 {
+                incoming[0].1
+            } else {
+                self.define_phi(binding_types[binding_name], incoming)
+            };
+            if let Some(phi) = self.values.iter_mut().find(|value| value.id == *phi_id) {
+                if let TypedValueKind::Phi { incoming } = &mut phi.kind {
+                    incoming.push((latch, backedge_value));
+                }
+            }
+        }
+    }
+
+    fn merge_loop_exit_values(
+        &mut self,
+        loop_binding_phis: &BTreeMap<String, ValueId>,
+        condition_predecessor: u32,
+        break_edges: &[(u32, BTreeMap<String, ValueId>)],
+        binding_types: &BTreeMap<String, SemanticType>,
+    ) {
+        if break_edges.is_empty() { return; }
+        for (binding_name, header_phi) in loop_binding_phis {
+            let mut incoming = vec![(condition_predecessor, *header_phi)];
+            incoming.extend(break_edges.iter().map(|(predecessor, values)| {
+                (*predecessor, values.get(binding_name).copied().unwrap_or(*header_phi))
+            }));
+            let exit_phi = self.define_phi(binding_types[binding_name], incoming);
+            self.binding_values.insert(binding_name.clone(), exit_phi);
         }
     }
 
