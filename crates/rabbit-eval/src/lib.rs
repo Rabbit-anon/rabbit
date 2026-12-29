@@ -548,9 +548,21 @@ mod tests {
 
     #[test]
     fn unconditional_loop_never_falls_through_to_following_statements() {
-        let error = run("genesis 1; sprout main() { loop {} echo(9); }").unwrap_err();
+        let source = "genesis 1; sprout main() { loop {} echo(9); }";
+        let error = run(source).unwrap_err();
+        let start = source.find("loop {}").unwrap();
         assert_eq!(error.phase, Phase::Runtime);
         assert_eq!(error.code, "ExecutionStepLimit");
+        assert_eq!(error.source_span, Some(SourceSpan::new(start, start + "loop {}".len())));
+    }
+
+    #[test]
+    fn break_outside_loop_diagnostic_retains_statement_span() {
+        let source = "genesis 1; sprout main() { break; }";
+        let error = run(source).unwrap_err();
+        let start = source.find("break;").unwrap();
+        assert_eq!(error.code, "BreakOutsideLoop");
+        assert_eq!(error.source_span, Some(SourceSpan::new(start, start + "break;".len())));
     }
 
     #[test]
