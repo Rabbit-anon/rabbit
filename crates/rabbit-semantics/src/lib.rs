@@ -91,6 +91,7 @@ struct Binding {
     scope: Option<String>,
     ownership: Ownership,
     region: Option<String>,
+    region_expired: bool,
     shared_borrows: BTreeSet<String>,
     exclusive_borrow: Option<String>,
 }
@@ -102,6 +103,7 @@ impl Binding {
             scope,
             ownership: Ownership::Available,
             region,
+            region_expired: false,
             shared_borrows: BTreeSet::new(),
             exclusive_borrow: None,
         }
@@ -177,6 +179,20 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 }) {
                     return Err(fail("RegionHasLiveBorrow", format!("region '{name}' contains a live borrow")));
                 }
+                if state.bindings.values().any(|binding| {
+                    binding.region.as_deref() == Some(name.as_str()) &&
+                        binding.kind == ValueKind::Resource && binding.ownership == Ownership::Available
+                }) {
+                    return Err(fail("LiveResourceAtRegionExit",
+                        format!("region '{name}' contains an owned resource that was not transferred or released")));
+                }
+                // Keep expired bindings for precise diagnostics, but never revive
+                // them if a later region reuses this name.
+                for binding in state.bindings.values_mut() {
+                    if binding.region.as_deref() == Some(name.as_str()) {
+                        binding.region_expired = true;
+                    }
+                }
                 state.regions.pop();
                 state.region_scopes.remove(name);
             }
@@ -198,7 +214,7 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 if binding.ownership == Ownership::Moved {
                     return Err(fail("UseAfterMove", format!("binding '{name}' was moved")));
                 }
-                if binding.region.as_ref().is_some_and(|region| !state.regions.contains(region)) {
+                if binding.region_expired || binding.region.as_ref().is_some_and(|region| !state.regions.contains(region)) {
                     return Err(fail("RegionExpired", format!("binding '{name}' belongs to an exited region")));
                 }
                 if binding.exclusive_borrow.is_some() {
@@ -215,7 +231,7 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 if binding.ownership == Ownership::Moved {
                     return Err(fail("UseAfterMove", format!("binding '{from}' was already moved")));
                 }
-                if binding.region.as_ref().is_some_and(|region| !state.regions.contains(region)) {
+                if binding.region_expired || binding.region.as_ref().is_some_and(|region| !state.regions.contains(region)) {
                     return Err(fail("RegionExpired", format!("binding '{from}' belongs to an exited region")));
                 }
                 if binding.is_borrowed() {
@@ -237,7 +253,7 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 if binding.ownership == Ownership::Moved {
                     return Err(fail("BorrowAfterMove", format!("binding '{name}' was moved")));
                 }
-                if binding.region.as_ref().is_some_and(|region| !state.regions.contains(region)) {
+                if binding.region_expired || binding.region.as_ref().is_some_and(|region| !state.regions.contains(region)) {
                     return Err(fail("RegionExpired", format!("binding '{name}' belongs to an exited region")));
                 }
                 match kind {
@@ -282,7 +298,7 @@ pub fn check(program: &Program, policy: &Policy) -> Result<(), Diagnostic> {
                 let region_name = binding.region.as_ref().ok_or_else(|| {
                     fail("NotRegionBound", format!("binding '{from}' is not allocated in a region"))
                 })?;
-                if !state.regions.contains(region_name) {
+                if binding.region_expired || !state.regions.contains(region_name) {
                     return Err(fail("RegionExpired", format!("binding '{from}' belongs to an exited region")));
                 }
                 if binding.exclusive_borrow.is_some() {
@@ -354,6 +370,32 @@ mod tests {
 
     fn declare(name: &str, kind: ValueKind) -> Instruction {
         Instruction::Declare { name: name.into(), kind, region: None }
+    }
+
+    #[test]
+    fn reentering_region_does_not_revive_expired_binding() {
+        let p = program(vec![
+            Instruction::EnterRegion { name: "scratch".into() },
+            Instruction::Declare {
+                name: "local".into(), kind: ValueKind::Copy, region: Some("scratch".into()),
+            },
+            Instruction::ExitRegion { name: "scratch".into() },
+            Instruction::EnterRegion { name: "scratch".into() },
+            Instruction::Use { name: "local".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "RegionExpired");
+    }
+
+    #[test]
+    fn rejects_live_resource_at_region_exit() {
+        let p = program(vec![
+            Instruction::EnterRegion { name: "scratch".into() },
+            Instruction::Declare {
+                name: "socket".into(), kind: ValueKind::Resource, region: Some("scratch".into()),
+            },
+            Instruction::ExitRegion { name: "scratch".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "LiveResourceAtRegionExit");
     }
 
     #[test]
@@ -582,6 +624,36 @@ mod tests {
         assert_eq!(check(&p, &Policy::default()), Ok(()));
     }
 
+
+    #[test]
+    fn expired_region_binding_cannot_be_moved_after_region_name_reuse() {
+        let p = program(vec![
+            Instruction::EnterRegion { name: "scratch".into() },
+            Instruction::Declare {
+                name: "local".into(), kind: ValueKind::Identity, region: Some("scratch".into()),
+            },
+            Instruction::ExitRegion { name: "scratch".into() },
+            Instruction::EnterRegion { name: "scratch".into() },
+            Instruction::Move { from: "local".into(), to: "moved".into() },
+        ]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "RegionExpired");
+    }
+
+    #[test]
+    fn expired_region_binding_cannot_be_borrowed_after_region_name_reuse() {
+        let p = program(vec![
+            Instruction::EnterRegion { name: "scratch".into() },
+            Instruction::Declare {
+                name: "local".into(), kind: ValueKind::Identity, region: Some("scratch".into()),
+            },
+            Instruction::ExitRegion { name: "scratch".into() },
+            Instruction::EnterRegion { name: "scratch".into() },
+            Instruction::Borrow {
+                name: "local".into(), borrow_id: "stale".into(), kind: BorrowKind::Shared,
+            },
+        ]);
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "RegionExpired");
+    }
 }
 
 

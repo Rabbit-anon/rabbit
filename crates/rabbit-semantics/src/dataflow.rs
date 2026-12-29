@@ -38,6 +38,7 @@ struct Binding {
     ownership: Ownership,
     definitely_defined: bool,
     region: Option<String>,
+    region_expired: bool,
     definition_site: (u32, usize),
 }
 
@@ -90,6 +91,7 @@ impl AbstractState {
                         ownership: a.ownership.join(b.ownership),
                         definitely_defined: a.definitely_defined && b.definitely_defined,
                         region: a.region.clone(),
+                        region_expired: a.region_expired || b.region_expired,
                         scope: a.scope.clone(),
                         definition_site: a.definition_site,
                     });
@@ -155,7 +157,7 @@ fn require_binding<'a>(
         return Err(semantic_error(code, index,
             format!("binding '{name}' is not definitely available on every incoming path"), block));
     }
-    if binding.region.as_ref().is_some_and(|r| !state.regions.contains(r)) {
+    if binding.region_expired || binding.region.as_ref().is_some_and(|r| !state.regions.contains(r)) {
         return Err(semantic_error("RegionExpired", index,
             format!("binding '{name}' belongs to an exited region"), block));
     }
@@ -221,6 +223,20 @@ fn transfer(
                 return Err(semantic_error("RegionHasLiveBorrow", index,
                     format!("region '{name}' contains a possibly live borrow"), block));
             }
+            if state.bindings.values().any(|binding| {
+                binding.region.as_deref() == Some(name) &&
+                    binding.kind == ValueKind::Resource && binding.ownership != Ownership::Moved
+            }) {
+                return Err(semantic_error("LiveResourceAtRegionExit", index,
+                    format!("region '{name}' contains an owned resource that was not transferred or released"), block));
+            }
+            // Retain expired bindings for precise diagnostics, but never revive
+            // them if a later region reuses this name.
+            for binding in state.bindings.values_mut() {
+                if binding.region.as_deref() == Some(name) {
+                    binding.region_expired = true;
+                }
+            }
             state.regions.pop();
             state.region_scopes.remove(name);
         }
@@ -237,7 +253,7 @@ fn transfer(
             }
             state.bindings.insert(name.clone(), Binding {
                 kind: *kind, ownership: Ownership::Available,
-                definitely_defined: true, region: region.clone(),
+                definitely_defined: true, region: region.clone(), region_expired: false,
                 scope: state.scopes.last().cloned(), definition_site: (block, index),
             });
         }
@@ -310,7 +326,7 @@ fn transfer(
             }
             state.bindings.insert(to.clone(), Binding {
                 kind: ValueKind::Copy, ownership: Ownership::Available,
-                definitely_defined: true, region: None, scope: state.scopes.last().cloned(), definition_site: (block, index),
+                definitely_defined: true, region: None, region_expired: false, scope: state.scopes.last().cloned(), definition_site: (block, index),
             });
         }
         Instruction::Perform { effect, capability } => {
@@ -514,6 +530,7 @@ mod tests {
             ownership,
             definitely_defined: true,
             region: None,
+            region_expired: false,
             scope: None,
             definition_site: (7, 0),
         });
@@ -842,4 +859,38 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn reentering_region_does_not_revive_expired_binding() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::EnterRegion { name: "scratch".into() },
+                Instruction::Declare {
+                    name: "local".into(), kind: ValueKind::Copy, region: Some("scratch".into()),
+                },
+                Instruction::ExitRegion { name: "scratch".into() },
+                Instruction::EnterRegion { name: "scratch".into() },
+                Instruction::Use { name: "local".into() },
+                Instruction::ExitRegion { name: "scratch".into() },
+            ], Terminator::Return)],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code, "RegionExpired");
+    }
+
+    #[test]
+    fn rejects_live_resource_at_region_exit() {
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, vec![
+                Instruction::EnterRegion { name: "scratch".into() },
+                Instruction::Declare {
+                    name: "socket".into(), kind: ValueKind::Resource, region: Some("scratch".into()),
+                },
+                Instruction::ExitRegion { name: "scratch".into() },
+            ], Terminator::Return)],
+        };
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code,
+            "LiveResourceAtRegionExit");
+    }
 }
