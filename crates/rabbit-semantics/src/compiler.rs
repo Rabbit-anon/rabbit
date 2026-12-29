@@ -909,6 +909,8 @@ impl Compiler {
                     );
                     self.current_terminated = false;
                 }
+                Statement::Break => self.emit_loop_control(true)?,
+                Statement::Continue => self.emit_loop_control(false)?,
             }
         }
         Ok(())
