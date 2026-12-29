@@ -643,7 +643,7 @@ impl Compiler {
         }
         match expression {
             Expr::Located { .. } => unreachable!("located expressions are unwrapped before lowering"),
-            Expr::Integer(value) => Ok(self.define_value(SemanticType::Int, TypedValueKind::Integer(*value)),
+            Expr::Integer(value) => Ok(self.define_value(SemanticType::Int, TypedValueKind::Integer(*value))),
             Expr::Boolean(value) => Ok(self.define_value(SemanticType::Bool, TypedValueKind::Boolean(*value))),
             Expr::Name(name) => {
                 let ty = self.value_types.get(name).copied()
