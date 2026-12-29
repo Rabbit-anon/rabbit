@@ -104,15 +104,24 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
             evaluate_value(value.id, graph, &mut cache, &predecessors)?;
         }
 
-        // Statements carry an explicit block identity. Only statements in the
-        // selected block execute; structured source lowering assigns them during CFG construction.
-        for statement in &graph.statements {
-            let (statement_block, value_id) = match statement {
-                TypedStatement::Binding { block, value, .. }
-                | TypedStatement::Assignment { block, value, .. }
-                | TypedStatement::Output { block, value } => (*block, *value),
+        // The validated block-local positions, not vector insertion order,
+        // define the execution order of source statements.
+        let mut block_statements: Vec<_> = graph.statements.iter().filter_map(|statement| {
+            let (statement_block, position) = match statement {
+                TypedStatement::Binding { block, position, .. }
+                | TypedStatement::Assignment { block, position, .. }
+                | TypedStatement::Output { block, position, .. } => (*block, *position),
             };
-            if statement_block != current { continue; }
+            (statement_block == current).then_some((position, statement))
+        }).collect();
+        block_statements.sort_by_key(|(position, _)| *position);
+
+        for (_, statement) in block_statements {
+            let value_id = match statement {
+                TypedStatement::Binding { value, .. }
+                | TypedStatement::Assignment { value, .. }
+                | TypedStatement::Output { value, .. } => *value,
+            };
             if !graph.values.iter().any(|value| value.id == value_id) {
                 return Err(Diagnostic::runtime_error(
                     "InvalidValueReference", format!("statement references missing SSA value {}", value_id.0),
@@ -120,8 +129,6 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
             }
             match statement {
                 TypedStatement::Binding { .. } | TypedStatement::Assignment { .. } => {
-                    // Assignment evaluates its RHS at the statement's source position.
-                    // The compiler has already advanced the binding's current SSA version.
                     evaluate_value(value_id, graph, &mut cache, &predecessors)?;
                 }
                 TypedStatement::Output { .. } => {
