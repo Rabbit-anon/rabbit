@@ -1903,6 +1903,26 @@ mod tests {
     }
 
     #[test]
+    fn rejects_source_derived_terminator_without_a_span() {
+        let mut graph = simple_positioned_graph();
+        graph.blocks[0].terminator_source_derived = true;
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::MissingTerminatorSourceSpan(0)));
+    }
+
+    #[test]
+    fn compiled_control_flow_retains_statement_spans_on_terminators() {
+        let source = "genesis 1; sprout main() { while true { break; } }";
+        let graph = compile_source(source).unwrap();
+        let break_start = source.find("break;").unwrap();
+        assert!(graph.blocks.iter().any(|block| {
+            block.terminator_source_derived
+                && block.terminator_source_span == Some(SourceSpan::new(break_start, break_start + "break;".len()))
+        }));
+        assert!(graph.blocks.iter().filter(|block| block.terminator_source_derived)
+            .all(|block| block.terminator_source_span.is_some_and(|span| span.is_valid_for(source))));
+    }
+
+    #[test]
     fn rejects_source_derived_operation_without_a_span() {
         let mut graph = simple_positioned_graph();
         graph.blocks[0].operations.push(TypedOperation {
@@ -1939,6 +1959,8 @@ mod tests {
         let operations: Vec<_> = graph.blocks.iter().flat_map(|block| block.operations.iter()).collect();
         assert!(operations.iter().filter(|operation| operation.source_derived)
             .all(|operation| operation.source_span.is_some_and(|span| span.is_valid_for(source))));
+        assert!(graph.blocks.iter().filter(|block| block.terminator_source_derived)
+            .all(|block| block.terminator_source_span.is_some_and(|span| span.is_valid_for(source))));
     }
 
     #[test]
