@@ -355,6 +355,16 @@ pub enum CompileError {
     AssignmentToImmutable(String),
 }
 
+#[derive(Debug, Clone)]
+struct LoopContext {
+    break_target: u32,
+    continue_target: u32,
+    break_scope_depth: usize,
+    continue_scope_depth: usize,
+    break_edges: Vec<(u32, BTreeMap<String, ValueId>)>,
+    continue_edges: Vec<(u32, BTreeMap<String, ValueId>)>,
+}
+
 struct Compiler {
     next_node: u32,
     next_value: u32,
@@ -362,6 +372,9 @@ struct Compiler {
     next_scope: u32,
     next_binding: u32,
     current_block: u32,
+    current_terminated: bool,
+    scope_stack: Vec<String>,
+    loop_stack: Vec<LoopContext>,
     value_types: BTreeMap<String, SemanticType>,
     binding_values: BTreeMap<String, ValueId>,
     binding_ids: BTreeMap<String, BindingId>,
@@ -860,14 +873,19 @@ pub fn compile_source(source: &str) -> Result<TypedSemanticGraph, CompileError> 
 fn lower_parsed(program: &ParsedProgram) -> Result<TypedSemanticGraph, CompileError> {
     let mut compiler = Compiler {
         next_node: 0, next_value: 0, next_block: 1, next_scope: 0, next_binding: 0, current_block: 0,
+        current_terminated: false, scope_stack: Vec::new(), loop_stack: Vec::new(),
         value_types: BTreeMap::new(), binding_values: BTreeMap::new(),
         binding_ids: BTreeMap::new(), binding_mutability: BTreeMap::new(), bindings: Vec::new(),
         blocks: vec![TypedBasicBlock { id: 0, operations: Vec::new(), branch_condition: None, terminator: Terminator::Return }],
         values: Vec::new(), statements: Vec::new(),
     };
     compiler.emit(Instruction::EnterScope { name: program.name.clone() }, Vec::new(), None);
+    compiler.scope_stack.push(program.name.clone());
     compiler.compile_statements(&program.statements)?;
-    compiler.emit(Instruction::ExitScope { name: program.name.clone() }, Vec::new(), None);
+    if !compiler.current_terminated {
+        compiler.emit(Instruction::ExitScope { name: program.name.clone() }, Vec::new(), None);
+    }
+    compiler.scope_stack.pop();
 
     let graph = TypedSemanticGraph {
         function_name: program.name.clone(), entry: 0, blocks: compiler.blocks,
