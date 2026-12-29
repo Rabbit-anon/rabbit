@@ -470,8 +470,8 @@ mod tests {
         }").unwrap();
         let Statement::While { body, .. } = &program.statements[0] else { panic!("expected while"); };
         let Statement::If { then_body, else_body, .. } = &body[0] else { panic!("expected if"); };
-        assert!(matches!(then_body[0], Statement::Break));
-        assert!(matches!(else_body[0], Statement::Continue));
+        assert!(matches!(then_body.first(), Some(Statement::Break)));
+        assert!(matches!(else_body.first(), Some(Statement::Continue)));
     }
     #[test]
     fn rejects_break_and_continue_in_genesis_zero() {
