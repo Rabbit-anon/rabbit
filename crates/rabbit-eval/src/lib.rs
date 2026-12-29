@@ -980,6 +980,7 @@ mod tests {
             test_value(1, 3, TypedValueKind::Integer(30)),
             test_value(2, 4, TypedValueKind::Integer(40)),
             test_value(3, 5, TypedValueKind::Phi {
+                binding: None,
                 incoming: vec![(2, ValueId(0)), (3, ValueId(1)), (4, ValueId(2))],
             }),
         ], vec![TypedStatement::Output { block: 5, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(3) }]);
