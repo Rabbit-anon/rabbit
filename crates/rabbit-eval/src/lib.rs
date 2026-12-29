@@ -802,7 +802,7 @@ mod tests {
     #[test]
     fn immutable_assignment_diagnostic_retains_the_statement_span() {
         let statement = "count = 2;";
-        let source = format!("sprout main() {{ seed count: Int = 1; {statement} }}");
+        let source = format!("genesis 1; sprout main() {{ seed count: Int = 1; {statement} }}");
         let diagnostic = run(&source).unwrap_err();
         let start = source.find(statement).unwrap();
         assert_eq!(diagnostic.code, "AssignmentToImmutable");
