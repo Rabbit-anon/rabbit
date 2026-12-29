@@ -13,7 +13,7 @@ RABBIT is an experimental language project. Its source grammar and semantics are
 
 ## Validate changes
 
-From the repository root:
+From the repository root. The checked-in rust-toolchain.toml pins the Rust compiler version used by this workspace:
 
 ```sh
 cargo clippy --workspace --all-targets --locked -- -D warnings
