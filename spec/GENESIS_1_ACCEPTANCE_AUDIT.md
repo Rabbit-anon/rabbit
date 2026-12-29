@@ -65,3 +65,45 @@ Genesis 1's planned language features are implemented across the current draft b
 **Do not label Genesis 1 stable yet.** The typed-IR position/source-location gap in section 3 is a blocking acceptance item. The fixed-point analyzer's soundness argument also remains supported by design and tests rather than a mechanized proof; track that as a research assurance limitation rather than claiming it is proven.
 
 The next step is a reviewable follow-up PR for typed-IR positions and source-span propagation. After that PR passes the complete source-to-evaluator and adversarial conformance suite, repeat this audit against its exact head.
+
+## 5. PR #25 follow-up: typed-IR integrity remediation
+
+This section is an additive follow-up to the historical PR #24 audit above. It does not erase or rewrite the original finding: at PR #24 head `ec501cfb489164b2625829f8f6c461dc16511433`, explicit per-block positions and source-span propagation were still missing.
+
+**Remediation candidate:** PR #25, branch `compiler/typed-ir-integrity-source-spans`, head `1070479801b7c2446689daf1398f597a264b7bb9`.
+
+### Remediation evidence
+
+- `TypedValue`, `TypedStatement`, and `TypedOperation` now carry explicit unified block-local positions.
+- Positions use separate Entry and Body phases. Values, statements, and operations share one uniqueness/density domain within each block.
+- The validator rejects duplicate/colliding positions, non-dense ordinals, invalid phases, same-block use-before-definition, invalid operation ownership, duplicate operation IDs, operation input/output arity and ordering errors, mismatched `Use` outputs, and orphaned/mismatched `Declare` operations.
+- Value, statement, and operation vector order is no longer used as the execution-order authority. Evaluator statements and semantic CFG instructions are scheduled by explicit positions.
+- Lexer tokens carry half-open byte spans. Program, statement, and expression AST nodes preserve spans. Parser errors retain exact token spans, including zero-width EOF spans and UTF-8-safe character ranges.
+- The typed graph retains its source text so span bounds and UTF-8 boundaries can be validated. Source-derived values, statements, operations, and CFG terminators carry source spans; synthetic entities are explicitly marked and do not receive fabricated spans.
+- Source spans reach compiler/type errors, semantic diagnostics, and relevant runtime diagnostics, including checked arithmetic failures and execution-budget exhaustion.
+- Malformed-IR tests cover duplicate and colliding positions, vector reordering, reordered definitions, use-before-definition, invalid operation ownership, operation input/output inconsistencies, missing spans, reversed/out-of-bounds spans, and invalid UTF-8 boundaries.
+- End-to-end tests cover source-to-evaluator behavior, Genesis 0 compatibility, Genesis 1 cross-feature behavior, and source-located diagnostics.
+
+### Exact-head CI evidence
+
+Two PR-triggered GitHub Actions runs succeeded for PR #25 head `1070479801b7c2446689daf1398f597a264b7bb9`:
+
+- [Run #52465475855](https://github.com/Rabbit-anon/rabbit/actions/runs/52465475855)
+- [Run #52465485585](https://github.com/Rabbit-anon/rabbit/actions/runs/52465485585)
+
+Both runs checked out merge ref `96eff8b`, which combines the PR #25 head above with its PR #24 base `e66cd1711f0d834bb3519eba69d39d0b64e018a7`. Both ran `cargo test --workspace` and completed successfully:
+
+| Suite | Passed | Failed |
+|---|---:|---:|
+| Evaluator and conformance | 55 | 0 |
+| Semantic/compiler/typed-IR | 90 | 0 |
+| Parser/syntax | 27 | 0 |
+| **Total** | **172** | **0** |
+
+### Follow-up assessment
+
+The specific typed-IR position and source-location blockers identified in section 3 are implemented and pass the malformed-IR and source-to-evaluator tests on this PR #25 candidate. This closes the implementation gap for this milestone; it does not retroactively change the historical PR #24 audit result.
+
+**Genesis 1 is still not declared stable.** PR #25 remains draft, open, and unmerged. The remediation is pending independent review and explicit acceptance. No merge or deployment has occurred.
+
+The fixed-point analyzer still lacks a mechanized semantic-soundness proof; tests are evidence, not proof. Resource destruction/cleanup remains deferred by the language contract. Native code generation, production runtime, standard library, package manager, and self-hosting remain outside Genesis 1 acceptance and are separate roadmap milestones.
