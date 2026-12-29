@@ -4,7 +4,6 @@
   "description": "Syntax highlighting and editor configuration for RABBIT source files.",
   "version": "0.1.0",
   "publisher": "rabbit-anon",
-  "license": "MIT",
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Programming Languages"],
   "keywords": ["rabbit", "programming language", "syntax highlighting"],
