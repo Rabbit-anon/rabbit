@@ -11,4 +11,4 @@ rabbit-semantics = { path = "../rabbit-semantics" }
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-jsonschema = "0.17.1"
+jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
