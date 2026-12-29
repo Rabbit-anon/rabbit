@@ -28,7 +28,11 @@ fn cli_accepts_official_rt_and_legacy_rabbit_source_extensions() {
             "rabbit-eval rejected .{extension}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert_eq!(output.stdout, b"42\n", "unexpected output for .{extension}");
+        assert_eq!(
+            output.stdout,
+            b"42\n",
+            "unexpected output for .{extension}"
+        );
         assert!(
             output.stderr.is_empty(),
             "unexpected stderr for .{extension}: {}",
