@@ -875,7 +875,7 @@ mod tests {
                 Instruction::ExitRegion { name: "scratch".into() },
             ], Terminator::Return)],
         };
-        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code, "UndefinedName");
+        assert_eq!(check_dataflow(&graph, &Policy::default()).unwrap_err().code, "RegionExpired");
     }
 
     #[test]
