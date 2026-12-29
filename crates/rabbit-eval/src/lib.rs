@@ -219,6 +219,12 @@ fn evaluate_value(
             };
             RuntimeValue::Int(result.ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "checked Int arithmetic overflowed"))?)
         }
+        TypedValueKind::Not { operand } => {
+            let RuntimeValue::Bool(value) = evaluate_value(*operand, graph, cache, predecessors)? else {
+                return Err(Diagnostic::runtime_error("InvalidOperandType", "logical NOT operand must be Bool"));
+            };
+            RuntimeValue::Bool(!value)
+        }
         TypedValueKind::Compare { op, left, right } => {
             let RuntimeValue::Int(lhs) = evaluate_value(*left, graph, cache, predecessors)? else {
                 return Err(Diagnostic::runtime_error("InvalidOperandType", "comparison operands must be Int"));
@@ -293,6 +299,32 @@ mod tests {
                 (expected, actual) => panic!("case {} mismatch: expected {expected:?}, got {actual:?}", case.id),
             }
         }
+    }
+
+    #[test]
+    fn evaluates_boolean_not_and_short_circuit_and_or() {
+        assert_eq!(run("genesis 1; sprout main() { if !false { echo(1); } }").unwrap(), vec!["1"]);
+        assert_eq!(run("genesis 1; sprout main() { if true && true { echo(2); } }").unwrap(), vec!["2"]);
+        assert_eq!(run("genesis 1; sprout main() { if false || true { echo(3); } }").unwrap(), vec!["3"]);
+    }
+
+    #[test]
+    fn short_circuit_skips_division_by_zero_in_both_directions() {
+        assert_eq!(run("genesis 1; sprout main() { if false && (1 / 0 == 0) { echo(1); } else { echo(2); } }").unwrap(), vec!["2"]);
+        assert_eq!(run("genesis 1; sprout main() { if true || (1 / 0 == 0) { echo(3); } else { echo(4); } }").unwrap(), vec!["3"]);
+    }
+
+    #[test]
+    fn evaluates_boolean_precedence_and_nested_short_circuit() {
+        assert_eq!(run("genesis 1; sprout main() { if true || false && false { echo(5); } else { echo(0); } }").unwrap(), vec!["5"]);
+        assert_eq!(run("genesis 1; sprout main() { if !(true && false) && (false || true) { echo(6); } }").unwrap(), vec!["6"]);
+    }
+
+    #[test]
+    fn rejects_non_boolean_logical_operands() {
+        assert_eq!(run("genesis 1; sprout main() { if 1 && true { echo(1); } }").unwrap_err().code, "TypeMismatch");
+        assert_eq!(run("genesis 1; sprout main() { if true || 1 { echo(1); } }").unwrap_err().code, "TypeMismatch");
+        assert_eq!(run("genesis 1; sprout main() { if !1 { echo(1); } }").unwrap_err().code, "TypeMismatch");
     }
 
     #[test]
