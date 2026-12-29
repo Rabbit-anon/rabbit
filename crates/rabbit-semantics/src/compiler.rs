@@ -507,7 +507,7 @@ impl Compiler {
     fn define_value(&mut self, ty: SemanticType, kind: TypedValueKind) -> ValueId {
         let id = ValueId(self.next_value);
         self.next_value += 1;
-        let phase = if matches!(kind, TypedValueKind::Phi { .. }) { PositionPhase::Entry } else { PositionPhase::Body };
+        let phase = if matches!(&kind, TypedValueKind::Phi { .. }) { PositionPhase::Entry } else { PositionPhase::Body };
         let position = self.allocate_position(self.current_block, phase);
         self.values.push(TypedValue { id, ty, defining_block: self.current_block, position, kind });
         id
