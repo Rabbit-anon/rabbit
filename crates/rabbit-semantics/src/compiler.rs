@@ -1676,9 +1676,10 @@ mod tests {
             },
         ];
         assert_eq!(graph.validate_values(), Ok(()));
-        let instructions = &graph.control_flow_graph().blocks[0].instructions;
-        assert!(matches!(instructions[0], Instruction::EnterScope { .. }));
-        assert!(matches!(instructions[1], Instruction::ExitScope { .. }));
+        let cfg = graph.control_flow_graph();
+        let instructions = &cfg.blocks[0].instructions;
+        assert!(matches!(&instructions[0], Instruction::EnterScope { .. }));
+        assert!(matches!(&instructions[1], Instruction::ExitScope { .. }));
     }
 
     #[test]
