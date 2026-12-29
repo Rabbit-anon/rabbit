@@ -8,6 +8,7 @@ use rabbit_semantics::{
     Policy,
 };
 use std::collections::HashMap;
+use rabbit_syntax::SourceSpan;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RuntimeValue { Int(i64), Bool(bool) }
@@ -27,22 +28,33 @@ pub struct Diagnostic {
     pub code: &'static str,
     pub message: String,
     pub byte_offset: Option<usize>,
+    pub source_span: Option<SourceSpan>,
 }
 
 impl Diagnostic {
     fn type_error(code: &'static str, message: impl Into<String>) -> Self {
-        Self { phase: Phase::Type, code, message: message.into(), byte_offset: None }
+        Self { phase: Phase::Type, code, message: message.into(), byte_offset: None, source_span: None }
     }
     fn runtime_error(code: &'static str, message: impl Into<String>) -> Self {
-        Self { phase: Phase::Runtime, code, message: message.into(), byte_offset: None }
+        Self { phase: Phase::Runtime, code, message: message.into(), byte_offset: None, source_span: None }
+    }
+    fn runtime_error_at(code: &'static str, message: impl Into<String>, source_span: Option<SourceSpan>) -> Self {
+        Self { phase: Phase::Runtime, code, message: message.into(),
+            byte_offset: source_span.map(|span| span.start_byte), source_span }
     }
 }
 
 fn compile_error(error: CompileCheckError) -> Diagnostic {
     match error {
+        CompileCheckError::Compile(CompileError::AtSpan { span, error }) => {
+            let mut diagnostic = compile_error(CompileCheckError::Compile(*error));
+            diagnostic.byte_offset = Some(span.start_byte);
+            diagnostic.source_span = Some(span);
+            diagnostic
+        }
         CompileCheckError::Compile(CompileError::Parse(error)) => Diagnostic {
             phase: Phase::Parse, code: "ParseError", message: error.message,
-            byte_offset: Some(error.offset),
+            byte_offset: Some(error.offset), source_span: Some(error.span),
         },
         CompileCheckError::Compile(CompileError::UndefinedName(name)) =>
             Diagnostic::type_error("UndefinedName", format!("name '{name}' is not defined before this use")),
@@ -231,10 +243,10 @@ fn evaluate_value(
                 rabbit_semantics::compiler::BinaryOp::Subtract => lhs.checked_sub(rhs),
                 rabbit_semantics::compiler::BinaryOp::Multiply => lhs.checked_mul(rhs),
                 rabbit_semantics::compiler::BinaryOp::Divide if rhs == 0 =>
-                    return Err(Diagnostic::runtime_error("DivisionByZero", "integer division by zero")),
+                    return Err(Diagnostic::runtime_error_at("DivisionByZero", "integer division by zero", value.source_span)),
                 rabbit_semantics::compiler::BinaryOp::Divide => lhs.checked_div(rhs),
             };
-            RuntimeValue::Int(result.ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "checked Int arithmetic overflowed"))?)
+            RuntimeValue::Int(result.ok_or_else(|| Diagnostic::runtime_error_at("ArithmeticOverflow", "checked Int arithmetic overflowed", value.source_span))?)
         }
         TypedValueKind::Not { operand } => {
             let RuntimeValue::Bool(value) = evaluate_value(*operand, graph, cache, predecessors)? else {
@@ -761,6 +773,7 @@ mod tests {
             ty: if matches!(&kind, TypedValueKind::Boolean(_) | TypedValueKind::Compare { .. }) { SemanticType::Bool } else { SemanticType::Int },
             defining_block: block,
             position: rabbit_semantics::compiler::BlockPosition::body(0),
+            source_span: None, source_derived: false,
             kind,
         }
     }
@@ -802,7 +815,7 @@ mod tests {
             *ordinal += 1;
         }
         TypedSemanticGraph {
-            function_name: "cfg_test".into(), entry, blocks, values, statements,
+            function_name: "cfg_test".into(), source_len: 0, entry, blocks, values, statements,
             bindings: vec![TypedBinding {
                 id: BindingId(0), name: "result".into(), ty: SemanticType::Int,
                 mutability: BindingMutability::Immutable,
@@ -829,9 +842,9 @@ mod tests {
             }),
             test_value(4, 3, TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(3))] }),
         ], vec![
-            TypedStatement::Output { block: 1, position: rabbit_semantics::compiler::BlockPosition::body(0), value: ValueId(0) },
-            TypedStatement::Output { block: 2, position: rabbit_semantics::compiler::BlockPosition::body(0), value: ValueId(3) },
-            TypedStatement::Output { block: 3, position: rabbit_semantics::compiler::BlockPosition::body(0), value: ValueId(4) },
+            TypedStatement::Output { block: 1, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(0) },
+            TypedStatement::Output { block: 2, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(3) },
+            TypedStatement::Output { block: 3, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(4) },
         ]);
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["11", "11"]);
     }
@@ -855,7 +868,7 @@ mod tests {
             test_value(3, 5, TypedValueKind::Phi {
                 incoming: vec![(2, ValueId(0)), (3, ValueId(1)), (4, ValueId(2))],
             }),
-        ], vec![TypedStatement::Output { block: 5, position: rabbit_semantics::compiler::BlockPosition::body(0), value: ValueId(3) }]);
+        ], vec![TypedStatement::Output { block: 5, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(3) }]);
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["40"]);
     }
 
@@ -872,8 +885,8 @@ mod tests {
             test_value(11, 1, TypedValueKind::Integer(11)),
             test_value(12, 2, TypedValueKind::Integer(22)),
         ], vec![
-            TypedStatement::Output { block: 1, position: rabbit_semantics::compiler::BlockPosition::body(0), value: ValueId(11) },
-            TypedStatement::Output { block: 2, position: rabbit_semantics::compiler::BlockPosition::body(0), value: ValueId(12) },
+            TypedStatement::Output { block: 1, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(11) },
+            TypedStatement::Output { block: 2, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(12) },
         ]);
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["22"]);
     }
@@ -898,7 +911,7 @@ mod tests {
                 op: rabbit_semantics::compiler::BinaryOp::Subtract, left: ValueId(1), right: ValueId(2),
             }),
             test_value(4, 3, TypedValueKind::ReadBinding { name: "result".into(), binding: BindingId(0), source: ValueId(1) }),
-        ], vec![TypedStatement::Output { block: 3, position: rabbit_semantics::compiler::BlockPosition::body(0), value: ValueId(4) }]);
+        ], vec![TypedStatement::Output { block: 3, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(4) }]);
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["0"]);
     }
 
