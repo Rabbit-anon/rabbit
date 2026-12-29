@@ -749,7 +749,9 @@ mod tests {
         rabbit_semantics::compiler::TypedValue {
             id: ValueId(id),
             ty: if matches!(&kind, TypedValueKind::Boolean(_) | TypedValueKind::Compare { .. }) { SemanticType::Bool } else { SemanticType::Int },
-            defining_block: block, kind,
+            defining_block: block,
+            position: rabbit_semantics::compiler::BlockPosition::body(0),
+            kind,
         }
     }
 
@@ -768,9 +770,27 @@ mod tests {
     fn test_graph(
         entry: u32,
         blocks: Vec<rabbit_semantics::compiler::TypedBasicBlock>,
-        values: Vec<rabbit_semantics::compiler::TypedValue>,
-        statements: Vec<TypedStatement>,
+        mut values: Vec<rabbit_semantics::compiler::TypedValue>,
+        mut statements: Vec<TypedStatement>,
     ) -> TypedSemanticGraph {
+        use rabbit_semantics::compiler::{BlockPosition, PositionPhase};
+        let mut next_positions = std::collections::BTreeMap::<(u32, PositionPhase), u32>::new();
+        for value in &mut values {
+            let phase = if matches!(&value.kind, TypedValueKind::Phi { .. }) { PositionPhase::Entry } else { PositionPhase::Body };
+            let ordinal = next_positions.entry((value.defining_block, phase)).or_insert(0);
+            value.position = BlockPosition { phase, ordinal: *ordinal };
+            *ordinal += 1;
+        }
+        for statement in &mut statements {
+            let (block, position) = match statement {
+                TypedStatement::Binding { block, position, .. }
+                | TypedStatement::Assignment { block, position, .. }
+                | TypedStatement::Output { block, position, .. } => (*block, position),
+            };
+            let ordinal = next_positions.entry((block, PositionPhase::Body)).or_insert(0);
+            *position = BlockPosition::body(*ordinal);
+            *ordinal += 1;
+        }
         TypedSemanticGraph {
             function_name: "cfg_test".into(), entry, blocks, values, statements,
             bindings: vec![TypedBinding {
@@ -799,9 +819,9 @@ mod tests {
             }),
             test_value(4, 3, TypedValueKind::Phi { incoming: vec![(1, ValueId(0)), (2, ValueId(3))] }),
         ], vec![
-            TypedStatement::Output { block: 1, value: ValueId(0) },
-            TypedStatement::Output { block: 2, value: ValueId(3) },
-            TypedStatement::Output { block: 3, value: ValueId(4) },
+            TypedStatement::Output { block: 1, position: rabbit_semantics::compiler::BlockPosition::body(0), value: ValueId(0) },
+            TypedStatement::Output { block: 2, position: rabbit_semantics::compiler::BlockPosition::body(0), value: ValueId(3) },
+            TypedStatement::Output { block: 3, position: rabbit_semantics::compiler::BlockPosition::body(0), value: ValueId(4) },
         ]);
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["11", "11"]);
     }
@@ -825,7 +845,7 @@ mod tests {
             test_value(3, 5, TypedValueKind::Phi {
                 incoming: vec![(2, ValueId(0)), (3, ValueId(1)), (4, ValueId(2))],
             }),
-        ], vec![TypedStatement::Output { block: 5, value: ValueId(3) }]);
+        ], vec![TypedStatement::Output { block: 5, position: rabbit_semantics::compiler::BlockPosition::body(0), value: ValueId(3) }]);
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["40"]);
     }
 
@@ -842,8 +862,8 @@ mod tests {
             test_value(11, 1, TypedValueKind::Integer(11)),
             test_value(12, 2, TypedValueKind::Integer(22)),
         ], vec![
-            TypedStatement::Output { block: 1, value: ValueId(11) },
-            TypedStatement::Output { block: 2, value: ValueId(12) },
+            TypedStatement::Output { block: 1, position: rabbit_semantics::compiler::BlockPosition::body(0), value: ValueId(11) },
+            TypedStatement::Output { block: 2, position: rabbit_semantics::compiler::BlockPosition::body(0), value: ValueId(12) },
         ]);
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["22"]);
     }
@@ -868,7 +888,7 @@ mod tests {
                 op: rabbit_semantics::compiler::BinaryOp::Subtract, left: ValueId(1), right: ValueId(2),
             }),
             test_value(4, 3, TypedValueKind::ReadBinding { name: "result".into(), binding: BindingId(0), source: ValueId(1) }),
-        ], vec![TypedStatement::Output { block: 3, value: ValueId(4) }]);
+        ], vec![TypedStatement::Output { block: 3, position: rabbit_semantics::compiler::BlockPosition::body(0), value: ValueId(4) }]);
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["0"]);
     }
 
