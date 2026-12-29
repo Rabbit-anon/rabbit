@@ -1,0 +1,22 @@
+{
+  "RABBIT program": {
+    "prefix": "rabbit",
+    "body": ["sprout main() {", "    echo($1);", "}"],
+    "description": "Create a minimal Genesis 0 RABBIT program."
+  },
+  "RABBIT Genesis 1 program": {
+    "prefix": "rabbit1",
+    "body": ["genesis 1;", "sprout main() {", "    $0", "}"],
+    "description": "Create a program using the experimental Genesis 1 profile."
+  },
+  "RABBIT integer binding": {
+    "prefix": "seed",
+    "body": ["seed ${1:name}: Int = ${2:0};"],
+    "description": "Declare an immutable integer binding."
+  },
+  "RABBIT output": {
+    "prefix": "echo",
+    "body": ["echo($1);"],
+    "description": "Print an expression."
+  }
+}
