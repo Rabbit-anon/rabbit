@@ -383,7 +383,7 @@ mod tests {
             Instruction::EnterRegion { name: "scratch".into() },
             Instruction::Use { name: "local".into() },
         ]);
-        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "UndefinedName");
+        assert_eq!(check(&p, &Policy::default()).unwrap_err().code, "RegionExpired");
     }
 
     #[test]
