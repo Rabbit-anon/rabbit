@@ -525,7 +525,7 @@ mod tests {
     fn token_spans_cover_multichar_operators_and_eof() {
         let tokens = lex("a == b..c").unwrap();
         assert_eq!(tokens[1].span, SourceSpan { start: 2, end: 4 });
-        assert_eq!(tokens[3].span, SourceSpan { start: 7, end: 9 });
+        assert_eq!(tokens[3].span, SourceSpan { start: 6, end: 8 });
         assert_eq!(tokens.last().unwrap().span, SourceSpan { start: 9, end: 9 });
     }
 
