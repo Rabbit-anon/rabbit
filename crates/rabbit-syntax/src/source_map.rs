@@ -1,26 +1,11 @@
+use crate::SourceSpan;
+
 //! Source byte-offset and LSP position mapping.
 //!
 //! The parser currently reports byte offsets. This module provides the shared,
 //! UTF-16-aware coordinate conversion required to publish those offsets through
 //! the Language Server Protocol. Offsets are UTF-8 byte offsets; LSP positions
 //! are zero-based line and UTF-16 code-unit columns.
-
-/// A half-open source range expressed as UTF-8 byte offsets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct SourceSpan {
-    pub start: usize,
-    pub end: usize,
-}
-
-impl SourceSpan {
-    pub fn new(start: usize, end: usize) -> Option<Self> {
-        (start <= end).then_some(Self { start, end })
-    }
-
-    pub fn is_empty(self) -> bool {
-        self.start == self.end
-    }
-}
 
 /// A zero-based LSP position (line and UTF-16 code units).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -57,6 +42,9 @@ impl<'a> SourceMap<'a> {
         let offset = self.floor_char_boundary(offset.min(self.source.len()));
         let line_index = self.line_starts.partition_point(|start| *start <= offset) - 1;
         let line_start = self.line_starts[line_index];
+        // CRLF is one line break. Offsets on either byte of the newline map
+        // to the content end of the preceding line, never a phantom CR column.
+        let offset = offset.min(self.line_end(line_start));
         let character = self.source[line_start..offset].encode_utf16().count() as u32;
         SourcePosition { line: line_index as u32, character }
     }
@@ -87,8 +75,8 @@ impl<'a> SourceMap<'a> {
     /// Convert a half-open byte span to an LSP start/end position pair.
     pub fn range(&self, span: SourceSpan) -> (SourcePosition, SourcePosition) {
         (
-            self.position_at(span.start),
-            self.position_at(span.end),
+            self.position_at(span.start_byte),
+            self.position_at(span.end_byte),
         )
     }
 
@@ -113,6 +101,7 @@ impl<'a> SourceMap<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{parse, Expr, Statement};
 
     #[test]
     fn maps_ascii_offsets_and_positions() {
@@ -150,13 +139,51 @@ mod tests {
     }
 
     #[test]
+    fn maps_both_bytes_of_crlf_to_the_previous_line_content_end() {
+        let map = SourceMap::new("one\r\ntwo");
+        let end_of_first_line = SourcePosition { line: 0, character: 3 };
+        assert_eq!(map.position_at(3), end_of_first_line);
+        assert_eq!(map.position_at(4), end_of_first_line);
+        assert_eq!(map.position_at(5), SourcePosition { line: 1, character: 0 });
+        assert_eq!(map.offset_at(end_of_first_line), 3);
+    }
+
+    #[test]
+    fn maps_spanned_ast_ranges_to_lsp_positions_after_crlf() {
+        let source = "genesis 1;\r\nsprout main() { echo(42); }";
+        let program = parse(source).unwrap();
+        let Statement::Output(expression) = program.statements[0].unspanned() else {
+            panic!("expected output statement");
+        };
+        let Expr::Located { span, .. } = expression else {
+            panic!("expected a source-located expression");
+        };
+        let map = SourceMap::new(source);
+        let (start, end) = map.range(*span);
+        assert_eq!(&source[span.start_byte..span.end_byte], "42");
+        assert_eq!(start.line, 1);
+        assert_eq!(end.line, 1);
+        assert_eq!(end.character - start.character, 2);
+    }
+
+    #[test]
+    fn maps_astral_unicode_prefix_to_two_utf16_columns() {
+        let source = "😀problem";
+        let map = SourceMap::new(source);
+        let span = SourceSpan::new(4, 11);
+        assert_eq!(map.range(span), (
+            SourcePosition { line: 0, character: 2 },
+            SourcePosition { line: 0, character: 9 },
+        ));
+    }
+
+    #[test]
     fn maps_half_open_spans() {
         let map = SourceMap::new("abc");
-        let span = SourceSpan::new(1, 3).unwrap();
+        let span = SourceSpan::new(1, 3);
         assert_eq!(map.range(span), (
             SourcePosition { line: 0, character: 1 },
             SourcePosition { line: 0, character: 3 },
         ));
-        assert!(SourceSpan::new(3, 1).is_none());
     }
 }
