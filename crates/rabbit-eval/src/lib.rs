@@ -1029,6 +1029,17 @@ mod tests {
             }),
             test_value(4, 3, TypedValueKind::ReadBinding { name: "result".into(), binding: BindingId(0), source: ValueId(1) }),
         ], vec![TypedStatement::Output { block: 3, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(4) }]);
+        // Model the binding's initial definition so the Use validator can
+        // independently verify that ValueId(1) is its reaching SSA version.
+        graph.statements.push(TypedStatement::Binding {
+            block: 0,
+            position: rabbit_semantics::compiler::BlockPosition::body(1),
+            source_span: None,
+            source_derived: false,
+            name: "result".into(),
+            binding: BindingId(0),
+            value: ValueId(0),
+        });
         // Keep the test graph faithful to the IR contract: Use precedes the
         // ReadBinding output and explicitly names its reaching SSA source.
         graph.values.iter_mut().find(|value| value.id == ValueId(4)).unwrap().position =
