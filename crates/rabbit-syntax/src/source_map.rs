@@ -40,7 +40,7 @@ impl<'a> SourceMap<'a> {
     pub fn new(source: &'a str) -> Self {
         let mut line_starts = vec![0];
         for (index, byte) in source.bytes().enumerate() {
-            if byte == b'\\n' {
+            if byte == b'\n' {
                 line_starts.push(index + 1);
             }
         }
@@ -94,8 +94,8 @@ impl<'a> SourceMap<'a> {
 
     fn line_end(&self, line_start: usize) -> usize {
         let rest = &self.source[line_start..];
-        let end = rest.find('\\n').map_or(self.source.len(), |index| line_start + index);
-        if end > line_start && self.source.as_bytes()[end - 1] == b'\\r' {
+        let end = rest.find('\n').map_or(self.source.len(), |index| line_start + index);
+        if end > line_start && self.source.as_bytes()[end - 1] == b'\r' {
             end - 1
         } else {
             end
@@ -116,7 +116,7 @@ mod tests {
 
     #[test]
     fn maps_ascii_offsets_and_positions() {
-        let map = SourceMap::new("alpha\\nbeta");
+        let map = SourceMap::new("alpha\nbeta");
         assert_eq!(map.position_at(0), SourcePosition { line: 0, character: 0 });
         assert_eq!(map.position_at(5), SourcePosition { line: 0, character: 5 });
         assert_eq!(map.position_at(6), SourcePosition { line: 1, character: 0 });
@@ -135,7 +135,7 @@ mod tests {
 
     #[test]
     fn handles_crlf_and_trailing_empty_lines() {
-        let map = SourceMap::new("one\\r\\ntwo\\n");
+        let map = SourceMap::new("one\r\ntwo\n");
         assert_eq!(map.position_at(5), SourcePosition { line: 1, character: 0 });
         assert_eq!(map.offset_at(SourcePosition { line: 0, character: 99 }), 3);
         assert_eq!(map.position_at(9), SourcePosition { line: 2, character: 0 });
