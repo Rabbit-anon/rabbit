@@ -8,7 +8,7 @@ use rabbit_semantics::{
     Policy,
 };
 use std::collections::HashMap;
-use rabbit_syntax::SourceSpan;
+use rabbit_semantics::compiler::SourceSpan;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RuntimeValue { Int(i64), Bool(bool) }
