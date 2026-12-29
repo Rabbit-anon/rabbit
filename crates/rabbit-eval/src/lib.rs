@@ -839,7 +839,8 @@ mod tests {
         let right_value = graph.values.iter_mut().find(|value| value.id == right).unwrap();
         right_value.ty = SemanticType::Bool;
         right_value.kind = TypedValueKind::Boolean(true);
-        let diagnostic = evaluate_graph(&graph).unwrap_err();
+        let value_id = graph.values.iter().find(|value| matches!(&value.kind, TypedValueKind::Binary { .. })).unwrap().id;
+        let diagnostic = evaluate_value(value_id, &graph, &mut HashMap::new(), &HashMap::new()).unwrap_err();
         assert_eq!(diagnostic.code, "InvalidOperandType");
         assert_eq!(diagnostic.source_span, expression_span);
     }
