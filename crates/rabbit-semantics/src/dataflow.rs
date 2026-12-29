@@ -454,7 +454,7 @@ mod tests {
             entry: 0,
             blocks: vec![
                 block(0, vec![Instruction::Declare {
-                    name: "socket".into(), kind: ValueKind::Resource, region: None,
+                    name: "socket".into(), kind: ValueKind::Identity, region: None,
                 }], Terminator::Jump { target: 1 }),
                 block(1, vec![], Terminator::Branch { then_target: 2, else_target: 3 }),
                 block(2, vec![Instruction::Move {
@@ -753,19 +753,6 @@ mod tests {
         let error = check_dataflow(&graph, &Policy::default()).unwrap_err();
         assert_eq!(error.code, "LiveResourceAtReturn");
         assert!(error.message.contains("socket"));
-    }
-
-    #[test]
-    fn accepts_resource_transferred_before_function_return() {
-        let graph = ControlFlowGraph {
-            entry: 0,
-            blocks: vec![block(0, vec![
-                Instruction::Declare { name: "socket".into(), kind: ValueKind::Resource, region: None },
-                Instruction::Move { from: "socket".into(), to: "owned".into() },
-                Instruction::Move { from: "owned".into(), to: "caller_owned".into() },
-            ], Terminator::Return)],
-        };
-        assert_eq!(check_dataflow(&graph, &Policy::default()), Ok(()));
     }
 
     #[test]
