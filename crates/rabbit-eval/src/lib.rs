@@ -555,6 +555,31 @@ mod tests {
     }
 
     #[test]
+    fn nested_continue_targets_only_the_inner_loop() {
+        assert_eq!(run("genesis 1; sprout main() {
+            let mut total: Int = 0;
+            for i in 0..2 {
+                for j in 0..3 {
+                    if j == 1 { continue; }
+                    total = total + 1;
+                }
+                total = total + 10;
+            }
+            echo(total);
+        }").unwrap(), vec!["24"]);
+    }
+
+    #[test]
+    fn handles_if_branches_that_both_transfer_loop_control() {
+        assert_eq!(run("genesis 1; sprout main() {
+            loop {
+                if true { break; } else { continue; }
+            }
+            echo(5);
+        }").unwrap(), vec!["5"]);
+    }
+
+    #[test]
     fn rejects_statements_after_unconditional_break_or_continue() {
         let break_error = run("genesis 1; sprout main() { loop { break; echo(1); } }").unwrap_err();
         assert_eq!(break_error.code, "UnreachableStatement");
