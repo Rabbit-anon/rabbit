@@ -244,7 +244,13 @@ impl Parser {
                 _ => break,
             };
             if precedence < min_precedence { break; }
-            if self.language_version < 1 {
+            if self.language_version < 1 && matches!(
+                self.current().kind,
+                TokenKind::OrOr | TokenKind::AndAnd |
+                TokenKind::EqualEqual | TokenKind::BangEqual |
+                TokenKind::Less | TokenKind::LessEqual |
+                TokenKind::Greater | TokenKind::GreaterEqual
+            ) {
                 return Err(error(self.current().offset, "Boolean and comparison operators require the Genesis 1 profile; add 'genesis 1;'"));
             }
             let token = self.advance();
@@ -349,6 +355,17 @@ mod tests {
     fn rejects_boolean_operators_in_genesis_zero() {
         assert!(parse("sprout main() { if !true { echo(1); } }").is_err());
         assert!(parse("sprout main() { seed x: Int = 1 && 2; }").is_err());
+    }
+    #[test]
+    fn genesis_zero_keeps_arithmetic_operators_available() {
+        assert!(parse("sprout main() { seed x: Int = 20 - 5 - 3; echo((0 - 7) / 2); }").is_ok());
+    }
+    #[test]
+    fn genesis_zero_rejects_comparison_operators() {
+        for operator in ["==", "!=", "<", "<=", ">", ">="] {
+            let source = format!("sprout main() {{ seed x: Int = 1 {operator} 2; }}");
+            assert!(parse(&source).is_err(), "Genesis 0 unexpectedly accepted {operator}");
+        }
     }
     #[test]
     fn rejects_missing_semicolon() {
