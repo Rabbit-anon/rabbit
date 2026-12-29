@@ -1011,7 +1011,7 @@ mod tests {
     #[test]
     fn executes_loop_carried_phi_with_fresh_values_on_each_iteration() {
         use rabbit_semantics::cfg::Terminator;
-        let graph = test_graph(0, vec![
+        let mut graph = test_graph(0, vec![
             test_block(0, Terminator::Jump { target: 1 }),
             test_branch_block(1, ValueId(6), 2, 3),
             test_block(2, Terminator::Jump { target: 1 }),
@@ -1029,6 +1029,23 @@ mod tests {
             }),
             test_value(4, 3, TypedValueKind::ReadBinding { name: "result".into(), binding: BindingId(0), source: ValueId(1) }),
         ], vec![TypedStatement::Output { block: 3, position: rabbit_semantics::compiler::BlockPosition::body(0), source_span: None, source_derived: false, value: ValueId(4) }]);
+        // Keep the test graph faithful to the IR contract: Use precedes the
+        // ReadBinding output and explicitly names its reaching SSA source.
+        graph.values.iter_mut().find(|value| value.id == ValueId(4)).unwrap().position =
+            rabbit_semantics::compiler::BlockPosition::body(1);
+        if let TypedStatement::Output { position, .. } = &mut graph.statements[0] {
+            *position = rabbit_semantics::compiler::BlockPosition::body(2);
+        }
+        graph.blocks[3].operations.push(rabbit_semantics::compiler::TypedOperation {
+            id: rabbit_semantics::compiler::SemanticNodeId(0),
+            block: 3,
+            position: rabbit_semantics::compiler::BlockPosition::body(0),
+            source_span: None,
+            source_derived: false,
+            operation: rabbit_semantics::Instruction::Use { name: "result".into() },
+            input_values: vec![ValueId(1)],
+            output_value: Some(ValueId(4)),
+        });
         assert_eq!(evaluate_graph(&graph).unwrap(), vec!["0"]);
     }
 
