@@ -114,6 +114,22 @@ pub struct TypedSemanticGraph {
     pub value_types: BTreeMap<String, SemanticType>,
 }
 
+fn statement_source_span(statement: &TypedStatement) -> Option<SourceSpan> {
+    match statement {
+        TypedStatement::Binding { source_span, .. }
+        | TypedStatement::Assignment { source_span, .. }
+        | TypedStatement::Output { source_span, .. } => *source_span,
+    }
+}
+
+fn statement_source_derived(statement: &TypedStatement) -> bool {
+    match statement {
+        TypedStatement::Binding { source_derived, .. }
+        | TypedStatement::Assignment { source_derived, .. }
+        | TypedStatement::Output { source_derived, .. } => *source_derived,
+    }
+}
+
 impl TypedSemanticGraph {
     pub fn control_flow_graph(&self) -> ControlFlowGraph {
         ControlFlowGraph {
@@ -148,9 +164,18 @@ impl TypedSemanticGraph {
             .map_err(ValueGraphError::InvalidControlFlow)?;
         let mut occupied_positions = BTreeMap::<u32, BTreeSet<BlockPosition>>::new();
         let mut reserve_position = |block: u32, position: BlockPosition| occupied_positions.entry(block).or_default().insert(position);
+        let valid_source_span = |span: SourceSpan| {
+            span.start_byte <= span.end_byte && span.end_byte <= self.source_len
+        };
         for value in &self.values {
             if !self.blocks.iter().any(|block| block.id == value.defining_block) {
                 return Err(ValueGraphError::UnknownBlock { value: value.id, block: value.defining_block });
+            }
+            match (value.source_derived, value.source_span) {
+                (true, None) => return Err(ValueGraphError::MissingValueSourceSpan(value.id)),
+                (false, Some(_)) => return Err(ValueGraphError::InvalidValueSourceSpan(value.id)),
+                (true, Some(span)) if !valid_source_span(span) => return Err(ValueGraphError::InvalidValueSourceSpan(value.id)),
+                _ => {}
             }
             let expected_phase = if matches!(&value.kind, TypedValueKind::Phi { .. }) { PositionPhase::Entry } else { PositionPhase::Body };
             if value.position.phase != expected_phase { return Err(ValueGraphError::InvalidValuePosition(value.id)); }
@@ -265,6 +290,12 @@ impl TypedSemanticGraph {
                 | TypedStatement::Assignment { block, position, value, .. }
                 | TypedStatement::Output { block, position, value } => (*block, *position, *value),
             };
+            match (statement_source_derived(statement), statement_source_span(statement)) {
+                (true, None) => return Err(ValueGraphError::MissingStatementSourceSpan { block, position }),
+                (false, Some(_)) => return Err(ValueGraphError::InvalidStatementSourceSpan { block, position }),
+                (true, Some(span)) if !valid_source_span(span) => return Err(ValueGraphError::InvalidStatementSourceSpan { block, position }),
+                _ => {}
+            }
             if position.phase != PositionPhase::Body { return Err(ValueGraphError::InvalidStatementPosition(position)); }
             if !reserve_position(block, position) {
                 return Err(ValueGraphError::DuplicatePosition { block, position });
@@ -327,6 +358,12 @@ impl TypedSemanticGraph {
                 if !operation_ids.insert(operation.id) { return Err(ValueGraphError::DuplicateOperation(operation.id)); }
                 if operation.block != block.id {
                     return Err(ValueGraphError::UnknownOperationBlock { operation: operation.id, block: operation.block });
+                }
+                match (operation.source_derived, operation.source_span) {
+                    (true, None) => return Err(ValueGraphError::MissingOperationSourceSpan(operation.id)),
+                    (false, Some(_)) => return Err(ValueGraphError::InvalidOperationSourceSpan(operation.id)),
+                    (true, Some(span)) if !valid_source_span(span) => return Err(ValueGraphError::InvalidOperationSourceSpan(operation.id)),
+                    _ => {}
                 }
                 if operation.position.phase != PositionPhase::Body { return Err(ValueGraphError::InvalidOperationPosition(operation.id)); }
                 if !reserve_position(block.id, operation.position) {
