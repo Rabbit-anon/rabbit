@@ -148,7 +148,7 @@ impl TypedSemanticGraph {
             }
             match &value.kind {
                 TypedValueKind::Integer(_) | TypedValueKind::Boolean(_) => {}
-                TypedValueKind::ReadBinding { binding, source, .. } => {
+                TypedValueKind::ReadBinding { name, binding, source } => {
                     check_use(value.id, *source, value.defining_block, index)?;
                     if self.values[definitions[source]].ty != value.ty {
                         return Err(ValueGraphError::TypeMismatch { value: value.id, operand: *source });
@@ -156,6 +156,9 @@ impl TypedSemanticGraph {
                     let Some(binding_index) = binding_definitions.get(binding).copied() else {
                         return Err(ValueGraphError::UnknownBinding(*binding));
                     };
+                    if self.bindings[binding_index].name != *name {
+                        return Err(ValueGraphError::BindingStatementMismatch(*binding));
+                    }
                     if self.bindings[binding_index].ty != value.ty {
                         return Err(ValueGraphError::BindingTypeMismatch(*binding));
                     }
@@ -792,6 +795,35 @@ mod tests {
         assert_eq!(graph.values.iter().map(|v| v.id).collect::<BTreeSet<_>>().len(), graph.values.len());
         assert!(graph.values.iter().any(|v| matches!(&v.kind, TypedValueKind::ReadBinding { source, .. } if *source != v.id)));
         assert!(graph.validate_values().is_ok());
+    }
+
+    #[test]
+    fn records_stable_binding_identity_and_mutability_in_typed_ir() {
+        let graph = compile_and_check(
+            "genesis 1; sprout main() { let mut count: Int = 1; count = count + 1; echo(count); }",
+            &Policy::default(),
+        ).unwrap();
+        assert_eq!(graph.bindings.len(), 1);
+        let binding = &graph.bindings[0];
+        assert_eq!(binding.name, "count");
+        assert_eq!(binding.ty, SemanticType::Int);
+        assert_eq!(binding.mutability, BindingMutability::Mutable);
+        assert!(graph.statements.iter().any(|statement| matches!(
+            statement,
+            TypedStatement::Assignment { binding: assigned, .. } if *assigned == binding.id
+        )));
+        assert!(graph.values.iter().any(|value| matches!(
+            &value.kind,
+            TypedValueKind::ReadBinding { binding: read, .. } if *read == binding.id
+        )));
+    }
+
+    #[test]
+    fn rejects_assignment_to_immutable_binding_during_lowering() {
+        let error = compile_source(
+            "genesis 1; sprout main() { seed count: Int = 1; count = 2; }",
+        ).unwrap_err();
+        assert!(matches!(error, CompileError::AssignmentToImmutable(name) if name == "count"));
     }
 
     #[test]
