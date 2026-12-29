@@ -3,11 +3,14 @@
 //! rabbit-semantics; evaluation consumes that same graph without reparsing.
 
 use rabbit_semantics::{
-    compiler::{compile_and_check, CompileCheckError, CompileError, SemanticType, TypedSemanticGraph,
+    compiler::{compile_and_check, CompileCheckError, CompileError, TypedSemanticGraph,
         TypedStatement, TypedValueKind, ValueId},
     Policy,
 };
 use std::collections::HashMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RuntimeValue { Int(i64), Bool(bool) }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase { Parse, Type, Runtime }
@@ -43,6 +46,8 @@ fn compile_error(error: CompileCheckError) -> Diagnostic {
         },
         CompileCheckError::Compile(CompileError::UndefinedName(name)) =>
             Diagnostic::type_error("UndefinedName", format!("name '{name}' is not defined before this use")),
+        CompileCheckError::Compile(CompileError::InvalidGraph(error)) =>
+            Diagnostic::type_error("InvalidTypedGraph", format!("compiler emitted an invalid graph: {error:?}")),
         CompileCheckError::Compile(CompileError::TypeMismatch { expected, actual }) =>
             Diagnostic::type_error("TypeMismatch", format!("expected {expected:?}, found {actual:?}")),
         CompileCheckError::ValueGraph(error) =>
@@ -59,8 +64,8 @@ pub fn run(source: &str) -> Result<Vec<String>, Diagnostic> {
     evaluate_graph(&graph)
 }
 
-/// Execute the typed CFG using the condition value attached to each branch block.
-/// Genesis 0 source lowering remains a single block; synthetic typed CFG tests exercise branches.
+/// Execute the typed CFG using typed Bool conditions and actual predecessor edges.
+/// Genesis 0 remains a single-block program; Genesis 1 source lowers if/range control flow.
 fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic> {
     graph.validate_values().map_err(|error| {
         Diagnostic::type_error("InvalidTypedGraph", format!("typed value graph is invalid: {error:?}"))
@@ -68,7 +73,7 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
 
     const MAX_BLOCK_STEPS: usize = 1_000_000;
     let blocks: HashMap<u32, _> = graph.blocks.iter().map(|block| (block.id, block)).collect();
-    let mut cache = HashMap::<ValueId, i64>::new();
+    let mut cache = HashMap::<ValueId, RuntimeValue>::new();
     let mut predecessors = HashMap::<u32, u32>::new();
     let mut output = Vec::new();
     let mut current = graph.entry;
@@ -92,8 +97,7 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
         }
 
         // Statements carry an explicit block identity. Only statements in the
-        // selected block execute; source lowering currently assigns all Genesis 0
-        // statements to its single entry block.
+        // selected block execute; structured source lowering assigns them during CFG construction.
         for statement in &graph.statements {
             let (statement_block, value_id) = match statement {
                 TypedStatement::Binding { block, value, .. } | TypedStatement::Output { block, value } => (*block, *value),
@@ -109,7 +113,12 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
                     evaluate_value(value_id, graph, &mut cache, &predecessors)?;
                 }
                 TypedStatement::Output { .. } => {
-                    output.push(evaluate_value(value_id, graph, &mut cache, &predecessors)?.to_string());
+                    match evaluate_value(value_id, graph, &mut cache, &predecessors)? {
+                        RuntimeValue::Int(value) => output.push(value.to_string()),
+                        RuntimeValue::Bool(_) => return Err(Diagnostic::runtime_error(
+                            "UnsupportedOutputType", "echo currently accepts Int values only",
+                        )),
+                    }
                 }
             }
         }
@@ -125,7 +134,12 @@ fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic>
                     "MissingBranchCondition",
                     format!("branch block {current} has no typed condition value"),
                 ))?;
-                let take_then = evaluate_value(condition, graph, &mut cache, &predecessors)? != 0;
+                let take_then = match evaluate_value(condition, graph, &mut cache, &predecessors)? {
+                    RuntimeValue::Bool(value) => value,
+                    RuntimeValue::Int(_) => return Err(Diagnostic::runtime_error(
+                        "InvalidBranchCondition", "branch condition did not evaluate to Bool",
+                    )),
+                };
                 let target = if take_then { *then_target } else { *else_target };
                 prepare_phi_edge(target, current, graph, &mut cache, &mut predecessors)?;
                 current = target;
@@ -146,7 +160,7 @@ fn prepare_phi_edge(
     target: u32,
     predecessor: u32,
     graph: &TypedSemanticGraph,
-    cache: &mut HashMap<ValueId, i64>,
+    cache: &mut HashMap<ValueId, RuntimeValue>,
     predecessors: &mut HashMap<u32, u32>,
 ) -> Result<(), Diagnostic> {
     predecessors.insert(target, predecessor);
@@ -175,24 +189,26 @@ fn prepare_phi_edge(
 fn evaluate_value(
     id: ValueId,
     graph: &TypedSemanticGraph,
-    cache: &mut HashMap<ValueId, i64>,
+    cache: &mut HashMap<ValueId, RuntimeValue>,
     predecessors: &HashMap<u32, u32>,
-) -> Result<i64, Diagnostic> {
+) -> Result<RuntimeValue, Diagnostic> {
     let value = graph.values.iter().find(|value| value.id == id).ok_or_else(|| {
         Diagnostic::runtime_error("InvalidValueReference", format!("SSA value {} is missing", id.0))
     })?;
     if let Some(cached) = cache.get(&id) {
         return Ok(*cached);
     }
-    if value.ty != SemanticType::Int {
-        return Err(Diagnostic::runtime_error("UnsupportedType", "the Genesis evaluator supports Int only"));
-    }
     let result = match &value.kind {
-        TypedValueKind::Integer(number) => *number,
+        TypedValueKind::Integer(number) => RuntimeValue::Int(*number),
+        TypedValueKind::Boolean(boolean) => RuntimeValue::Bool(*boolean),
         TypedValueKind::ReadBinding { source, .. } => evaluate_value(*source, graph, cache, predecessors)?,
         TypedValueKind::Binary { op, left, right } => {
-            let lhs = evaluate_value(*left, graph, cache, predecessors)?;
-            let rhs = evaluate_value(*right, graph, cache, predecessors)?;
+            let RuntimeValue::Int(lhs) = evaluate_value(*left, graph, cache, predecessors)? else {
+                return Err(Diagnostic::runtime_error("InvalidOperandType", "arithmetic operands must be Int"));
+            };
+            let RuntimeValue::Int(rhs) = evaluate_value(*right, graph, cache, predecessors)? else {
+                return Err(Diagnostic::runtime_error("InvalidOperandType", "arithmetic operands must be Int"));
+            };
             let result = match op {
                 rabbit_semantics::compiler::BinaryOp::Add => lhs.checked_add(rhs),
                 rabbit_semantics::compiler::BinaryOp::Subtract => lhs.checked_sub(rhs),
@@ -201,7 +217,24 @@ fn evaluate_value(
                     return Err(Diagnostic::runtime_error("DivisionByZero", "integer division by zero")),
                 rabbit_semantics::compiler::BinaryOp::Divide => lhs.checked_div(rhs),
             };
-            result.ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "checked Int arithmetic overflowed"))?
+            RuntimeValue::Int(result.ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "checked Int arithmetic overflowed"))?)
+        }
+        TypedValueKind::Compare { op, left, right } => {
+            let RuntimeValue::Int(lhs) = evaluate_value(*left, graph, cache, predecessors)? else {
+                return Err(Diagnostic::runtime_error("InvalidOperandType", "comparison operands must be Int"));
+            };
+            let RuntimeValue::Int(rhs) = evaluate_value(*right, graph, cache, predecessors)? else {
+                return Err(Diagnostic::runtime_error("InvalidOperandType", "comparison operands must be Int"));
+            };
+            let result = match op {
+                rabbit_semantics::compiler::CompareOp::Equal => lhs == rhs,
+                rabbit_semantics::compiler::CompareOp::NotEqual => lhs != rhs,
+                rabbit_semantics::compiler::CompareOp::Less => lhs < rhs,
+                rabbit_semantics::compiler::CompareOp::LessEqual => lhs <= rhs,
+                rabbit_semantics::compiler::CompareOp::Greater => lhs > rhs,
+                rabbit_semantics::compiler::CompareOp::GreaterEqual => lhs >= rhs,
+            };
+            RuntimeValue::Bool(result)
         }
         TypedValueKind::Phi { incoming } => {
             let predecessor = predecessors.get(&value.defining_block).copied().ok_or_else(|| {
@@ -225,6 +258,7 @@ fn evaluate_value(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rabbit_semantics::compiler::SemanticType;
     use serde::Deserialize;
 
     #[derive(Debug, Deserialize)]
@@ -271,6 +305,81 @@ mod tests {
         assert_eq!(run("sprout main() { echo(20 - 5 - 3); }").unwrap(), vec!["12"]);
     }
 
+
+    #[test]
+    fn executes_source_if_and_else_with_strict_boolean_conditions() {
+        assert_eq!(run("genesis 1; sprout main() { if 2 < 3 { echo(7); } else { echo(9); } }").unwrap(), vec!["7"]);
+        assert_eq!(run("genesis 1; sprout main() { if 2 > 3 { echo(7); } else { echo(9); } }").unwrap(), vec!["9"]);
+    }
+
+    #[test]
+    fn executes_source_range_loop_and_loop_carried_phi() {
+        assert_eq!(run("genesis 1; sprout main() { for i in 0..4 { echo(i); } }").unwrap(),
+            vec!["0", "1", "2", "3"]);
+    }
+
+    #[test]
+    fn executes_nested_if_inside_range_loop() {
+        assert_eq!(run("genesis 1; sprout main() { for i in 0..4 { if i < 2 { echo(i); } else { echo(8); } } }").unwrap(),
+            vec!["0", "1", "8", "8"]);
+    }
+
+
+    #[test]
+    fn executes_if_using_a_typed_bool_binding() {
+        assert_eq!(run("genesis 1; sprout main() { seed ready: Bool = true; if ready { echo(5); } }").unwrap(), vec!["5"]);
+    }
+
+    #[test]
+    fn empty_and_descending_ranges_execute_zero_iterations() {
+        assert_eq!(run("genesis 1; sprout main() { for i in 4..4 { echo(i); } for j in 5..2 { echo(j); } echo(9); }").unwrap(), vec!["9"]);
+    }
+
+    #[test]
+    fn range_body_scope_is_recreated_and_loop_name_does_not_escape() {
+        assert_eq!(run("genesis 1; sprout main() { for i in 0..2 { seed next: Int = i + 1; echo(next); } }").unwrap(), vec!["1", "2"]);
+        assert_eq!(run("genesis 1; sprout main() { for i in 0..1 { echo(i); } echo(i); }").unwrap_err().code, "UndefinedName");
+    }
+
+    #[test]
+    fn branch_local_bindings_do_not_escape_the_arm() {
+        assert_eq!(run("genesis 1; sprout main() { if true { seed local: Int = 4; echo(local); } echo(local); }").unwrap_err().code, "UndefinedName");
+    }
+
+
+    #[test]
+    fn supports_all_integer_comparison_operators() {
+        let source = "genesis 1; sprout main() {
+            if 2 == 2 { echo(1); }
+            if 2 != 2 { echo(0); } else { echo(2); }
+            if 2 <= 2 { echo(3); }
+            if 2 >= 2 { echo(4); }
+            if 3 > 2 { echo(5); }
+            if 1 < 2 { echo(6); }
+        }";
+        assert_eq!(run(source).unwrap(), vec!["1", "2", "3", "4", "5", "6"]);
+    }
+
+    #[test]
+    fn rejects_loop_variable_shadowing() {
+        assert_eq!(run("genesis 1; sprout main() {
+            seed index: Int = 9;
+            for index in 0..2 { echo(index); }
+        }").unwrap_err().code, "DuplicateBinding");
+    }
+
+    #[test]
+    fn rejects_integer_as_if_condition() {
+        let error = run("genesis 1; sprout main() { if 1 { echo(1); } }").unwrap_err();
+        assert_eq!(error.code, "TypeMismatch");
+    }
+
+    #[test]
+    fn rejects_bool_output_for_now() {
+        let error = run("genesis 1; sprout main() { echo(true); }").unwrap_err();
+        assert_eq!(error.code, "TypeMismatch");
+    }
+
     #[test]
     fn evaluator_uses_compiler_owned_ssa_graph() {
         let graph = rabbit_semantics::compiler::compile_and_check(
@@ -283,7 +392,9 @@ mod tests {
 
     fn test_value(id: u32, block: u32, kind: TypedValueKind) -> rabbit_semantics::compiler::TypedValue {
         rabbit_semantics::compiler::TypedValue {
-            id: ValueId(id), ty: SemanticType::Int, defining_block: block, kind,
+            id: ValueId(id),
+            ty: if matches!(&kind, TypedValueKind::Boolean(_) | TypedValueKind::Compare { .. }) { SemanticType::Bool } else { SemanticType::Int },
+            defining_block: block, kind,
         }
     }
 
@@ -320,7 +431,7 @@ mod tests {
             test_block(2, Terminator::Jump { target: 3 }),
             test_block(3, Terminator::Return),
         ], vec![
-            test_value(10, 0, TypedValueKind::Integer(1)),
+            test_value(10, 0, TypedValueKind::Boolean(true)),
             test_value(0, 1, TypedValueKind::Integer(11)),
             test_value(1, 2, TypedValueKind::Integer(0)),
             test_value(2, 2, TypedValueKind::Integer(0)),
@@ -347,8 +458,8 @@ mod tests {
             test_block(4, Terminator::Jump { target: 5 }),
             test_block(5, Terminator::Return),
         ], vec![
-            test_value(10, 0, TypedValueKind::Integer(1)),
-            test_value(11, 1, TypedValueKind::Integer(0)),
+            test_value(10, 0, TypedValueKind::Boolean(true)),
+            test_value(11, 1, TypedValueKind::Boolean(false)),
             test_value(0, 2, TypedValueKind::Integer(20)),
             test_value(1, 3, TypedValueKind::Integer(30)),
             test_value(2, 4, TypedValueKind::Integer(40)),
@@ -368,7 +479,7 @@ mod tests {
             test_block(1, Terminator::Return),
             test_block(2, Terminator::Return),
         ], vec![
-            test_value(10, 0, TypedValueKind::Integer(0)),
+            test_value(10, 0, TypedValueKind::Boolean(false)),
             test_value(11, 1, TypedValueKind::Integer(11)),
             test_value(12, 2, TypedValueKind::Integer(22)),
         ], vec![
@@ -383,12 +494,16 @@ mod tests {
         use rabbit_semantics::cfg::Terminator;
         let graph = test_graph(0, vec![
             test_block(0, Terminator::Jump { target: 1 }),
-            test_branch_block(1, ValueId(1), 2, 3),
+            test_branch_block(1, ValueId(6), 2, 3),
             test_block(2, Terminator::Jump { target: 1 }),
             test_block(3, Terminator::Return),
         ], vec![
             test_value(0, 0, TypedValueKind::Integer(1)),
             test_value(1, 1, TypedValueKind::Phi { incoming: vec![(0, ValueId(0)), (2, ValueId(3))] }),
+            test_value(5, 1, TypedValueKind::Integer(0)),
+            test_value(6, 1, TypedValueKind::Compare {
+                op: rabbit_semantics::compiler::CompareOp::Greater, left: ValueId(1), right: ValueId(5),
+            }),
             test_value(2, 2, TypedValueKind::Integer(1)),
             test_value(3, 2, TypedValueKind::Binary {
                 op: rabbit_semantics::compiler::BinaryOp::Subtract, left: ValueId(1), right: ValueId(2),

@@ -1,6 +1,6 @@
 # RABBIT Core Language — Genesis Draft 0
 
-**Status:** experimental, non-normative draft. The implementation must not be treated as stable until conformance tests and a versioned specification exist.
+**Status:** experimental, versioned language specification. Genesis 0 remains the compatibility baseline; the implemented Genesis 1 subset is defined in [Genesis 1 Boolean and Structured Control-Flow Semantics](GENESIS_1_CONTROL_FLOW.md).
 
 ## 1. Design boundary
 
@@ -24,7 +24,7 @@ sprout main() {
 }
 ```
 
-Reserved words in the current prototype: `sprout`, `seed`, `echo`.
+Genesis 0 reserved words: `sprout`, `seed`, `echo`. Genesis 1 additionally reserves `genesis`, `if`, `else`, `for`, `in`, `Bool`, `true`, and `false`.
 
 The syntax is deliberately small. It is a parser experiment, not a commitment to final syntax.
 
@@ -45,7 +45,7 @@ integer      = digit , { digit } ;
 identifier   = letter , { letter | digit | "_" } ;
 ```
 
-The prototype currently accepts integer literals, identifiers, parentheses, and the four arithmetic operators. It recognizes typed integer bindings and output statements. String values, functions with parameters, control flow, and user-defined types are not yet part of the executable subset.
+Genesis 0 accepts integer literals, identifiers, parentheses, and the four arithmetic operators. Genesis 1 adds the distinct `Bool` type, integer comparisons, `if`/`else`, and half-open bounded `for` range loops, selected by an explicit `genesis 1;` declaration. String values, functions with parameters, general `while` loops, assignment, and user-defined types are not yet part of the executable subset.
 
 ## 4. Expression semantics
 
@@ -64,7 +64,7 @@ An identifier resolves to the nearest preceding binding in its lexical block. Du
 
 ## 5. Type and effect direction
 
-The initial prototype has only `Int`. Future type-system design must define inference, generic constraints, effects, and error types explicitly before they are implemented.
+Genesis 0 has only `Int`; Genesis 1 adds `Bool` with strict condition typing. Future type-system design must define inference, generic constraints, effects, and error types explicitly before they are implemented.
 
 Effects are intended to be visible in function and intent contracts. The default program has no ambient filesystem, network, process, or model authority. Capability acquisition and effect propagation remain specification work, not implemented features.
 
