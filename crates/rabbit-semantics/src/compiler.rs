@@ -340,6 +340,12 @@ impl TypedSemanticGraph {
             }
         }
         for block in &self.blocks {
+            match (block.terminator_source_derived, block.terminator_source_span) {
+                (true, None) => return Err(ValueGraphError::MissingTerminatorSourceSpan(block.id)),
+                (false, Some(_)) => return Err(ValueGraphError::InvalidTerminatorSourceSpan(block.id)),
+                (true, Some(span)) if !valid_source_span(span) => return Err(ValueGraphError::InvalidTerminatorSourceSpan(block.id)),
+                _ => {}
+            }
             match (&block.terminator, block.branch_condition) {
                 (Terminator::Branch { .. }, Some(condition)) => {
                     let Some(index) = definitions.get(&condition).copied() else {
@@ -468,6 +474,8 @@ pub enum ValueGraphError {
     InvalidStatementSourceSpan { block: u32, position: BlockPosition },
     MissingOperationSourceSpan(SemanticNodeId),
     InvalidOperationSourceSpan(SemanticNodeId),
+    MissingTerminatorSourceSpan(u32),
+    InvalidTerminatorSourceSpan(u32),
     DuplicateOperation(SemanticNodeId),
     DuplicatePosition { block: u32, position: BlockPosition },
     NonDensePositions { block: u32, phase: PositionPhase },
@@ -1334,13 +1342,15 @@ pub fn compile_and_check(
     graph.validate_values().map_err(CompileCheckError::ValueGraph)?;
     let cfg = graph.control_flow_graph();
     if let Err(diagnostic) = check_dataflow(&cfg, policy) {
-        let span = diagnostic.semantic.as_ref().and_then(|semantic| {
-            let block_id = diagnostic.block?;
-            let mut operations: Vec<_> = graph.blocks.iter()
-                .find(|block| block.id == block_id)?
-                .operations.iter().collect();
-            operations.sort_by_key(|operation| operation.position);
-            operations.get(semantic.instruction_index).and_then(|operation| operation.source_span)
+        let span = diagnostic.block.and_then(|block_id| {
+            let block = graph.blocks.iter().find(|block| block.id == block_id)?;
+            diagnostic.semantic.as_ref()
+                .and_then(|semantic| {
+                    let mut operations: Vec<_> = block.operations.iter().collect();
+                    operations.sort_by_key(|operation| operation.position);
+                    operations.get(semantic.instruction_index).and_then(|operation| operation.source_span)
+                })
+                .or(block.terminator_source_span)
         });
         return Err(CompileCheckError::SemanticAt { diagnostic, span });
     }
