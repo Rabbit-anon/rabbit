@@ -1301,7 +1301,18 @@ pub fn compile_and_check(
 ) -> Result<TypedSemanticGraph, CompileCheckError> {
     let graph = compile_source(source).map_err(CompileCheckError::Compile)?;
     graph.validate_values().map_err(CompileCheckError::ValueGraph)?;
-    check_dataflow(&graph.control_flow_graph(), policy).map_err(CompileCheckError::Semantic)?;
+    let cfg = graph.control_flow_graph();
+    if let Err(diagnostic) = check_dataflow(&cfg, policy) {
+        let span = diagnostic.semantic.as_ref().and_then(|semantic| {
+            let block_id = diagnostic.block?;
+            let mut operations: Vec<_> = graph.blocks.iter()
+                .find(|block| block.id == block_id)?
+                .operations.iter().collect();
+            operations.sort_by_key(|operation| operation.position);
+            operations.get(semantic.instruction_index).and_then(|operation| operation.source_span)
+        });
+        return Err(CompileCheckError::SemanticAt { diagnostic, span });
+    }
     Ok(graph)
 }
 
@@ -1310,6 +1321,7 @@ pub enum CompileCheckError {
     Compile(CompileError),
     ValueGraph(ValueGraphError),
     Semantic(ControlFlowDiagnostic),
+    SemanticAt { diagnostic: ControlFlowDiagnostic, span: Option<SourceSpan> },
 }
 
 #[cfg(test)]
