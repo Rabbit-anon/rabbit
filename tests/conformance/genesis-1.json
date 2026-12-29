@@ -5,97 +5,199 @@
     {
       "id": "G1-BOOL-001",
       "source": "genesis 1; sprout main() { echo(true); echo(false); }",
-      "expected": { "status": "success", "stdout": ["true", "false"] }
+      "expected": {
+        "status": "success",
+        "stdout": [
+          "true",
+          "false"
+        ]
+      }
     },
     {
       "id": "G1-BOOL-002",
       "source": "genesis 1; sprout main() { echo(1 < 2); echo(3 == 4); echo(!false); }",
-      "expected": { "status": "success", "stdout": ["true", "false", "true"] }
+      "expected": {
+        "status": "success",
+        "stdout": [
+          "true",
+          "false",
+          "true"
+        ]
+      }
     },
     {
       "id": "G1-SSA-003",
       "source": "genesis 1; sprout main() { let mut value: Int = 0; if true { value = 5; } else { value = 9; } echo(value); }",
-      "expected": { "status": "success", "stdout": ["5"] }
+      "expected": {
+        "status": "success",
+        "stdout": [
+          "5"
+        ]
+      }
     },
     {
       "id": "G1-FLOW-004",
       "source": "genesis 1; sprout main() { let mut count: Int = 0; for i in 0..5 { if i == 2 { continue; } count = count + 1; if count == 3 { break; } } echo(count); }",
-      "expected": { "status": "success", "stdout": ["3"] }
+      "expected": {
+        "status": "success",
+        "stdout": [
+          "3"
+        ]
+      }
     },
     {
       "id": "G1-WHILE-005",
       "source": "genesis 1; sprout main() { let mut count: Int = 0; while count < 3 { count = count + 1; } echo(count); }",
-      "expected": { "status": "success", "stdout": ["3"] }
+      "expected": {
+        "status": "success",
+        "stdout": [
+          "3"
+        ]
+      }
     },
     {
       "id": "G1-LOOP-006",
       "source": "genesis 1; sprout main() { let mut count: Int = 0; loop { count = count + 1; if count == 2 { break; } } echo(count); }",
-      "expected": { "status": "success", "stdout": ["2"] }
+      "expected": {
+        "status": "success",
+        "stdout": [
+          "2"
+        ]
+      }
     },
     {
       "id": "G1-AND-007",
       "source": "genesis 1; sprout main() { if false && (1 / 0 == 0) { echo(true); } else { echo(false); } }",
-      "expected": { "status": "success", "stdout": ["false"] }
+      "expected": {
+        "status": "success",
+        "stdout": [
+          "false"
+        ]
+      }
     },
     {
       "id": "G1-OR-008",
       "source": "genesis 1; sprout main() { if true || (1 / 0 == 0) { echo(true); } else { echo(false); } }",
-      "expected": { "status": "success", "stdout": ["true"] }
+      "expected": {
+        "status": "success",
+        "stdout": [
+          "true"
+        ]
+      }
     },
     {
       "id": "G1-NESTED-009",
       "source": "genesis 1; sprout main() { let mut value: Int = 0; for i in 0..2 { while value < 2 { if i == 0 { value = value + 1; } else { break; } } } echo(value); }",
-      "expected": { "status": "success", "stdout": ["2"] }
+      "expected": {
+        "status": "success",
+        "stdout": [
+          "2"
+        ]
+      }
     },
     {
       "id": "G1-INT-010",
       "source": "genesis 1; sprout main() { echo((0 - 7) / 2); }",
-      "expected": { "status": "success", "stdout": ["-3"] }
+      "expected": {
+        "status": "success",
+        "stdout": [
+          "-3"
+        ]
+      }
     },
     {
       "id": "G1-ERROR-011",
       "source": "genesis 1; sprout main() { seed value: Int = 1; value = 2; }",
-      "expected": { "status": "error", "phase": "type", "code": "AssignmentToImmutable" }
+      "expected": {
+        "status": "error",
+        "phase": "type",
+        "code": "AssignmentToImmutable"
+      }
     },
     {
       "id": "G1-ERROR-012",
       "source": "genesis 1; sprout main() { break; }",
-      "expected": { "status": "error", "phase": "type", "code": "BreakOutsideLoop" }
+      "expected": {
+        "status": "error",
+        "phase": "type",
+        "code": "BreakOutsideLoop"
+      }
     },
     {
       "id": "G1-ERROR-013",
       "source": "genesis 1; sprout main() { continue; }",
-      "expected": { "status": "error", "phase": "type", "code": "ContinueOutsideLoop" }
+      "expected": {
+        "status": "error",
+        "phase": "type",
+        "code": "ContinueOutsideLoop"
+      }
     },
     {
       "id": "G1-ERROR-014",
       "source": "genesis 1; sprout main() { while 1 {} }",
-      "expected": { "status": "error", "phase": "type", "code": "TypeMismatch" }
+      "expected": {
+        "status": "error",
+        "phase": "type",
+        "code": "TypeMismatch"
+      }
     },
     {
       "id": "G1-ERROR-015",
       "source": "genesis 1; sprout main() { let mut value: Int = 1; value = true; }",
-      "expected": { "status": "error", "phase": "type", "code": "TypeMismatch" }
+      "expected": {
+        "status": "error",
+        "phase": "type",
+        "code": "TypeMismatch"
+      }
     },
     {
       "id": "G1-ERROR-016",
       "source": "genesis 1; sprout main() { if true { let mut local: Int = 1; } local = 2; }",
-      "expected": { "status": "error", "phase": "type", "code": "UndefinedName" }
+      "expected": {
+        "status": "error",
+        "phase": "type",
+        "code": "UndefinedName"
+      }
     },
     {
       "id": "G1-ERROR-017",
       "source": "genesis 1; sprout main() { loop { break; echo(1); } }",
-      "expected": { "status": "error", "phase": "type", "code": "UnreachableStatement" }
+      "expected": {
+        "status": "error",
+        "phase": "type",
+        "code": "UnreachableStatement"
+      }
     },
     {
       "id": "G1-ERROR-018",
       "source": "genesis 1; sprout main() { if 1 && true { echo(1); } }",
-      "expected": { "status": "error", "phase": "type", "code": "TypeMismatch" }
+      "expected": {
+        "status": "error",
+        "phase": "type",
+        "code": "TypeMismatch"
+      }
     },
     {
       "id": "G1-ERROR-019",
       "source": "genesis 1; sprout main() { echo(9223372036854775807 + 1); }",
-      "expected": { "status": "error", "phase": "runtime", "code": "ArithmeticOverflow" }
+      "expected": {
+        "status": "error",
+        "phase": "runtime",
+        "code": "ArithmeticOverflow"
+      }
+    },
+    {
+      "id": "G1-BOOL-020",
+      "source": "genesis 1; sprout main() { echo(7); echo(true); echo(8); echo(false); }",
+      "expected": {
+        "status": "success",
+        "stdout": [
+          "7",
+          "true",
+          "8",
+          "false"
+        ]
+      }
     }
   ]
 }
