@@ -21,12 +21,16 @@ The project is working toward:
 
 Features are implemented only when source code and tests demonstrate them. A design document is not an implementation.
 
+## RABBIT source files
+
+The official RABBIT source-file extension is `.rt`, for example `hello.rt`. The earlier `.rabbit` extension remains accepted for compatibility; new examples and projects should use `.rt`.
+
 ## Run the Genesis 0 reference evaluator
 
 With a stable Rust toolchain installed:
 
 ```sh
-cargo run -p rabbit-eval -- path/to/program.rabbit
+cargo run -p rabbit-eval -- examples/hello.rt
 cargo run -p rabbit-eval -- -
 cargo test --workspace
 ```
