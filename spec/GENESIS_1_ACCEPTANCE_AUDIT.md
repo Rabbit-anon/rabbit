@@ -107,3 +107,32 @@ The specific typed-IR position and source-location blockers identified in sectio
 **Genesis 1 is still not declared stable.** PR #25 remains draft, open, and unmerged. The remediation is pending independent review and explicit acceptance. No merge or deployment has occurred.
 
 The fixed-point analyzer still lacks a mechanized semantic-soundness proof; tests are evidence, not proof. Resource destruction/cleanup remains deferred by the language contract. Native code generation, production runtime, standard library, package manager, and self-hosting remain outside Genesis 1 acceptance and are separate roadmap milestones.
+
+
+## 6. PR #25 review follow-up: binding-version integrity and runtime operand spans
+
+This section records the remediation of two additional findings raised during review of PR #25. It supplements, and does not replace, the original PR #24 audit or the typed-IR remediation evidence in section 5.
+
+### Review findings addressed
+
+- **P1 — Use/SSA consistency:** Instruction::Use now carries the exact source SSA value as its single operation input. Its output must be a matching ReadBinding for the same name and BindingId. The validator checks that the source is defined before the operation and is the binding version reaching that exact position. Mutable-binding merge phis carry their associated BindingId, allowing the reaching-version check to distinguish one binding's phi from another's.
+- **Adversarial regressions:** rejects_use_when_its_source_is_defined_after_the_operation rejects a read whose source is defined after the Use; rejects_use_of_a_stale_ssa_version_after_assignment rejects a read that points to the pre-assignment value after a newer assignment.
+- **P2 — right-operand runtime spans:** arithmetic and comparison right-operand type failures now use the expression's source span, matching the existing left-operand diagnostic behavior.
+- **Diagnostic regressions:** malformed typed-graph tests exercise the evaluator's arithmetic and comparison right-operand failure paths directly and assert that each diagnostic retains the expression span.
+
+### Exact-head workspace CI
+
+The latest candidate is PR #25 head d5989f5e062da2ff3a4351956760cf9842a380a2. GitHub Actions [run #52472751722](https://github.com/Rabbit-anon/rabbit/actions/runs/52472751722) succeeded for that exact head. The workflow checked out merge ref 81d25e1, combining the PR head with PR #24 base e66cd1711f0d834bb3519eba69d39d0b64e018a7, and ran cargo test --workspace.
+
+| Suite | Passed | Failed |
+|---|---:|---:|
+| Evaluator and conformance | 57 | 0 |
+| Semantic/compiler/typed-IR | 92 | 0 |
+| Parser/syntax | 27 | 0 |
+| **Total** | **176** | **0** |
+
+The passing run includes both new Use/SSA adversarial tests and both right-operand source-span tests. No local Rust/Cargo run is claimed.
+
+### Acceptance status remains unchanged
+
+**Genesis 1 is still not declared stable.** PR #25 remains draft, open, and unmerged pending review by someone other than the PR author and explicit acceptance. The fixed-point analyzer still lacks a mechanized semantic-soundness proof; resource destruction/cleanup remains deferred. No merge or deployment has occurred.

@@ -77,6 +77,9 @@ Define an explicit, exhaustive mapping from each `Instruction` variant to its al
 
 - Operations with no value result must have no `output_value`.
 - Operations that produce a value must identify exactly one output, and that output must be owned by the same block and positioned after all inputs.
+- A `Use` operation must have exactly one input: the source SSA value recorded by its `ReadBinding` output. The output's binding identity and name must match the operation.
+- The `Use` source must be available before the operation and must be the current SSA version of that binding at the operation's position. Determine the reaching version from the latest preceding in-block binding/assignment statement, otherwise from the closest dominating binding definition or a binding-associated phi.
+- A phi used as a mutable binding version must carry that binding's `BindingId`; a phi for a different binding is not a valid current version.
 - Each declared operation input must be represented by the instruction's actual semantic operands; unused or omitted input references are invalid.
 - Duplicate input references are permitted only where the instruction semantics genuinely allow them (for example, a same-value binary expression); they must not be silently deduplicated.
 - Unknown or unsupported instruction variants must fail closed.
@@ -118,6 +121,9 @@ Construct graphs directly and assert stable validator error variants/codes for a
 - same-block operand defined after its user despite a lower vector index;
 - same-block statement referencing a value defined later;
 - same-block operation input defined after the operation;
+- `Use` source defined after the `Use` operation;
+- `Use` referencing a stale binding SSA version after an intervening assignment;
+- `Use` input inconsistent with the output `ReadBinding.source`;
 - operation attached to the wrong block;
 - duplicate operation identity;
 - operation input omitted from or inconsistent with its instruction;
