@@ -178,3 +178,40 @@ This is an assistant-performed static review, not an independent GitHub contribu
 ### Acceptance status remains unchanged
 
 **Genesis 1 is not declared stable or accepted.** PR #25 remains draft, open, and unmerged. The fixed-point analyzer still lacks a mechanized semantic-soundness proof; tests are evidence, not proof. Resource destruction/cleanup remains deferred. No merge or deployment has occurred.
+
+
+## 8. Current final-gate status (2026-12-29)
+
+This section supersedes earlier checkpoint SHAs and review-status snapshots above. Sections 1–7 are retained as historical audit evidence; their older candidate heads and CI counts are not the current branch state.
+
+**Current PR:** [#25](https://github.com/Rabbit-anon/rabbit/pull/25)  
+**Current branch:** `compiler/typed-ir-integrity-source-spans`  
+**Current implementation head:** `c646455899ab4dba480558fccab5aef2275a84ce`  
+**Current audit-document head before this addendum:** `ac77dc4753edbcb6192e5d38f5c756bb45ec3c5c`
+
+### Verified implementation and test evidence
+
+- Finding 1 is remediated: every `ReadBinding` requires exactly one matching `Use`; the source identity and current reaching SSA version are validated independently of whether a Use is present in malformed input.
+- Adversarial coverage includes omitted Use, duplicate Use, stale SSA after assignment, stale predecessor-edge phi input, and invalid source ordering.
+- The evaluator loop-carried-phi fixture models its mutable binding and backedge assignment; the validator was not weakened to accommodate the fixture.
+- Exact implementation-head run [#52525390641](https://github.com/Rabbit-anon/rabbit/actions/runs/52525390641) passed the complete `cargo test --workspace` suite: evaluator/conformance 57, semantic/compiler/typed-IR 95, parser/syntax 27; **179 passed, 0 failed**.
+- The documentation-only current-head run [#52527227390](https://github.com/Rabbit-anon/rabbit/actions/runs/52527227390) also passed `cargo test --workspace` with **179 passed, 0 failed**. It tested PR head `ac77dc4753edbcb6192e5d38f5c756bb45ec3c5c` combined with base `e66cd1711f0d834bb3519eba69d39d0b64e018a7`.
+- Repeat assistant static review found no additional P1/P2 defect. This is not an independent contributor review.
+
+### Independent review and acceptance gate
+
+At this audit refresh, GitHub reports **zero submitted PR reviews and zero inline review threads** for PR #25. No reviewer has been requested. The PR author is `Rabbit-anon`; a review submitted by that same account cannot satisfy the independent-review requirement.
+
+The remaining acceptance actions are:
+1. A reviewer other than the PR author examines the current PR head and submits a formal GitHub review.
+2. Any findings are triaged and fixed; the full workspace suite is rerun against the resulting exact head, followed by another review.
+3. The audit is refreshed with the independent review outcome and exact-head CI evidence.
+4. The project owner explicitly accepts Genesis 1.
+
+### Final decision
+
+**Audit implementation evidence: COMPLETE FOR THE CURRENT CANDIDATE. Genesis 1 acceptance: BLOCKED.**
+
+The candidate is not accepted and must not be described as stable. The outstanding independent review and explicit owner acceptance are hard gates, not paperwork that can be replaced by assistant self-review or passing CI.
+
+The fixed-point analyzer still lacks a mechanized semantic-soundness proof; tests are evidence, not proof. Resource destruction/cleanup remains deferred by contract. Native code generation, production runtime, standard library, package manager, and self-hosting remain outside Genesis 1 acceptance. PR #25 remains open and draft; no merge or deployment has occurred; `main` remains untouched.
