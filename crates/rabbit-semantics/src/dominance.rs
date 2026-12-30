@@ -364,6 +364,48 @@ mod tests {
     }
 
     #[test]
+    fn independent_path_oracle_covers_adversarial_cfg_shapes() {
+        let graphs = [
+            // Two distinct backedges into one loop header.
+            ControlFlowGraph { entry: 0, blocks: vec![
+                block(0, Terminator::Jump { target: 1 }),
+                block(1, Terminator::Branch { then_target: 2, else_target: 3 }),
+                block(2, Terminator::Jump { target: 1 }),
+                block(3, Terminator::Jump { target: 4 }),
+                block(4, Terminator::Branch { then_target: 1, else_target: 5 }),
+                block(5, Terminator::Return),
+            ]},
+            // An irreducible SCC with two entry edges from the entry block.
+            ControlFlowGraph { entry: 0, blocks: vec![
+                block(0, Terminator::Branch { then_target: 1, else_target: 2 }),
+                block(1, Terminator::Jump { target: 3 }),
+                block(2, Terminator::Jump { target: 3 }),
+                block(3, Terminator::Branch { then_target: 1, else_target: 2 }),
+            ]},
+            // Nested diamonds.
+            ControlFlowGraph { entry: 0, blocks: vec![
+                block(0, Terminator::Branch { then_target: 1, else_target: 2 }),
+                block(1, Terminator::Jump { target: 3 }),
+                block(2, Terminator::Jump { target: 3 }),
+                block(3, Terminator::Branch { then_target: 4, else_target: 5 }),
+                block(4, Terminator::Jump { target: 6 }),
+                block(5, Terminator::Jump { target: 6 }),
+                block(6, Terminator::Return),
+            ]},
+            // An unreachable block is a predecessor of a reachable block.
+            ControlFlowGraph { entry: 0, blocks: vec![
+                block(0, Terminator::Jump { target: 1 }),
+                block(1, Terminator::Return),
+                block(2, Terminator::Jump { target: 1 }),
+            ]},
+        ];
+
+        for graph in &graphs {
+            assert_dominance_matches_independent_path_oracle(graph);
+        }
+    }
+
+    #[test]
     fn computes_immediate_dominators_for_a_deep_linear_cfg() {
         let count = 256_u32;
         let blocks = (0..count).map(|id| {
