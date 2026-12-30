@@ -401,3 +401,37 @@ Genesis 0 and Genesis 1 conformance suites ran as part of the evaluator/workspac
 **Dominance remediation and exact-head CI: PASS for source head `9e0d31f87465239ba077343d1007ae073ac7afa7`. Genesis 1 acceptance: BLOCKED.**
 
 The independent contributor review and explicit project-owner acceptance gates remain outstanding. The earlier external review remains inconclusive; this remediation and its passing CI do not constitute a formal independent contributor review. The fixed-point analyzer's lack of a mechanized soundness proof, deferred resource cleanup, missing project license, dependency-advisory review, systematic coverage-guided fuzzing, and manual VS Code Extension Host testing remain disclosed limitations/follow-ups. Genesis 2 remains blocked. No merge, release, or deployment is authorized.
+
+## 13. Source-level mutually dependent loop-carried binding regression (2026-12-30)
+
+This section adds source-level coverage for simultaneous loop-carried binding-phi evaluation. It does not change production evaluator behavior, weaken or replace the independent dominance oracle, or alter the Genesis 1 acceptance gates.
+
+### Regression test
+
+- Added to `crates/rabbit-eval/src/lib.rs`:
+  `source_level_mutually_dependent_loop_carried_bindings_use_predecessor_snapshot`.
+- The test compiles and executes an actual Genesis 1 source program with two mutable loop-carried bindings, `a` and `b`.
+- The loop snapshots both old values before assigning either next value:
+  - Initial state: `(a, b) = (1, 2)`.
+  - After iteration 1: `(a, b) = (2, 11)`.
+  - After iteration 2: `(a, b) = (11, 12)`.
+- It asserts the public `run(source)` execution path returns output lines `11` and `12`, in that order.
+- This exercises the source-to-typed-graph-to-evaluator path for mutually dependent loop-carried bindings. The explicit snapshots ensure the two next-state values depend on the same predecessor iteration rather than sequentially observing one another's newly assigned value.
+- The test is regression coverage for simultaneous phi materialization; it is not a formal proof of all phi or SSA semantics.
+
+### Exact-head CI verification
+
+- Source/test commit: `109072455029e411cf7e64141b2295f44f396453`.
+- Exact-head GitHub Actions run [#52764213038](https://github.com/Rabbit-anon/rabbit/actions/runs/52764213038) completed successfully for that exact commit.
+- Workflow job: `genesis-conformance`; all steps completed successfully.
+- Strict workspace Clippy step: passed.
+- `cargo test --workspace --locked` and Genesis 0/Genesis 1 conformance step: passed.
+- This workflow's successful result is recorded for the source/test commit. No test-count breakdown is asserted here because the available job metadata did not expose the individual suite totals.
+
+### Acceptance status and outstanding limitations
+
+**Source-level regression and exact-head CI: PASS for commit `109072455029e411cf7e64141b2295f44f396453`. Genesis 1 acceptance remains BLOCKED.**
+
+The independent dominance path oracle and its production self-loop frontier correction remain intact. This source-level regression supplements the existing hand-built mutually dependent phi graph tests; it does not replace them.
+
+Formal independent contributor review and explicit project-owner acceptance remain outstanding. The fixed-point analyzer still has no mechanized soundness proof. Systematic coverage-guided fuzzing and manual VS Code Extension Host testing remain outstanding. No Genesis 2 implementation, merge, release, or deployment is authorized by this update.
