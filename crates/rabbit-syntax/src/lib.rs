@@ -167,10 +167,60 @@ pub fn parse(source: &str) -> Result<Program, ParseError> {
     Parser::new(lex(source)?).program()
 }
 
-struct Parser { tokens: Vec<Token>, current: usize, language_version: u32 }
+const MAX_PARSE_NESTING: usize = 128;
+
+struct Parser {
+    tokens: Vec<Token>,
+    current: usize,
+    language_version: u32,
+    statement_nesting_depth: usize,
+    expression_nesting_depth: usize,
+}
 
 impl Parser {
-    fn new(tokens: Vec<Token>) -> Self { Self { tokens, current: 0, language_version: 0 } }
+    fn new(tokens: Vec<Token>) -> Self {
+        Self {
+            tokens,
+            current: 0,
+            language_version: 0,
+            statement_nesting_depth: 0,
+            expression_nesting_depth: 0,
+        }
+    }
+
+    fn with_statement_nesting<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<T, ParseError>,
+    ) -> Result<T, ParseError> {
+        if self.statement_nesting_depth >= MAX_PARSE_NESTING {
+            return Err(error_span(
+                self.current().span,
+                format!("maximum parser statement nesting depth of {MAX_PARSE_NESTING} exceeded"),
+            ));
+        }
+
+        self.statement_nesting_depth += 1;
+        let result = parse(self);
+        self.statement_nesting_depth -= 1;
+        result
+    }
+
+    fn with_expression_nesting<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<T, ParseError>,
+    ) -> Result<T, ParseError> {
+        if self.expression_nesting_depth >= MAX_PARSE_NESTING {
+            return Err(error_span(
+                self.current().span,
+                format!("maximum parser expression nesting depth of {MAX_PARSE_NESTING} exceeded"),
+            ));
+        }
+
+        self.expression_nesting_depth += 1;
+        let result = parse(self);
+        self.expression_nesting_depth -= 1;
+        result
+    }
     fn current(&self) -> &Token { &self.tokens[self.current] }
     fn advance(&mut self) -> Token {
         let token = self.tokens[self.current].clone();
@@ -232,10 +282,12 @@ impl Parser {
         Ok(statements)
     }
     fn statement(&mut self) -> Result<Statement, ParseError> {
-        let start = self.current().span.start_byte;
-        let statement = self.statement_inner()?;
-        let end = self.tokens[self.current.saturating_sub(1)].span.end_byte;
-        Ok(Statement::Located { span: SourceSpan::new(start, end), statement: Box::new(statement) })
+        self.with_statement_nesting(|parser| {
+            let start = parser.current().span.start_byte;
+            let statement = parser.statement_inner()?;
+            let end = parser.tokens[parser.current.saturating_sub(1)].span.end_byte;
+            Ok(Statement::Located { span: SourceSpan::new(start, end), statement: Box::new(statement) })
+        })
     }
 
     fn statement_inner(&mut self) -> Result<Statement, ParseError> {
@@ -338,10 +390,12 @@ impl Parser {
     }
     fn expression(&mut self) -> Result<Expr, ParseError> { self.parse_precedence(0) }
     fn parse_precedence(&mut self, min_precedence: u8) -> Result<Expr, ParseError> {
-        let start = self.current().span.start_byte;
-        let expression = self.parse_precedence_inner(min_precedence)?;
-        let end = self.tokens[self.current.saturating_sub(1)].span.end_byte;
-        Ok(Expr::Located { span: SourceSpan::new(start, end), expression: Box::new(expression) })
+        self.with_expression_nesting(|parser| {
+            let start = parser.current().span.start_byte;
+            let expression = parser.parse_precedence_inner(min_precedence)?;
+            let end = parser.tokens[parser.current.saturating_sub(1)].span.end_byte;
+            Ok(Expr::Located { span: SourceSpan::new(start, end), expression: Box::new(expression) })
+        })
     }
 
     fn parse_precedence_inner(&mut self, min_precedence: u8) -> Result<Expr, ParseError> {
@@ -741,6 +795,46 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn deeply_nested_blocks_and_expressions_return_bounded_parse_errors() {
+        let mut accepted_blocks = String::from("genesis 1; sprout main() {");
+        for _ in 0..(MAX_PARSE_NESTING - 1) {
+            accepted_blocks.push_str("if true {");
+        }
+        accepted_blocks.push_str("echo(1);");
+        for _ in 0..(MAX_PARSE_NESTING - 1) {
+            accepted_blocks.push('}');
+        }
+        accepted_blocks.push('}');
+        assert!(parse(&accepted_blocks).is_ok(), "the documented parser limit should be inclusive");
+
+        let mut nested_blocks = String::from("genesis 1; sprout main() {");
+        for _ in 0..MAX_PARSE_NESTING {
+            nested_blocks.push_str("if true {");
+        }
+        nested_blocks.push_str("echo(1);");
+        for _ in 0..MAX_PARSE_NESTING {
+            nested_blocks.push('}');
+        }
+        nested_blocks.push('}');
+        let block_result = std::panic::catch_unwind(|| parse(&nested_blocks));
+        assert!(block_result.is_ok(), "deeply nested blocks must not panic");
+        let block_error = block_result.unwrap().expect_err("excessive block nesting must be rejected");
+        assert!(block_error.message.contains("maximum parser statement nesting depth"));
+        assert!(block_error.span.is_valid_for(&nested_blocks));
+
+        let nested_expression = format!(
+            "genesis 1; sprout main() {{ echo({}1{}); }}",
+            "(".repeat(MAX_PARSE_NESTING + 8),
+            ")".repeat(MAX_PARSE_NESTING + 8),
+        );
+        let expression_result = std::panic::catch_unwind(|| parse(&nested_expression));
+        assert!(expression_result.is_ok(), "deeply nested expressions must not panic");
+        let expression_error = expression_result.unwrap().expect_err("excessive expression nesting must be rejected");
+        assert!(expression_error.message.contains("maximum parser expression nesting depth"));
+        assert!(expression_error.span.is_valid_for(&nested_expression));
     }
 
 }
