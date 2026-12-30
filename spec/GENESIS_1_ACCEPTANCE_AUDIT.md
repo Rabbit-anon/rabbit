@@ -355,3 +355,49 @@ The remaining mandatory gates are:
 The fixed-point analyzer's lack of a mechanized soundness proof remains an assurance limitation and must not be represented as proven. Resource cleanup remains deferred by the normative contract and is not silently added to Genesis 1 scope. The missing project license, dependency-advisory review, systematic coverage-guided fuzzing, and manual VS Code Extension Host session remain disclosed project-quality follow-ups; this audit does not claim they were completed.
 
 Genesis 1 is not accepted or stable at this point. Genesis 2 remains blocked. No merge, release, or deployment is authorized by this audit.
+
+
+## 12. Independent dominance oracle remediation (2026-12-30)
+
+This section records the G1-001 test-quality remediation and the production edge case exposed by the new independent oracle. It does not waive the independent-review or owner-acceptance gates.
+
+### PR #47 — independent path-based dominance oracle
+
+- PR: [#47](https://github.com/Rabbit-anon/rabbit/pull/47), branch `test/genesis-1-independent-dominance-oracle`, stacked on PR #45.
+- Original oracle/remediation head: `b486ca3999f5be739df0803f39c35127be7e2169`.
+- Corrected implementation head: `9e0d31f87465239ba077343d1007ae073ac7afa7`.
+- PR #47 replaces the generated-CFG immediate-dominator check that reused production dominator sets with a test-only path-enumeration oracle. It independently derives reachability and dominator sets by intersecting all simple entry-to-block paths, then derives immediate dominators and dominance frontiers from those sets and the CFG edges.
+- The oracle compares reachability, complete dominator sets, immediate dominators, and dominance frontiers across deterministic generated CFGs. Explicit adversarial cases cover multiple backedges, an irreducible SCC, nested diamonds, and an unreachable predecessor.
+- The oracle is test-only and intentionally bounded to small CFGs; it is not used by production code.
+
+### Failure found and corrected
+
+- Initial exact-head CI [run #52753198772](https://github.com/Rabbit-anon/rabbit/actions/runs/52753198772) failed the generated-CFG dominance test. Clippy passed.
+- The disagreement was a real production dominance-frontier edge case, not an oracle defect: the production algorithm skipped all blocks with fewer than two reachable predecessors. A single-predecessor self-loop can still place a block in its own dominance frontier, including an entry block with a self-loop.
+- Commit `9e0d31f87465239ba077343d1007ae073ac7afa7` changed the production runner algorithm to process every non-empty reachable predecessor set. The oracle was retained; it was not weakened.
+
+### Exact-head CI verification
+
+GitHub Actions [run #52754871895](https://github.com/Rabbit-anon/rabbit/actions/runs/52754871895) completed successfully for corrected source head `9e0d31f87465239ba077343d1007ae073ac7afa7`. The workflow checked out PR #47's merge commit `3c7cd65f74c122b23699ace65ab370f222e15f44`, combining that head with base `8aebff45941b81a35cec9a168e485b1d4e238691`.
+
+The run executed:
+- `cargo clippy --workspace --all-targets --locked -- -D warnings` — passed.
+- `cargo test --workspace --locked` — passed.
+
+Test results from the workflow log:
+
+| Suite | Passed | Failed |
+|---|---:|---:|
+| Evaluator and conformance | 73 | 0 |
+| CLI extensions | 1 | 0 |
+| Semantic/compiler/typed-IR | 110 | 0 |
+| Parser/syntax | 44 | 0 |
+| **Total** | **228** | **0** |
+
+Genesis 0 and Genesis 1 conformance suites ran as part of the evaluator/workspace workflow. This run validates the corrected source head. The audit update itself is documentation-only and requires its own exact-head CI result before the refreshed audit commit can be called CI-verified. The workflow does not run `cargo fmt --all -- --check`, systematic coverage-guided fuzzing, or a mechanized fixed-point soundness proof; none is claimed.
+
+### Acceptance decision
+
+**Dominance remediation and exact-head CI: PASS for source head `9e0d31f87465239ba077343d1007ae073ac7afa7`. Genesis 1 acceptance: BLOCKED.**
+
+The independent contributor review and explicit project-owner acceptance gates remain outstanding. The earlier external review remains inconclusive; this remediation and its passing CI do not constitute a formal independent contributor review. The fixed-point analyzer's lack of a mechanized soundness proof, deferred resource cleanup, missing project license, dependency-advisory review, systematic coverage-guided fuzzing, and manual VS Code Extension Host testing remain disclosed limitations/follow-ups. Genesis 2 remains blocked. No merge, release, or deployment is authorized.
