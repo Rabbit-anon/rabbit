@@ -148,6 +148,8 @@ where
     })?;
 
     let blocks: HashMap<u32, _> = graph.blocks.iter().map(|block| (block.id, block)).collect();
+    let value_indices: HashMap<ValueId, usize> = graph.values.iter().enumerate()
+        .map(|(index, value)| (value.id, index)).collect();
     let mut cache = HashMap::<ValueId, RuntimeValue>::new();
     let mut predecessors = HashMap::<u32, u32>::new();
     // Phi results are computed simultaneously on incoming edges. Keep them
@@ -184,7 +186,7 @@ where
             .map(|value| value.id)
             .collect();
         for value_id in uncached_phi_ids {
-            evaluate_value(value_id, graph, &mut cache, &predecessors)?;
+            evaluate_value(value_id, graph, &mut cache, &predecessors, &value_indices)?;
         }
 
         // The validated block-local positions, not vector insertion order,
@@ -212,7 +214,7 @@ where
             }
             match statement {
                 TypedStatement::Binding { .. } | TypedStatement::Assignment { .. } => {
-                    evaluate_value(value_id, graph, &mut cache, &predecessors)?;
+                    evaluate_value(value_id, graph, &mut cache, &predecessors, &value_indices)?;
                 }
                 TypedStatement::Output { .. } => {
                     match evaluate_value(value_id, graph, &mut cache, &predecessors)? {
@@ -226,7 +228,7 @@ where
         match &block.terminator {
             rabbit_semantics::cfg::Terminator::Return => return Ok(()),
             rabbit_semantics::cfg::Terminator::Jump { target } => {
-                prepare_phi_edge(*target, current, graph, &mut cache, &mut predecessors, &mut pending_phi_values)?;
+                prepare_phi_edge(*target, current, graph, &mut cache, &mut predecessors, &mut pending_phi_values, &value_indices)?;
                 current = *target;
             }
             rabbit_semantics::cfg::Terminator::Branch { then_target, else_target } => {
@@ -235,7 +237,7 @@ where
                     format!("branch block {current} has no typed condition value"),
                     block.terminator_source_span,
                 ))?;
-                let take_then = match evaluate_value(condition, graph, &mut cache, &predecessors)? {
+                let take_then = match evaluate_value(condition, graph, &mut cache, &predecessors, &value_indices)? {
                     RuntimeValue::Bool(value) => value,
                     RuntimeValue::Int(_) => return Err(Diagnostic::runtime_error_at(
                         "InvalidBranchCondition", "branch condition did not evaluate to Bool",
@@ -243,7 +245,7 @@ where
                     )),
                 };
                 let target = if take_then { *then_target } else { *else_target };
-                prepare_phi_edge(target, current, graph, &mut cache, &mut predecessors, &mut pending_phi_values)?;
+                prepare_phi_edge(target, current, graph, &mut cache, &mut predecessors, &mut pending_phi_values, &value_indices)?;
                 current = target;
             }
         }
@@ -266,6 +268,7 @@ fn prepare_phi_edge(
     cache: &mut HashMap<ValueId, RuntimeValue>,
     predecessors: &mut HashMap<u32, u32>,
     pending_phi_values: &mut HashMap<u32, HashMap<ValueId, RuntimeValue>>,
+    value_indices: &HashMap<ValueId, usize>,
 ) -> Result<(), Diagnostic> {
     predecessors.insert(target, predecessor);
     let selected_inputs: Vec<(ValueId, ValueId)> = graph.values.iter()
@@ -280,7 +283,7 @@ fn prepare_phi_edge(
             Diagnostic::runtime_error_at(
                 "InvalidPhiEdge",
                 format!("phi value {} has no input for predecessor block {predecessor}", phi.0),
-                graph.values.iter().find(|value| value.id == phi).and_then(|value| value.source_span),
+                value_indices.get(&phi).and_then(|index| graph.values.get(*index)).and_then(|value| value.source_span),
             )
         }))
         .collect::<Result<_, _>>()?;
@@ -290,7 +293,7 @@ fn prepare_phi_edge(
     // outside `cache`: the destination block's definitions are cleared on entry.
     let mut resolved_phi_values = HashMap::with_capacity(selected_inputs.len());
     for (phi, input) in selected_inputs {
-        let result = evaluate_value(input, graph, cache, predecessors)?;
+        let result = evaluate_value(input, graph, cache, predecessors, value_indices)?;
         resolved_phi_values.insert(phi, result);
     }
     pending_phi_values.insert(target, resolved_phi_values);
@@ -302,6 +305,7 @@ fn evaluate_value(
     graph: &TypedSemanticGraph,
     cache: &mut HashMap<ValueId, RuntimeValue>,
     predecessors: &HashMap<u32, u32>,
+    value_indices: &HashMap<ValueId, usize>,
 ) -> Result<RuntimeValue, Diagnostic> {
     if let Some(cached) = cache.get(&id) {
         return Ok(*cached);
@@ -316,7 +320,7 @@ fn evaluate_value(
         if let Some(cached) = cache.get(&cursor) {
             break *cached;
         }
-        let value = graph.values.iter().find(|value| value.id == cursor).ok_or_else(|| {
+        let value = value_indices.get(&cursor).and_then(|index| graph.values.get(*index)).ok_or_else(|| {
             Diagnostic::runtime_error("InvalidValueReference", format!("SSA value {} is missing", cursor.0))
         })?;
         match &value.kind {
@@ -324,7 +328,7 @@ fn evaluate_value(
                 pending.push((cursor, *op, *right, value.source_span));
                 cursor = *left;
             }
-            _ => break evaluate_non_binary_value(cursor, graph, cache, predecessors)?,
+            _ => break evaluate_non_binary_value(cursor, graph, cache, predecessors, value_indices)?,
         }
     };
 
@@ -334,7 +338,7 @@ fn evaluate_value(
                 "InvalidOperandType", "arithmetic operands must be Int", source_span,
             ));
         };
-        let RuntimeValue::Int(rhs) = evaluate_value(right, graph, cache, predecessors)? else {
+        let RuntimeValue::Int(rhs) = evaluate_value(right, graph, cache, predecessors, value_indices)? else {
             return Err(Diagnostic::runtime_error_at(
                 "InvalidOperandType", "arithmetic operands must be Int", source_span,
             ));
@@ -361,26 +365,27 @@ fn evaluate_non_binary_value(
     graph: &TypedSemanticGraph,
     cache: &mut HashMap<ValueId, RuntimeValue>,
     predecessors: &HashMap<u32, u32>,
+    value_indices: &HashMap<ValueId, usize>,
 ) -> Result<RuntimeValue, Diagnostic> {
-    let value = graph.values.iter().find(|value| value.id == id).ok_or_else(|| {
+    let value = value_indices.get(&id).and_then(|index| graph.values.get(*index)).ok_or_else(|| {
         Diagnostic::runtime_error("InvalidValueReference", format!("SSA value {} is missing", id.0))
     })?;
     let result = match &value.kind {
         TypedValueKind::Integer(number) => RuntimeValue::Int(*number),
         TypedValueKind::Boolean(boolean) => RuntimeValue::Bool(*boolean),
-        TypedValueKind::ReadBinding { source, .. } => evaluate_value(*source, graph, cache, predecessors)?,
+        TypedValueKind::ReadBinding { source, .. } => evaluate_value(*source, graph, cache, predecessors, value_indices)?,
         TypedValueKind::Binary { .. } => unreachable!("binary values are evaluated by the iterative left-spine path"),
         TypedValueKind::Not { operand } => {
-            let RuntimeValue::Bool(operand_value) = evaluate_value(*operand, graph, cache, predecessors)? else {
+            let RuntimeValue::Bool(operand_value) = evaluate_value(*operand, graph, cache, predecessors, value_indices)? else {
                 return Err(Diagnostic::runtime_error_at("InvalidOperandType", "logical NOT operand must be Bool", value.source_span));
             };
             RuntimeValue::Bool(!operand_value)
         }
         TypedValueKind::Compare { op, left, right } => {
-            let RuntimeValue::Int(lhs) = evaluate_value(*left, graph, cache, predecessors)? else {
+            let RuntimeValue::Int(lhs) = evaluate_value(*left, graph, cache, predecessors, value_indices)? else {
                 return Err(Diagnostic::runtime_error_at("InvalidOperandType", "comparison operands must be Int", value.source_span));
             };
-            let RuntimeValue::Int(rhs) = evaluate_value(*right, graph, cache, predecessors)? else {
+            let RuntimeValue::Int(rhs) = evaluate_value(*right, graph, cache, predecessors, value_indices)? else {
                 return Err(Diagnostic::runtime_error_at("InvalidOperandType", "comparison operands must be Int", value.source_span));
             };
             let result = match op {
@@ -405,7 +410,7 @@ fn evaluate_non_binary_value(
                     "InvalidPhiEdge",
                     format!("phi value {} has no input for predecessor block {predecessor}", id.0),
                 ))?;
-            evaluate_value(selected, graph, cache, predecessors)?
+            evaluate_value(selected, graph, cache, predecessors, value_indices)?
         }
     };
     cache.insert(id, result);
