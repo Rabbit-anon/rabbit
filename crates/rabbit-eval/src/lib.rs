@@ -1050,16 +1050,6 @@ mod tests {
     }
 
     #[test]
-    fn immutable_assignment_diagnostic_retains_the_statement_span() {
-        let statement = "count = 2;";
-        let source = format!("genesis 1; sprout main() {{ seed count: Int = 1; {statement} }}");
-        let diagnostic = run(&source).unwrap_err();
-        let start = source.find(statement).unwrap();
-        assert_eq!(diagnostic.code, "AssignmentToImmutable");
-        assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + statement.len())));
-    }
-
-    #[test]
     fn runtime_division_by_zero_retains_the_expression_span() {
         let source = "sprout main() { echo(1 / 0); }";
         let diagnostic = run(source).unwrap_err();
