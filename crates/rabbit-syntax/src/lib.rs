@@ -438,7 +438,7 @@ impl Parser {
                 loop {
                     match cursor {
                         Expr::Binary { op, left, right } => {
-                            rest.push((*op, *right));
+                            rest.push((op, *right));
                             cursor = *left;
                         }
                         other => { cursor = other; break; }
