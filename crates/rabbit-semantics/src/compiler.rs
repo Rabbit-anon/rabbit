@@ -692,6 +692,7 @@ pub enum CompileError {
     InvalidGraph(ValueGraphError),
     TypeMismatch { expected: SemanticType, actual: SemanticType },
     AssignmentToImmutable(String),
+    DuplicateBinding(String),
     BreakOutsideLoop,
     ContinueOutsideLoop,
     UnreachableStatement,
@@ -726,6 +727,7 @@ struct Compiler {
     value_types: BTreeMap<String, SemanticType>,
     binding_values: BTreeMap<String, ValueId>,
     binding_ids: BTreeMap<String, BindingId>,
+    binding_scopes: BTreeMap<String, String>,
     binding_mutability: BTreeMap<String, BindingMutability>,
     bindings: Vec<TypedBinding>,
     blocks: Vec<TypedBasicBlock>,
@@ -826,11 +828,20 @@ impl Compiler {
         self.define_value(ty, TypedValueKind::Phi { binding: Some(binding), incoming })
     }
 
+    fn is_shadowing_binding(&self, name: &str) -> bool {
+        self.binding_scopes.get(name).is_some_and(|declared_scope| {
+            self.scope_stack.last() != Some(declared_scope)
+        })
+    }
+
     fn declare_binding(&mut self, name: &str, ty: SemanticType, mutability: BindingMutability) -> BindingId {
         let id = BindingId(self.next_binding);
         self.next_binding += 1;
         self.bindings.push(TypedBinding { id, name: name.to_owned(), ty, mutability });
         self.binding_ids.insert(name.to_owned(), id);
+        if let Some(scope) = self.scope_stack.last() {
+            self.binding_scopes.insert(name.to_owned(), scope.clone());
+        }
         self.binding_mutability.insert(name.to_owned(), mutability);
         id
     }
@@ -977,6 +988,9 @@ impl Compiler {
             match statement {
                 Statement::Located { .. } => unreachable!("located statements are unwrapped before lowering"),
                 Statement::Binding { name, ty, value, mutable } => {
+                    if self.is_shadowing_binding(name) {
+                        return Err(CompileError::DuplicateBinding(name.clone()));
+                    }
                     let value_id = self.expression(value)?;
                     let actual = self.type_of(value_id);
                     let expected = match ty { TypeName::Int => SemanticType::Int, TypeName::Bool => SemanticType::Bool };
@@ -1102,6 +1116,9 @@ impl Compiler {
                     }
                 }
                 Statement::ForRange { name, start, end, body } => {
+                    if self.binding_ids.contains_key(name) {
+                        return Err(CompileError::DuplicateBinding(name.clone()));
+                    }
                     let start_id = self.expression(start)?;
                     let end_id = self.expression(end)?;
                     let start_type = self.type_of(start_id);
@@ -1114,6 +1131,10 @@ impl Compiler {
                     }
 
                     let preheader = self.current_block;
+                    if self.binding_ids.contains_key(name) {
+                        return Err(CompileError::DuplicateBinding(name.clone()));
+                    }
+                    let outer_binding_scopes = self.binding_scopes.clone();
                     let loop_scope = self.next_scope;
                     self.next_scope += 1;
                     let for_scope_name = format!("for.{name}.{loop_scope}");
@@ -1199,6 +1220,7 @@ impl Compiler {
                     self.value_types = outer_types.clone();
                     self.binding_values = outer_bindings;
                     self.binding_ids = outer_ids;
+                    self.binding_scopes = outer_binding_scopes;
                     self.binding_mutability = outer_mutability;
                     for (binding_name, phi) in &loop_binding_phis {
                         self.binding_values.insert(binding_name.clone(), *phi);
@@ -1457,6 +1479,7 @@ impl Compiler {
         let saved_types = self.value_types.clone();
         let saved_bindings = self.binding_values.clone();
         let saved_ids = self.binding_ids.clone();
+        let saved_binding_scopes = self.binding_scopes.clone();
         let saved_mutability = self.binding_mutability.clone();
         let saved_scopes = self.scope_stack.clone();
         let scope = self.next_scope;
@@ -1474,6 +1497,7 @@ impl Compiler {
         self.value_types = saved_types;
         self.binding_values = saved_bindings;
         self.binding_ids = saved_ids;
+        self.binding_scopes = saved_binding_scopes;
         self.binding_mutability = saved_mutability;
         self.scope_stack = saved_scopes;
         for (name, mutability) in &self.binding_mutability {
@@ -1501,7 +1525,8 @@ fn lower_parsed(program: &ParsedProgram, source: &str) -> Result<TypedSemanticGr
         language_version: program.language_version, current_block: 0,
         current_terminated: false, scope_stack: Vec::new(), loop_stack: Vec::new(),
         value_types: BTreeMap::new(), binding_values: BTreeMap::new(),
-        binding_ids: BTreeMap::new(), binding_mutability: BTreeMap::new(), bindings: Vec::new(),
+        binding_ids: BTreeMap::new(), binding_scopes: BTreeMap::new(),
+        binding_mutability: BTreeMap::new(), bindings: Vec::new(),
         blocks: vec![TypedBasicBlock {
             id: 0, operations: Vec::new(), branch_condition: None,
             terminator_source_span: None, terminator_source_derived: false,

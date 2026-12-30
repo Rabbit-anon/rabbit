@@ -68,6 +68,8 @@ fn compile_error(error: CompileCheckError) -> Diagnostic {
             Diagnostic::type_error("TypeMismatch", format!("expected {expected:?}, found {actual:?}")),
         CompileCheckError::Compile(CompileError::AssignmentToImmutable(name)) =>
             Diagnostic::type_error("AssignmentToImmutable", format!("binding '{name}' is immutable and cannot be assigned")),
+        CompileCheckError::Compile(CompileError::DuplicateBinding(name)) =>
+            Diagnostic::type_error("DuplicateBinding", format!("binding '{name}' is already declared in an enclosing or current scope")),
         CompileCheckError::Compile(CompileError::BreakOutsideLoop) =>
             Diagnostic::type_error("BreakOutsideLoop", "break must be inside a loop"),
         CompileCheckError::Compile(CompileError::ContinueOutsideLoop) =>
@@ -949,11 +951,23 @@ mod tests {
     }
 
     #[test]
-    fn rejects_loop_variable_shadowing() {
-        assert_eq!(run("genesis 1; sprout main() {
-            seed index: Int = 9;
-            for index in 0..2 { echo(index); }
-        }").unwrap_err().code, "DuplicateBinding");
+    fn rejects_shadowing_with_duplicate_binding_diagnostics() {
+        let cases = [
+            // Immutable outer bindings must not be shadowed by a range variable.
+            "genesis 1; sprout main() { seed index: Int = 9; for index in 0..2 { echo(index); } }",
+            // Mutable outer bindings previously corrupted loop-carried phi metadata.
+            "genesis 1; sprout main() { let mut index: Int = 9; for index in 0..2 { echo(index); } }",
+            // Nested declarations must be rejected before they overwrite outer binding metadata.
+            "genesis 1; sprout main() { let mut value: Int = 1; while value < 2 { seed value: Bool = true; } }",
+            "genesis 1; sprout main() { let mut value: Int = 1; if true { seed value: Bool = true; value = 2; } }",
+            // Duplicate declarations in the same scope use the same diagnostic.
+            "genesis 1; sprout main() { seed value: Int = 1; seed value: Int = 2; }",
+        ];
+        for source in cases {
+            let error = run(source).unwrap_err();
+            assert_eq!(error.phase, Phase::Type);
+            assert_eq!(error.code, "DuplicateBinding", "wrong diagnostic for: {source}");
+        }
     }
 
     #[test]
