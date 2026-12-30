@@ -107,19 +107,33 @@ where
     F: FnMut(&str),
 {
     let graph = compile_and_check(source, &Policy::default()).map_err(compile_error)?;
-    evaluate_graph(&graph, &mut emit)
+    evaluate_graph_with_emit(&graph, &mut emit)
 }
 
-/// Execute the typed CFG using typed Bool conditions and actual predecessor edges.
-/// Genesis 0 remains a single-block program; Genesis 1 source lowers if/range control flow.
-fn evaluate_graph<F>(graph: &TypedSemanticGraph, emit: &mut F) -> Result<(), Diagnostic>
+/// Collect output for internal callers that require the historical evaluator result.
+fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic> {
+    evaluate_graph_with_step_limit(graph, 1_000_000)
+}
+
+/// Execute the typed CFG and deliver output as each echo statement is evaluated.
+fn evaluate_graph_with_emit<F>(graph: &TypedSemanticGraph, emit: &mut F) -> Result<(), Diagnostic>
 where
     F: FnMut(&str),
 {
-    evaluate_graph_with_step_limit(graph, 1_000_000, emit)
+    evaluate_graph_with_step_limit_and_emit(graph, 1_000_000, emit)
 }
 
-fn evaluate_graph_with_step_limit<F>(
+/// Execute with a bounded number of block steps while collecting successful output.
+fn evaluate_graph_with_step_limit(
+    graph: &TypedSemanticGraph,
+    max_block_steps: usize,
+) -> Result<Vec<String>, Diagnostic> {
+    let mut output = Vec::new();
+    evaluate_graph_with_step_limit_and_emit(graph, max_block_steps, &mut |line| output.push(line.to_owned()))?;
+    Ok(output)
+}
+
+fn evaluate_graph_with_step_limit_and_emit<F>(
     graph: &TypedSemanticGraph,
     max_block_steps: usize,
     emit: &mut F,
