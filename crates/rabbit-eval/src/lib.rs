@@ -1492,7 +1492,7 @@ mod tests {
             let expected = marker.map_or(
                 SourceSpan::new(source.len(), source.len()),
                 |token| {
-                    let start = source.find(token).unwrap();
+                    let start = source.rfind(token).unwrap();
                     SourceSpan::new(start, start + token.len())
                 },
             );
