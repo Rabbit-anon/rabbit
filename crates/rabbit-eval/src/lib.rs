@@ -696,7 +696,7 @@ mod tests {
 
     #[test]
     fn rejects_long_left_associative_source_expression_before_recursive_lowering() {
-        let chain = std::iter::repeat("1").take(10_000).collect::<Vec<_>>().join(" + ");
+        let chain = std::iter::repeat_n("1", 10_000).collect::<Vec<_>>().join(" + ");
         let source = format!("genesis 1; sprout main() {{ echo({chain}); }}");
 
         let diagnostic = run(&source).expect_err("oversized expression must fail safely");
