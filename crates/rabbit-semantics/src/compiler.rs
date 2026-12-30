@@ -385,7 +385,7 @@ impl TypedSemanticGraph {
                     if incoming_blocks != expected {
                         return Err(ValueGraphError::IncompletePhi { value: value.id });
                     }
-                    if incoming.len() < 2 {
+                    if incoming.is_empty() {
                         return Err(ValueGraphError::PhiNeedsMultipleInputs(value.id));
                     }
                 }
