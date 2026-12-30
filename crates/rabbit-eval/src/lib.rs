@@ -1448,7 +1448,7 @@ mod tests {
     fn unicode_parse_diagnostic_maps_byte_span_to_utf16_range() {
         use rabbit_syntax::source_map::{SourceMap, SourcePosition};
 
-        let source = "sprout main() { echo(1); }\\n😀";
+        let source = "sprout main() { echo(1); }\n😀";
         let diagnostic = run(source).unwrap_err();
         let span = diagnostic.source_span.expect("parse diagnostic should retain its span");
         let map = SourceMap::new(source);
