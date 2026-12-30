@@ -8,6 +8,7 @@ Declarative Visual Studio Code language support for RABBIT source files.
 - Continues to recognize `.rabbit` for compatibility.
 - Syntax highlighting for the currently implemented lexer tokens and Genesis 0/Genesis 1 keywords.
 - Bracket matching, automatic brace/parenthesis pairing, and indentation after opening braces.
+- Line comments use `//`; block comments are not supported.
 - Snippets for a minimal program, Genesis 1 program, integer binding, and output statement.
 
 This extension intentionally does not provide language-server features. It has no compiler integration, diagnostics, autocomplete, go-to-definition, refactoring, formatter, debugger, or runtime launcher. Those require stable toolchain/editor protocols and are not implemented by this package.
