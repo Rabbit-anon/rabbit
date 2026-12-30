@@ -695,6 +695,18 @@ mod tests {
     }
 
     #[test]
+    fn rejects_long_left_associative_source_expression_before_recursive_lowering() {
+        let chain = std::iter::repeat("1").take(10_000).collect::<Vec<_>>().join(" + ");
+        let source = format!("genesis 1; sprout main() {{ echo({chain}); }}");
+
+        let diagnostic = run(&source).expect_err("oversized expression must fail safely");
+        assert_eq!(diagnostic.phase, Phase::Parse);
+        assert_eq!(diagnostic.code, "ParseError");
+        assert!(diagnostic.message.contains("maximum expression node count"));
+        assert!(diagnostic.source_span.is_some_and(|span| span.is_valid_for(&source)));
+    }
+
+    #[test]
     fn source_level_mutually_dependent_loop_carried_bindings_use_predecessor_snapshot() {
         let source = "genesis 1; sprout main() {
             let mut a: Int = 1;
