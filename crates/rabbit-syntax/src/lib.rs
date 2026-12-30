@@ -52,6 +52,11 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
     while i < bytes.len() {
         let b = bytes[i];
         if b.is_ascii_whitespace() { i += 1; continue; }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' { i += 1; }
+            continue;
+        }
         if b.is_ascii_alphabetic() || b == b'_' {
             let start = i;
             i += 1;
@@ -506,6 +511,21 @@ impl Parser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ignores_line_comments_and_preserves_division_tokens() {
+        let source = "// leading comment λ
+sprout main() {
+    echo(6 / 2); // trailing comment λ
+}
+// final comment without a newline";
+        let tokens = lex(source).unwrap();
+        assert_eq!(tokens.first().map(|token| &token.kind), Some(&TokenKind::Sprout));
+        assert!(tokens.iter().any(|token| token.kind == TokenKind::Slash));
+        assert!(!tokens.iter().any(|token| matches!(&token.kind, TokenKind::Ident(name) if name == "leading" || name == "trailing")));
+        let program = parse(source).unwrap();
+        assert_eq!(program.name, "main");
+    }
+
     #[test]
     fn lexes_reserved_words_comparisons_boolean_operators_and_ranges() {
         let tokens = lex("genesis 1; sprout main() { if true { for i in 0..3 { echo(i); } } }").unwrap();
