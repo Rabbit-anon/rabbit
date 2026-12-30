@@ -1,6 +1,7 @@
 {
   "scopeName": "source.rabbit",
   "patterns": [
+    { "name": "comment.line.double-slash.rabbit", "match": "//.*$" },
     {
       "name": "meta.function.rabbit",
       "match": "\\b(sprout)(\\s+)([A-Za-z_][A-Za-z0-9_]*)",

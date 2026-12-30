@@ -12,7 +12,7 @@ Declarative Visual Studio Code language support for RABBIT source files.
 
 This extension intentionally does not provide language-server features. It has no compiler integration, diagnostics, autocomplete, go-to-definition, refactoring, formatter, debugger, or runtime launcher. Those require stable toolchain/editor protocols and are not implemented by this package.
 
-The current RABBIT lexer does not define comments or string literals, so this extension does not invent comment or string syntax.
+The RABBIT lexer supports `//` line comments through LF, CR, or end-of-file. The TextMate grammar and editor configuration recognize the same line-comment syntax. Block comments and string literals are not currently defined.
 
 ## Run locally
 

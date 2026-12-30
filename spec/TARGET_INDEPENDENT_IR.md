@@ -48,11 +48,13 @@ The implementation also derives the immediate dominator and dominance frontier. 
 
 The initial implementation uses a straightforward iterative algorithm suitable for the current prototype. A more efficient algorithm may replace it only if it preserves the same observable analysis results and passes the same graph corpus.
 
-## 5. Phi semantics and current limitation
+## 5. Phi semantics and implemented Genesis 1 control flow
 
-A phi is an edge-selected value merge. When execution enters block (b) from predecessor (p), each phi in (b) selects exactly the input associated with (p). It is not an ordinary eager expression and must not evaluate every incoming operand.
+A phi is an edge-selected value merge. When execution enters block (b) from predecessor (p), each phi in (b) selects exactly the input associated with (p). It is not an ordinary eager expression and must not evaluate every incoming operand. For loop-carried and mutually dependent phis, selected incoming values are resolved against the unchanged predecessor-iteration state before any destination phi is published.
 
-The current Genesis source grammar emits one basic block and no phi values. The evaluator therefore still rejects phi execution. This PR establishes dominance-aware validation and the IR contract; edge-aware phi execution is a separate required milestone before source-level branches or loops are introduced.
+The implemented Genesis 1 source subset emits multi-block CFGs for conditional branches, range loops, while loops, unconditional loops, and loop exits. Mutable bindings and loop indices use explicit phi values where control-flow paths merge. The reference evaluator executes these CFG edges and materializes phi values on edge traversal.
+
+This is a prototype implementation, not a complete optimizer IR or native backend. It does not establish correctness for arbitrary future transformations or every possible graph shape; the validation and test corpus define the currently exercised contract.
 
 ## 6. Verification
 
