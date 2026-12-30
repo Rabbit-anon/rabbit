@@ -1418,4 +1418,50 @@ mod tests {
 
 
 
+
+
+    #[test]
+    fn nested_undefined_name_diagnostic_highlights_the_identifier_only() {
+        let source = "genesis 1; sprout main() { echo((1 + missing) * 2); }";
+        let diagnostic = run(source).unwrap_err();
+        let start = source.find("missing").unwrap();
+        assert_eq!(diagnostic.code, "UndefinedName");
+        assert_eq!(
+            diagnostic.source_span,
+            Some(SourceSpan::new(start, start + "missing".len()))
+        );
+    }
+
+    #[test]
+    fn nested_type_mismatch_diagnostic_highlights_the_invalid_leaf_expression() {
+        let source = "genesis 1; sprout main() { echo(1 + (2 * true)); }";
+        let diagnostic = run(source).unwrap_err();
+        let start = source.find("true").unwrap();
+        assert_eq!(diagnostic.code, "TypeMismatch");
+        assert_eq!(
+            diagnostic.source_span,
+            Some(SourceSpan::new(start, start + "true".len()))
+        );
+    }
+
+    #[test]
+    fn unicode_parse_diagnostic_maps_byte_span_to_utf16_range() {
+        use rabbit_syntax::source_map::{SourceMap, SourcePosition};
+
+        let source = "sprout main() { echo(1); }\\n😀";
+        let diagnostic = run(source).unwrap_err();
+        let span = diagnostic.source_span.expect("parse diagnostic should retain its span");
+        let map = SourceMap::new(source);
+
+        assert_eq!(diagnostic.code, "ParseError");
+        assert_eq!(span.end_byte - span.start_byte, "😀".len());
+        assert_eq!(
+            map.range(span),
+            (
+                SourcePosition { line: 1, character: 0 },
+                SourcePosition { line: 1, character: 2 },
+            )
+        );
+    }
+
 }
