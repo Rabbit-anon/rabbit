@@ -695,6 +695,30 @@ mod tests {
     }
 
     #[test]
+    fn source_level_mutually_dependent_loop_carried_bindings_use_predecessor_snapshot() {
+        let source = "genesis 1; sprout main() {
+            let mut a: Int = 1;
+            let mut b: Int = 2;
+            let mut iteration: Int = 0;
+            while iteration < 2 {
+                seed old_a: Int = a;
+                seed old_b: Int = b;
+                a = old_b;
+                b = old_a + 10;
+                iteration = iteration + 1;
+            }
+            echo(a);
+            echo(b);
+        }";
+
+        // Each loop-carried binding must read the same predecessor iteration:
+        // (a, b) = (1, 2) -> (2, 11) -> (11, 12).
+        // Sequentially publishing one phi before resolving the other would
+        // allow the second input to observe a partially updated state.
+        assert_eq!(run(source).unwrap(), vec!["11", "12"]);
+    }
+
+    #[test]
     fn carries_mutable_ssa_versions_across_range_loop_iterations() {
         assert_eq!(run("genesis 1; sprout main() {
             let mut count: Int = 0;
