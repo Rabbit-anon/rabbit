@@ -1445,6 +1445,30 @@ mod tests {
     }
 
     #[test]
+    fn assignment_type_mismatch_diagnostic_highlights_the_invalid_value() {
+        let source = "genesis 1; sprout main() { let mut count: Int = 1; count = true; }";
+        let diagnostic = run(source).unwrap_err();
+        let start = source.find("true").unwrap();
+        assert_eq!(diagnostic.code, "TypeMismatch");
+        assert_eq!(
+            diagnostic.source_span,
+            Some(SourceSpan::new(start, start + "true".len()))
+        );
+    }
+
+    #[test]
+    fn immutable_assignment_diagnostic_highlights_the_target_identifier() {
+        let source = "genesis 1; sprout main() { seed count: Int = 1; count = 2; }";
+        let diagnostic = run(source).unwrap_err();
+        let start = source.rfind("count").unwrap();
+        assert_eq!(diagnostic.code, "AssignmentToImmutable");
+        assert_eq!(
+            diagnostic.source_span,
+            Some(SourceSpan::new(start, start + "count".len()))
+        );
+    }
+
+    #[test]
     fn unicode_parse_diagnostic_maps_byte_span_to_utf16_range() {
         use rabbit_syntax::source_map::{SourceMap, SourcePosition};
 
