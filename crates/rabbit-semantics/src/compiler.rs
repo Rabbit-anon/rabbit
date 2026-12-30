@@ -1637,13 +1637,28 @@ mod tests {
     }
 
     #[test]
-    fn rejects_boolean_arithmetic_operands_and_result() {
+    fn rejects_boolean_arithmetic_operands() {
         let graph = TypedSemanticGraph {
-            function_name: "bad-boolean-arithmetic".into(), source_text: String::new(), entry: 0,
+            function_name: "boolean-arithmetic-operands".into(), source_text: String::new(), entry: 0,
             blocks: vec![TypedBasicBlock { id: 0, operations: vec![], branch_condition: None, terminator_source_span: None, terminator_source_derived: false, terminator: Terminator::Return }],
             values: vec![
                 TypedValue { id: ValueId(0), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Boolean(true) },
                 TypedValue { id: ValueId(1), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(1), source_span: None, source_derived: false, kind: TypedValueKind::Boolean(false) },
+                TypedValue { id: ValueId(2), ty: SemanticType::Int, defining_block: 0, position: BlockPosition::body(2), source_span: None, source_derived: false, kind: TypedValueKind::Binary { op: BinaryOp::Add, left: ValueId(0), right: ValueId(1) } },
+            ],
+            statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
+        };
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::InvalidArithmeticType(ValueId(2))));
+    }
+
+    #[test]
+    fn rejects_arithmetic_with_boolean_result_type() {
+        let graph = TypedSemanticGraph {
+            function_name: "boolean-arithmetic-result".into(), source_text: String::new(), entry: 0,
+            blocks: vec![TypedBasicBlock { id: 0, operations: vec![], branch_condition: None, terminator_source_span: None, terminator_source_derived: false, terminator: Terminator::Return }],
+            values: vec![
+                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 0, position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Integer(1) },
+                TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 0, position: BlockPosition::body(1), source_span: None, source_derived: false, kind: TypedValueKind::Integer(2) },
                 TypedValue { id: ValueId(2), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(2), source_span: None, source_derived: false, kind: TypedValueKind::Binary { op: BinaryOp::Add, left: ValueId(0), right: ValueId(1) } },
             ],
             statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
