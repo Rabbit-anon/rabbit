@@ -87,21 +87,62 @@ fn compile_error(error: CompileCheckError) -> Diagnostic {
 
 /// Compile, validate, and evaluate one Genesis program using a single typed graph.
 /// Returns one formatted output line for each echo statement, in source order.
+///
+/// This collecting convenience API preserves its historical all-or-error result.
+/// Use [`run_with_output`] when output emitted before a runtime failure must remain
+/// observable.
 pub fn run(source: &str) -> Result<Vec<String>, Diagnostic> {
     let graph = compile_and_check(source, &Policy::default()).map_err(compile_error)?;
     evaluate_graph(&graph)
 }
 
-/// Execute the typed CFG using typed Bool conditions and actual predecessor edges.
-/// Genesis 0 remains a single-block program; Genesis 1 source lowers if/range control flow.
-fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic> {
-    evaluate_graph_with_step_limit(graph, 1_000_000)
+/// Compile and evaluate a Genesis program, delivering each `echo` line immediately.
+///
+/// Lines emitted before a runtime error remain observable through `emit`; the
+/// returned diagnostic still reports the failure. Parse and type errors occur
+/// before execution and therefore emit no lines.
+pub fn run_with_output<F>(source: &str, mut emit: F) -> Result<(), Diagnostic>
+where
+    F: FnMut(&str),
+{
+    let graph = compile_and_check(source, &Policy::default()).map_err(compile_error)?;
+    evaluate_graph_with_emit(&graph, &mut emit)
 }
 
+/// Collect output for internal callers that require the historical evaluator result.
+fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic> {
+    let mut output = Vec::new();
+    evaluate_graph_with_emit(graph, &mut |line| output.push(line.to_owned()))?;
+    Ok(output)
+}
+
+/// Execute the typed CFG and deliver output as each echo statement is evaluated.
+fn evaluate_graph_with_emit<F>(graph: &TypedSemanticGraph, emit: &mut F) -> Result<(), Diagnostic>
+where
+    F: FnMut(&str),
+{
+    evaluate_graph_with_step_limit_and_emit(graph, 1_000_000, emit)
+}
+
+/// Execute with a bounded number of block steps while collecting successful output.
+#[cfg(test)]
 fn evaluate_graph_with_step_limit(
     graph: &TypedSemanticGraph,
     max_block_steps: usize,
 ) -> Result<Vec<String>, Diagnostic> {
+    let mut output = Vec::new();
+    evaluate_graph_with_step_limit_and_emit(graph, max_block_steps, &mut |line| output.push(line.to_owned()))?;
+    Ok(output)
+}
+
+fn evaluate_graph_with_step_limit_and_emit<F>(
+    graph: &TypedSemanticGraph,
+    max_block_steps: usize,
+    emit: &mut F,
+) -> Result<(), Diagnostic>
+where
+    F: FnMut(&str),
+{
     graph.validate_values().map_err(|error| {
         Diagnostic::type_error("InvalidTypedGraph", format!("typed value graph is invalid: {error:?}"))
     })?;
@@ -113,7 +154,6 @@ fn evaluate_graph_with_step_limit(
     // separate from the cache because destination-block definitions are
     // invalidated when that block is entered again.
     let mut pending_phi_values = HashMap::<u32, HashMap<ValueId, RuntimeValue>>::new();
-    let mut output = Vec::new();
     let mut current = graph.entry;
 
     for _ in 0..max_block_steps {
@@ -176,15 +216,15 @@ fn evaluate_graph_with_step_limit(
                 }
                 TypedStatement::Output { .. } => {
                     match evaluate_value(value_id, graph, &mut cache, &predecessors)? {
-                        RuntimeValue::Int(value) => output.push(value.to_string()),
-                        RuntimeValue::Bool(value) => output.push(value.to_string()),
+                        RuntimeValue::Int(value) => emit(&value.to_string()),
+                        RuntimeValue::Bool(value) => emit(&value.to_string()),
                     }
                 }
             }
         }
 
         match &block.terminator {
-            rabbit_semantics::cfg::Terminator::Return => return Ok(output),
+            rabbit_semantics::cfg::Terminator::Return => return Ok(()),
             rabbit_semantics::cfg::Terminator::Jump { target } => {
                 prepare_phi_edge(*target, current, graph, &mut cache, &mut predecessors, &mut pending_phi_values)?;
                 current = *target;
@@ -1070,6 +1110,17 @@ mod tests {
         let start = source.find("if 1").unwrap() + "if ".len();
         assert_eq!(diagnostic.code, "TypeMismatch");
         assert_eq!(diagnostic.source_span, Some(SourceSpan::new(start, start + 1)));
+    }
+
+    #[test]
+    fn runtime_error_keeps_output_emitted_before_the_failure_observable() {
+        let source = "sprout main() { echo(11); echo(1 / 0); echo(22); }";
+        let mut emitted = Vec::new();
+        let diagnostic = run_with_output(source, |line| emitted.push(line.to_owned())).unwrap_err();
+
+        assert_eq!(emitted, vec!["11"]);
+        assert_eq!(diagnostic.phase, Phase::Runtime);
+        assert_eq!(diagnostic.code, "DivisionByZero");
     }
 
     #[test]
