@@ -475,6 +475,55 @@ mod tests {
     }
 
     #[test]
+    fn rejects_malformed_typed_graph_before_evaluation() {
+        use rabbit_semantics::cfg::Terminator;
+        use rabbit_semantics::compiler::{
+            BlockPosition, SemanticType, TypedBasicBlock, TypedSemanticGraph, TypedValue,
+            TypedValueKind, ValueId,
+        };
+        use std::collections::BTreeMap;
+
+        let graph = TypedSemanticGraph {
+            function_name: "malformed-boolean-arithmetic".into(),
+            source_text: String::new(),
+            entry: 0,
+            blocks: vec![TypedBasicBlock {
+                id: 0, operations: vec![], branch_condition: None,
+                terminator_source_span: None, terminator_source_derived: false,
+                terminator: Terminator::Return,
+            }],
+            values: vec![
+                TypedValue {
+                    id: ValueId(0), ty: SemanticType::Bool, defining_block: 0,
+                    position: BlockPosition::body(0), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Boolean(true),
+                },
+                TypedValue {
+                    id: ValueId(1), ty: SemanticType::Bool, defining_block: 0,
+                    position: BlockPosition::body(1), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Boolean(false),
+                },
+                TypedValue {
+                    id: ValueId(2), ty: SemanticType::Bool, defining_block: 0,
+                    position: BlockPosition::body(2), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Binary {
+                        op: rabbit_semantics::compiler::BinaryOp::Add,
+                        left: ValueId(0), right: ValueId(1),
+                    },
+                },
+            ],
+            statements: vec![],
+            bindings: vec![],
+            value_types: BTreeMap::new(),
+        };
+
+        let error = evaluate_graph(&graph).expect_err("invalid typed IR must be rejected before evaluation");
+        assert_eq!(error.phase, Phase::Type);
+        assert_eq!(error.code, "InvalidTypedGraph");
+        assert!(error.message.contains("InvalidArithmeticType"));
+    }
+
+    #[test]
     fn evaluates_long_genesis_zero_left_associative_arithmetic_without_stack_growth() {
         let chain = std::iter::repeat_n("1", 10_000).collect::<Vec<_>>().join(" + ");
         let source = format!("sprout main() {{ echo({chain}); }}");

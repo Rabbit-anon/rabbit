@@ -794,6 +794,17 @@ sprout main() {
     }
 
     #[test]
+    fn genesis_zero_accepts_255_and_257_node_arithmetic_chains() {
+        for terms in [128, 129] {
+            // Binary arithmetic trees have 2*n - 1 counted nodes, so an exact
+            // 256-node arithmetic-only expression is not representable.
+            let chain = std::iter::repeat_n("1", terms).collect::<Vec<_>>().join(" + ");
+            let source = format!("sprout main() {{ echo({chain}); }}");
+            assert!(parse(&source).is_ok(), "Genesis 0 must accept {terms} terms");
+        }
+    }
+
+    #[test]
     fn genesis_zero_accepts_arithmetic_chains_beyond_genesis_one_budget() {
         let chain = std::iter::repeat_n("1", 129).collect::<Vec<_>>().join(" + ");
         let source = format!("sprout main() {{ echo({chain}); }}");
