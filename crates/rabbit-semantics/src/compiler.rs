@@ -692,6 +692,7 @@ pub enum CompileError {
     InvalidGraph(ValueGraphError),
     TypeMismatch { expected: SemanticType, actual: SemanticType },
     AssignmentToImmutable(String),
+    DuplicateBinding(String),
     BreakOutsideLoop,
     ContinueOutsideLoop,
     UnreachableStatement,
@@ -977,6 +978,9 @@ impl Compiler {
             match statement {
                 Statement::Located { .. } => unreachable!("located statements are unwrapped before lowering"),
                 Statement::Binding { name, ty, value, mutable } => {
+                    if self.binding_ids.contains_key(name) {
+                        return Err(CompileError::DuplicateBinding(name.clone()));
+                    }
                     let value_id = self.expression(value)?;
                     let actual = self.type_of(value_id);
                     let expected = match ty { TypeName::Int => SemanticType::Int, TypeName::Bool => SemanticType::Bool };
@@ -1102,6 +1106,9 @@ impl Compiler {
                     }
                 }
                 Statement::ForRange { name, start, end, body } => {
+                    if self.binding_ids.contains_key(name) {
+                        return Err(CompileError::DuplicateBinding(name.clone()));
+                    }
                     let start_id = self.expression(start)?;
                     let end_id = self.expression(end)?;
                     let start_type = self.type_of(start_id);
