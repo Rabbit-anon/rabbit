@@ -83,16 +83,19 @@ The architecture is a sequence of explicit, validated representations. Each phas
 .rt source files
       |
       v
-Source Manager + Module/Import Resolver
+Source Manager + Explicit Source Discovery
       |
       v
 Lexer + Source Map
       |
       v
-Parser -> AST
+Parser -> AST + Import Declarations
       |
       v
-Name Resolution + Declaration Collection
+Module Graph / Import Resolution
+      |
+      v
+Declaration Collection + Name Resolution
       |
       v
 Typed Semantic Analysis
@@ -128,24 +131,28 @@ Runnable artifact        Object/code artifact
 
 The spacing in the first diagram label is visual only: source files use the literal `.rt` extension.
 
-### 4.1 Source manager and module resolver
+### 4.1 Source management and module resolution
 
-Responsibilities:
-- Load source files through a bounded, capability-controlled input interface.
-- Assign stable source-file identities for one compilation.
-- Preserve exact byte offsets and line/column mappings.
+These are separate operations even though they share the source manager.
+
+**Source discovery and loading** responsibilities:
+- Accept an explicit root source-file list or project manifest; do not infer project membership from arbitrary directory enumeration.
+- Read source files through a bounded, capability-controlled input interface.
+- Assign stable source-file identities for one compilation and preserve exact byte offsets and line/column mappings.
+- Record source hashes and reject unreadable, missing, oversized, or changed-during-read inputs.
+
+**Module graph resolution** runs only after the relevant source units have been lexed and parsed. It consumes parsed module declarations and import nodes; it must not attempt to resolve source-level imports before parsing has exposed them.
 - Resolve imports deterministically using an explicit search path and project manifest.
-- Detect duplicate module identities, import cycles where disallowed, missing modules and path escapes.
-- Record source hashes and the exact dependency graph in the build manifest.
+- Detect duplicate module identities, missing modules, disallowed import cycles and path escapes.
+- Record the exact dependency graph in the build manifest.
 
 Requirements:
-- No implicit network fetches.
-- No arbitrary filesystem access. The compiler receives an explicit set of readable roots and a separately granted output directory.
+- No implicit network fetches and no arbitrary filesystem access. The compiler receives explicit readable roots and a separately granted output directory.
 - Canonicalize and validate paths before opening files; reject traversal outside allowed roots.
 - Define case-sensitivity and Unicode normalization behavior for module names and paths before stabilizing the module system.
-- Compilation must fail clearly on unreadable, missing, oversized, or changed-during-read inputs.
+- Define deterministic diagnostic ordering when parsing or resolving multiple source units fails.
 
-The module system is a language prerequisite; it is not present in the current Genesis 1 source subset.
+The module system is a language prerequisite; it is not present in the current Genesis 1 source subset. The required phase order is source discovery/loading -> lexing/parsing -> module graph resolution -> declaration collection/name resolution.
 
 ### 4.2 Lexer and source mapping
 
@@ -299,9 +306,9 @@ Priority meanings:
 | Multiple functions | P0 | Function declarations, calls, parameters, return types, return statements, recursion policy and call evaluation order. |
 | Module/import system | P0 | Module identity, visibility, import syntax, deterministic resolution, cycles and duplicate definitions. |
 | Strings and bytes | P0 | UTF-8 text, byte sequences, indexing/iteration rules, equality, slicing and safe conversion boundaries. |
-| Dynamic collections | P0 | At least bounded/dynamic arrays or vectors, indexing, iteration, capacity/length and allocation failure behavior. |
+| Dynamic collections | P0 | At least bounded/dynamic arrays or vectors, indexing, iteration, capacity/length, mutation/aliasing rules and specified allocation-failure behavior. |
 | Records and tagged unions | P0 | Struct/record and enum/sum types sufficient to represent tokens, AST nodes, types, diagnostics and IR instructions. |
-| References/indirection | P0 | A safe way to represent recursive AST/type/IR structures, with explicit aliasing and lifetime rules. |
+| Memory, allocation and indirection | P0 | A normative memory model sufficient for recursive AST/type/IR structures: allocation/deallocation, mutation and aliasing, lifetime validity, recursion, out-of-memory behavior, and deterministic resource cleanup. The first compiler may use arenas plus checked handles, but only if handle validity and arena lifetime are specified and enforced. |
 | Error values | P0 | A specified Result/Option-like model, propagation and error construction; compiler errors must not rely on panics. |
 | File input | P0 | Capability-gated, bounded source-file reading with deterministic I/O errors. |
 | File output | P0 | Capability-gated artifact writing, temporary-file/atomic-replacement semantics and output-path restrictions. |
@@ -349,30 +356,37 @@ It does not initially require concurrency, intent computation, network access, p
 
 ## 6. Bootstrap architecture and trust model
 
-### 6.1 Critical bootstrap gap
+### 6.1 Critical bootstrap gap and seed compiler
 
-The current Rust implementation is a reference evaluator and semantic compiler pipeline; it does not currently provide a native code generator or a general mechanism to produce a standalone executable from arbitrary RABBIT source. Therefore it cannot, as it stands, compile `rabbitc.rt` into a self-contained compiler executable.
+The current Rust implementation is a reference parser/semantic pipeline/evaluator for a narrow source subset. It has no general code generator and cannot compile the proposed compiler-host profile. It therefore cannot currently compile `rabbitc.rt` into a runnable compiler artifact.
 
-Before self-hosting can begin, the project must explicitly select and implement a temporary bootstrap route. Permitted routes under the existing policy include:
-1. Extend the temporary Rust bootstrap with a minimal, auditable compilation backend for the compiler-host profile; or
-2. Produce and independently verify a bootstrap compiler artifact through a separately documented build process.
+The first usable bootstrap must be a **temporary seed compiler**. Under the existing independence charter, this seed may extend the Rust bootstrap with the minimum front end, semantic checks and backend needed for the selected compiler-host profile. This temporary seed is not RABBITC, must be kept small and auditable, and must be disposable. Its Rust implementation must not be treated as the permanent home of any RABBITC compiler phase.
 
-This is an explicit temporary bootstrap exception, not permission to write permanent RABBITC phases in Rust. The selected route must state which components are temporary, what artifact they produce, how the artifact is trusted, and when the temporary route is retired.
+Before B1 begins, a reviewed bootstrap decision record must specify:
+- the exact compiler-host language profile and the subset the seed supports;
+- which temporary Rust components are added or changed, and which existing components are reused;
+- the artifact produced (for example, versioned RABBIT bytecode or a target-native executable/object);
+- the runtime/loader that executes that artifact at each stage;
+- the target platform, linker/assembler boundary if any, and required tool versions;
+- how the seed is built, pinned, tested, inspected and independently verified;
+- which temporary components are deleted or made optional at each retirement milestone.
 
-A RABBIT interpreter that merely executes RABBITC source is useful for experiments but does not, by itself, satisfy native self-hosting or remove the host runtime dependency.
+The seed must compile the same normative RABBIT profile exposed to ordinary programs. No undocumented compiler-only syntax, intrinsic or semantic privilege is permitted. If a temporary bootstrap intrinsic is unavoidable, it must be individually specified, tested, clearly marked temporary, and have an explicit removal milestone. The default policy is no compiler-only language extensions.
+
+A RABBIT interpreter that merely executes RABBITC source is useful for experiments but does not produce a standalone compiler artifact. If RABBITC is emitted as bytecode and that bytecode runs on a temporary Rust VM, compiler-source self-rebuild may be demonstrated, but the compiler toolchain still has a Rust runtime dependency. That state must not be called Rust-independent.
 
 ### 6.2 Bootstrap stages
 
 | Stage | Description | Exit evidence |
 |---|---|---|
 | B0 — Reference baseline | Preserve the existing Rust parser/semantic checker/evaluator as an executable behavioral reference for its supported profile. | Exact source revision, toolchain, conformance results and limitations recorded. |
-| B1 — Bootstrap compiler capability | Build the minimum temporary compilation path needed to compile the compiler-host profile. | It compiles a small, versioned set of RABBIT programs into a documented executable or execution artifact. |
-| B2 — RABBITC first build | Use B1 to compile the RABBIT-written compiler sources. | A RABBITC artifact is produced; it compiles ordinary supported `.rt` programs and passes the shared conformance suite. |
-| B3 — Self-rebuild | Use the B2 RABBITC artifact to compile the same RABBITC source tree. | B2 and B3 artifacts are identical or match a documented reproducible normalization rule; tests pass. |
+| B1 — Temporary seed compiler | Extend/build the disposable Rust seed to compile the selected compiler-host profile and emit the artifact chosen by the bootstrap decision record. | A versioned RABBIT test corpus compiles; the artifact runs through its explicitly identified temporary or native runtime; exact source/toolchain/artifact provenance is recorded. |
+| B2 — RABBITC first build | Use B1 to compile the RABBIT-written compiler sources. | The compiler implementation source is `.rt`; the produced compiler artifact compiles ordinary supported `.rt` programs and passes the shared conformance suite. Its execution runtime is explicitly recorded. |
+| B3 — Compiler-source self-rebuild | Use the B2 RABBITC artifact to compile the same RABBITC source tree. | B2 and B3 artifacts are identical or match a documented reproducible normalization rule; tests pass. This proves compiler-source self-rebuild only, not Rust-free execution if the artifact still requires a Rust VM/runtime. |
 | B4 — Bootstrap comparison | Rebuild through an independent stage/path and compare compiler behavior and artifacts. | Trust assumptions, artifact hashes, differential results and residual bootstrap risks are published. |
 | B5 — Bootstrap retirement | Remove Rust from required compiler build and execution paths. | Clean environment without Rust builds and runs the supported RABBITC toolchain and passes the full conformance suite. |
 
-“Self-hosting” must not be claimed at B2 merely because compiler source is written in RABBIT. At minimum, B3 must be achieved, and the exact supported scope must be stated. Full toolchain independence additionally requires the runtime, standard library, package manager and required developer tools to meet their own retirement criteria.
+Do not claim compiler-source self-rebuild at B2 merely because compiler source is written in RABBIT. B3 demonstrates a RABBITC artifact rebuilding its own source, but the term **full toolchain self-hosting/independence** is reserved for the later gate where the compiler artifact, runtime, standard library, package manager and required developer tools build and execute without Rust. A B3 compiler running on a temporary Rust VM remains Rust-dependent.
 
 ### 6.3 Trust and reproducibility
 
@@ -394,6 +408,8 @@ The design must distinguish:
 - Compiler filesystem authority: explicitly granted source roots and output destinations.
 - Program runtime APIs: allocation, arithmetic, standard I/O and other language-defined operations.
 - Native platform boundary: ABI, system calls, executable format, loader, linker and platform-specific services.
+
+The filesystem host contract must define root containment and path canonicalization, symlink/junction handling, case sensitivity, race behavior, and the guarantees available when creating temporary outputs and replacing final artifacts. “Atomic replacement” is not assumed to be identical across filesystems or operating systems. The selected host target must document the strongest supported guarantee and the failure behavior when that guarantee is unavailable. Failed compilation must not leave a partial artifact advertised as successful.
 
 The deterministic core must not require network access. Optional package downloads, remote caches, model services and cloud execution must remain opt-in adapters and must not be needed for ordinary compilation.
 
@@ -540,8 +556,8 @@ Architecture approval is not language-feature approval. The P0 compiler-host pro
 
 ## 13. Open decisions requiring explicit resolution
 
-1. **Bootstrap backend:** extend the temporary Rust implementation with a minimal code generator, or establish another independently verified bootstrap artifact path?
-2. **First execution target:** RABBIT-owned bytecode/VM first, or native executable generation first?
+1. **Bootstrap backend:** what exact temporary seed compiler changes are required to support the selected compiler-host profile and produce the first runnable artifact?
+2. **First execution target:** RABBIT-owned bytecode/VM first, or native executable generation first? The decision must also state which runtime executes compiler artifacts before and after Rust retirement.
 3. **Initial host target:** which operating system and architecture are supported first?
 4. **Module system:** what is the normative module identity, import syntax, visibility and cycle policy?
 5. **Memory model:** what source-level ownership/reference model supports recursive AST/IR structures and dynamic collections safely?
