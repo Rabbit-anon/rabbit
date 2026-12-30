@@ -136,6 +136,8 @@ pub enum Expr {
     Located { span: SourceSpan, expression: Box<Expr> },
     Integer(i64), Boolean(bool), Name(String),
     Binary { op: BinaryOp, left: Box<Expr>, right: Box<Expr> },
+    /// Flat left-associative arithmetic chain used by Genesis 0 for stack-safe compatibility.
+    BinaryChain { first: Box<Expr>, rest: Vec<(BinaryOp, Expr)> },
     Compare { op: CompareOp, left: Box<Expr>, right: Box<Expr> },
     Not(Box<Expr>),
     Logical { op: LogicalOp, left: Box<Expr>, right: Box<Expr> },
@@ -408,7 +410,7 @@ impl Parser {
 
     fn record_expression_node(&mut self, span: SourceSpan) -> Result<(), ParseError> {
         self.expression_node_count += 1;
-        if self.expression_node_count > MAX_EXPRESSION_NODES {
+        if self.language_version >= 1 && self.expression_node_count > MAX_EXPRESSION_NODES {
             return Err(error_span(
                 span,
                 format!("maximum expression node count of {MAX_EXPRESSION_NODES} exceeded"),
@@ -423,6 +425,29 @@ impl Parser {
             let end = parser.tokens[parser.current.saturating_sub(1)].span.end_byte;
             Ok(Expr::Located { span: SourceSpan::new(start, end), expression: Box::new(expression) })
         })
+    }
+
+    fn append_binary_chain(left: Expr, op: BinaryOp, right: Expr) -> Expr {
+        match left {
+            Expr::BinaryChain { first, mut rest } => {
+                rest.push((op, right));
+                Expr::BinaryChain { first, rest }
+            }
+            mut cursor => {
+                let mut rest = vec![(op, right)];
+                loop {
+                    match cursor {
+                        Expr::Binary { op, left, right } => {
+                            rest.push((*op, *right));
+                            cursor = *left;
+                        }
+                        other => { cursor = other; break; }
+                    }
+                }
+                rest.reverse();
+                Expr::BinaryChain { first: Box::new(cursor), rest }
+            }
+        }
     }
 
     fn parse_precedence_inner(&mut self, min_precedence: u8) -> Result<Expr, ParseError> {
@@ -480,7 +505,11 @@ impl Parser {
                         TokenKind::Star => BinaryOp::Multiply, TokenKind::Slash => BinaryOp::Divide,
                         _ => unreachable!(),
                     };
-                    Expr::Binary { op, left: Box::new(left), right: Box::new(right) }
+                    if self.language_version == 0 && self.expression_node_count > MAX_EXPRESSION_NODES {
+                        Self::append_binary_chain(left, op, right)
+                    } else {
+                        Expr::Binary { op, left: Box::new(left), right: Box::new(right) }
+                    }
                 }
             };
         }
@@ -762,6 +791,15 @@ sprout main() {
         let error = parse(&source).expect_err("parentheses must not reset expression budget");
         assert!(error.message.contains("maximum expression node count of 256 exceeded"));
         assert!(error.span.is_valid_for(&source));
+    }
+
+    #[test]
+    fn genesis_zero_accepts_arithmetic_chains_beyond_genesis_one_budget() {
+        let chain = std::iter::repeat_n("1", 129).collect::<Vec<_>>().join(" + ");
+        let source = format!("sprout main() {{ echo({chain}); }}");
+        let program = parse(&source).expect("Genesis 0 arithmetic compatibility is not capped by the Genesis 1 AST budget");
+        let Statement::Output(expression) = program.statements[0].unspanned() else { panic!("expected output"); };
+        assert!(matches!(expression.unspanned(), Expr::BinaryChain { .. }));
     }
 
     #[test]
