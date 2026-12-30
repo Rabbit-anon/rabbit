@@ -531,6 +531,15 @@ mod tests {
     }
 
     #[test]
+    fn long_genesis_zero_arithmetic_chain_preserves_left_to_right_overflow() {
+        let tail = std::iter::repeat_n(" - 1", 128).collect::<String>();
+        let source = format!("sprout main() {{ echo(9223372036854775807 + 1{tail}); }}");
+        let error = run(&source).expect_err("the first left-associative addition must overflow");
+        assert_eq!(error.phase, Phase::Runtime);
+        assert_eq!(error.code, "ArithmeticOverflow");
+    }
+
+    #[test]
     fn evaluates_mutually_dependent_loop_phis_from_a_predecessor_snapshot() {
         use rabbit_semantics::cfg::Terminator;
         use rabbit_semantics::compiler::{
