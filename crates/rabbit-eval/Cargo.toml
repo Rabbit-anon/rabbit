@@ -8,6 +8,7 @@ description = "Reference evaluator for the implemented RABBIT Genesis 0/1 source
 rabbit-semantics = { path = "../rabbit-semantics" }
 
 [dev-dependencies]
+rabbit-syntax = { path = "../rabbit-syntax" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
