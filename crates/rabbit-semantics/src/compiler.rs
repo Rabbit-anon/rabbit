@@ -1675,6 +1675,42 @@ mod tests {
     }
 
     #[test]
+    fn rejects_phi_with_no_predecessor_inputs() {
+        let graph = TypedSemanticGraph {
+            function_name: "test".into(),
+            source_text: String::new(),
+            entry: 0,
+            blocks: vec![
+                TypedBasicBlock {
+                    id: 0, operations: vec![], branch_condition: None,
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Return,
+                },
+                TypedBasicBlock {
+                    id: 1, operations: vec![], branch_condition: None,
+                    terminator_source_span: None, terminator_source_derived: false,
+                    terminator: Terminator::Return,
+                },
+            ],
+            values: vec![
+                TypedValue {
+                    id: ValueId(0), ty: SemanticType::Int, defining_block: 1,
+                    position: BlockPosition::entry(0), source_span: None,
+                    source_derived: false,
+                    kind: TypedValueKind::Phi { binding: None, incoming: vec![] },
+                },
+            ],
+            statements: vec![],
+            bindings: vec![],
+            value_types: BTreeMap::new(),
+        };
+        assert_eq!(
+            graph.validate_values(),
+            Err(ValueGraphError::PhiNeedsMultipleInputs(ValueId(0))),
+        );
+    }
+
+    #[test]
     fn accepts_phi_inputs_from_a_common_dominator_on_each_incoming_edge() {
         let graph = TypedSemanticGraph {
             function_name: "test".into(), source_text: String::new(), entry: 0, blocks: phi_test_blocks(),
