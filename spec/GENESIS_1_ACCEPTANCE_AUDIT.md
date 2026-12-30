@@ -355,3 +355,145 @@ The remaining mandatory gates are:
 The fixed-point analyzer's lack of a mechanized soundness proof remains an assurance limitation and must not be represented as proven. Resource cleanup remains deferred by the normative contract and is not silently added to Genesis 1 scope. The missing project license, dependency-advisory review, systematic coverage-guided fuzzing, and manual VS Code Extension Host session remain disclosed project-quality follow-ups; this audit does not claim they were completed.
 
 Genesis 1 is not accepted or stable at this point. Genesis 2 remains blocked. No merge, release, or deployment is authorized by this audit.
+
+
+## 12. Independent dominance oracle remediation (2026-12-30)
+
+This section records the G1-001 test-quality remediation and the production edge case exposed by the new independent oracle. It does not waive the independent-review or owner-acceptance gates.
+
+### PR #47 — independent path-based dominance oracle
+
+- PR: [#47](https://github.com/Rabbit-anon/rabbit/pull/47), branch `test/genesis-1-independent-dominance-oracle`, stacked on PR #45.
+- Original oracle/remediation head: `b486ca3999f5be739df0803f39c35127be7e2169`.
+- Corrected implementation head: `9e0d31f87465239ba077343d1007ae073ac7afa7`.
+- PR #47 replaces the generated-CFG immediate-dominator check that reused production dominator sets with a test-only path-enumeration oracle. It independently derives reachability and dominator sets by intersecting all simple entry-to-block paths, then derives immediate dominators and dominance frontiers from those sets and the CFG edges.
+- The oracle compares reachability, complete dominator sets, immediate dominators, and dominance frontiers across deterministic generated CFGs. Explicit adversarial cases cover multiple backedges, an irreducible SCC, nested diamonds, and an unreachable predecessor.
+- The oracle is test-only and intentionally bounded to small CFGs; it is not used by production code.
+
+### Failure found and corrected
+
+- Initial exact-head CI [run #52753198772](https://github.com/Rabbit-anon/rabbit/actions/runs/52753198772) failed the generated-CFG dominance test. Clippy passed.
+- The disagreement was a real production dominance-frontier edge case, not an oracle defect: the production algorithm skipped all blocks with fewer than two reachable predecessors. A single-predecessor self-loop can still place a block in its own dominance frontier, including an entry block with a self-loop.
+- Commit `9e0d31f87465239ba077343d1007ae073ac7afa7` changed the production runner algorithm to process every non-empty reachable predecessor set. The oracle was retained; it was not weakened.
+
+### Exact-head CI verification
+
+GitHub Actions [run #52754871895](https://github.com/Rabbit-anon/rabbit/actions/runs/52754871895) completed successfully for corrected source head `9e0d31f87465239ba077343d1007ae073ac7afa7`. The workflow checked out PR #47's merge commit `3c7cd65f74c122b23699ace65ab370f222e15f44`, combining that head with base `8aebff45941b81a35cec9a168e485b1d4e238691`.
+
+The run executed:
+- `cargo clippy --workspace --all-targets --locked -- -D warnings` — passed.
+- `cargo test --workspace --locked` — passed.
+
+Test results from the workflow log:
+
+| Suite | Passed | Failed |
+|---|---:|---:|
+| Evaluator and conformance | 73 | 0 |
+| CLI extensions | 1 | 0 |
+| Semantic/compiler/typed-IR | 110 | 0 |
+| Parser/syntax | 44 | 0 |
+| **Total** | **228** | **0** |
+
+Genesis 0 and Genesis 1 conformance suites ran as part of the evaluator/workspace workflow. This run validates the corrected source head. The audit update itself is documentation-only and requires its own exact-head CI result before the refreshed audit commit can be called CI-verified. The workflow does not run `cargo fmt --all -- --check`, systematic coverage-guided fuzzing, or a mechanized fixed-point soundness proof; none is claimed.
+
+### Acceptance decision
+
+**Dominance remediation and exact-head CI: PASS for source head `9e0d31f87465239ba077343d1007ae073ac7afa7`. Genesis 1 acceptance: BLOCKED.**
+
+The independent contributor review and explicit project-owner acceptance gates remain outstanding. The earlier external review remains inconclusive; this remediation and its passing CI do not constitute a formal independent contributor review. The fixed-point analyzer's lack of a mechanized soundness proof, deferred resource cleanup, missing project license, dependency-advisory review, systematic coverage-guided fuzzing, and manual VS Code Extension Host testing remain disclosed limitations/follow-ups. Genesis 2 remains blocked. No merge, release, or deployment is authorized.
+
+## 13. Source-level mutually dependent loop-carried binding regression (2026-12-30)
+
+This section adds source-level coverage for simultaneous loop-carried binding-phi evaluation. It does not change production evaluator behavior, weaken or replace the independent dominance oracle, or alter the Genesis 1 acceptance gates.
+
+### Regression test
+
+- Added to `crates/rabbit-eval/src/lib.rs`:
+  `source_level_mutually_dependent_loop_carried_bindings_use_predecessor_snapshot`.
+- The test compiles and executes an actual Genesis 1 source program with two mutable loop-carried bindings, `a` and `b`.
+- The loop snapshots both old values before assigning either next value:
+  - Initial state: `(a, b) = (1, 2)`.
+  - After iteration 1: `(a, b) = (2, 11)`.
+  - After iteration 2: `(a, b) = (11, 12)`.
+- It asserts the public `run(source)` execution path returns output lines `11` and `12`, in that order.
+- This exercises the source-to-typed-graph-to-evaluator path for mutually dependent loop-carried bindings. The explicit snapshots ensure the two next-state values depend on the same predecessor iteration rather than sequentially observing one another's newly assigned value.
+- The test is regression coverage for simultaneous phi materialization; it is not a formal proof of all phi or SSA semantics.
+
+### Exact-head CI verification
+
+- Source/test commit: `109072455029e411cf7e64141b2295f44f396453`.
+- Exact-head GitHub Actions run [#52764213038](https://github.com/Rabbit-anon/rabbit/actions/runs/52764213038) completed successfully for that exact commit.
+- Workflow job: `genesis-conformance`; all steps completed successfully.
+- Strict workspace Clippy step: passed.
+- `cargo test --workspace --locked` and Genesis 0/Genesis 1 conformance step: passed.
+- This workflow's successful result is recorded for the source/test commit. No test-count breakdown is asserted here because the available job metadata did not expose the individual suite totals.
+
+### Acceptance status and outstanding limitations
+
+**Source-level regression and exact-head CI: PASS for commit `109072455029e411cf7e64141b2295f44f396453`. Genesis 1 acceptance remains BLOCKED.**
+
+The independent dominance path oracle and its production self-loop frontier correction remain intact. This source-level regression supplements the existing hand-built mutually dependent phi graph tests; it does not replace them.
+
+Formal independent contributor review and explicit project-owner acceptance remain outstanding. The fixed-point analyzer still has no mechanized soundness proof. Systematic coverage-guided fuzzing and manual VS Code Extension Host testing remain outstanding. No Genesis 2 implementation, merge, release, or deployment is authorized by this update.
+
+
+## 14. Bound left-associative expression complexity (2026-12-30)
+
+This section records remediation for the independent review's Medium-severity finding that long left-associative expressions could bypass the recursive parser nesting limit and overflow recursive compiler/evaluator traversal. It does not change the Genesis 1 acceptance decision.
+
+### Remediation
+
+- Parser change: `crates/rabbit-syntax/src/lib.rs` introduces a per-expression AST-node budget of 256 nodes. The budget counts primary expression nodes and every binary, comparison, and logical operator node, including operators consumed iteratively by the Pratt parser.
+- Parenthesized subexpressions share their enclosing expression's budget; nested parentheses cannot reset the limit and evade it.
+- Exceeding the budget returns a source-located parse diagnostic: `maximum expression node count of 256 exceeded`.
+- The existing recursive parser nesting limit remains in place. The new budget addresses a separate dimension: AST complexity created by iterative operator parsing.
+- Because every AST node contributes to the budget, the maximum recursive expression-tree depth passed to compiler lowering is also bounded. The evaluator's recursively evaluated SSA expression chain is bounded by the same source-level limit.
+- No compiler or evaluator execution algorithm was changed; oversized source expressions are rejected before recursive lowering or evaluation.
+
+### Regression coverage
+
+- Parser test: `rejects_long_left_associative_expression_chains_with_bounded_diagnostic` generates a 300-term addition chain and verifies a stable bounded parser error with a valid source span.
+- End-to-end evaluator test: `rejects_long_left_associative_source_expression_before_recursive_lowering` submits a 10,000-term addition chain through public `run(source)` and verifies a Parse-phase `ParseError`, the expected node-budget diagnostic, and a valid source span. This verifies the input is rejected before compiler lowering/evaluator recursion.
+
+### Commits and validation
+
+- Initial parser and parser regression commit: `b3c7370709462f2705664a6afbff2419d0327b17`.
+- Initial end-to-end evaluator regression commit: `8063f941d04fe924e80d092307376dfcabed8966`.
+- Initial exact-head CI run [#52770819898](https://github.com/Rabbit-anon/rabbit/actions/runs/52770819898) failed at strict Clippy before tests ran. Clippy's Rust 1.101 lint `manual_repeat_n` required replacing `repeat().take()` in the two tests with `repeat_n()`. No parser/compiler correctness failure was reported by that run.
+- Lint correction commits: parser/test `3005d316b68c147384ce1079a2bc3cba5f5cd5dd`; evaluator/test `e451146b09818c2d3ad376c7a8c83eb8275baa40`.
+- Final source/test/audit candidate before this evidence refresh: `b47a62fe7ec7f176e2581a959da5d56078b8406b`.
+- Exact-head GitHub Actions [run #52771010661](https://github.com/Rabbit-anon/rabbit/actions/runs/52771010661) completed successfully for that exact commit.
+- Strict workspace Clippy: passed.
+- `cargo test --workspace --locked`: passed, including Genesis 0 and Genesis 1 conformance.
+- Suite totals: evaluator/conformance 75 passed; CLI 1 passed; semantic/compiler/typed-IR 110 passed; parser/syntax 45 passed. **231 passed, 0 failed.**
+- Both new regressions passed: `rejects_long_left_associative_expression_chains_with_bounded_diagnostic` and `rejects_long_left_associative_source_expression_before_recursive_lowering`.
+- The final audit refresh is documentation-only and will receive its own exact-head CI run; do not infer that result from run #52771010661.
+
+### Acceptance
+
+**The identified unbounded left-associative AST-growth path is addressed by a parser-enforced per-expression node budget and source-level regression tests. Genesis 1 acceptance remains BLOCKED pending exact-head CI, independent review of this remediation, completion of outstanding verification follow-ups, and explicit project-owner acceptance.** Systematic coverage-guided fuzzing, manual VS Code Extension Host testing, and a mechanized fixed-point analyzer soundness proof remain outstanding. No Genesis 2 implementation, merge, release, or deployment is authorized.
+
+
+## 15. Expression-budget boundary and grouping regressions (2026-12-30)
+
+This section records the non-blocking hardening recommended by the follow-up parser review. It does not alter Genesis 1 acceptance status.
+
+### Added tests
+
+Added three parser regressions in `crates/rabbit-syntax/src/lib.rs`:
+
+- `accepts_expression_at_exact_256_node_budget`: constructs 256 AST nodes (128 Boolean literals, 127 logical operators, and one unary operator) and verifies parsing succeeds.
+- `rejects_expression_at_first_node_over_256_budget`: constructs 257 AST nodes and verifies a source-located diagnostic stating that the 256-node expression budget was exceeded.
+- `parenthesized_expression_cannot_reset_node_budget`: constructs a 255-node expression inside parentheses and adds two nodes outside the parentheses. It verifies the shared enclosing expression budget rejects the resulting 257-node expression. This directly protects against nested grouping resetting the counter.
+
+These tests supplement the existing 300-term parser-chain and 10,000-term public `run(source)` regressions. No production parser behavior or limit was changed in this follow-up.
+
+### Commits and CI
+
+- Boundary and grouping regression commit: `9e80e72cd012bb2d8223f6141e32824dd26b890a`.
+- Exact-head CI for this source commit: pending.
+- The earlier 231-test result on commit `b47a62fe7ec7f176e2581a959da5d56078b8406b` does not cover these three newly added tests and must not be cited as their validation.
+
+### Acceptance
+
+The follow-up reviewer classified these as non-blocking hardening recommendations and reported no blocking defect in the 256-node remediation. These tests directly cover the exact budget boundary and parenthesized-budget sharing. Genesis 1 remains unaccepted pending independent review/approval gates, outstanding verification work, and explicit owner acceptance. No Genesis 2 implementation, merge, release, or deployment is authorized.
