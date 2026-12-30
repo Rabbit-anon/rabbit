@@ -457,9 +457,11 @@ This section records remediation for the independent review's Medium-severity fi
 
 ### Commits and validation
 
-- Parser and parser regression commit: `b3c7370709462f2705664a6afbff2419d0327b17`.
-- End-to-end evaluator regression commit: `8063f941d04fe924e80d092307376dfcabed8966`.
-- Exact final source/audit commit and CI evidence: pending at the time this audit section was authored; update this section with the resulting exact-head workflow run before treating this remediation as CI-verified.
+- Initial parser and parser regression commit: `b3c7370709462f2705664a6afbff2419d0327b17`.
+- Initial end-to-end evaluator regression commit: `8063f941d04fe924e80d092307376dfcabed8966`.
+- Initial exact-head CI run [#52770819898](https://github.com/Rabbit-anon/rabbit/actions/runs/52770819898) failed at strict Clippy before tests ran. Clippy's Rust 1.101 lint `manual_repeat_n` required replacing `repeat().take()` in the two tests with `repeat_n()`. No parser/compiler correctness failure was reported by that run.
+- Lint correction commits: parser/test `3005d316b68c147384ce1079a2bc3cba5f5cd5dd`; evaluator/test `e451146b09818c2d3ad376c7a8c83eb8275baa40`.
+- Exact final source/audit commit and CI evidence: pending; the audit must be refreshed with the resulting final head and completed workflow result before this remediation is called CI-verified.
 
 ### Acceptance
 
