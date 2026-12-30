@@ -54,7 +54,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
         if b.is_ascii_whitespace() { i += 1; continue; }
         if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
             i += 2;
-            while i < bytes.len() && bytes[i] != b'\\n' && bytes[i] != b'\\r' { i += 1; }
+            while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' { i += 1; }
             continue;
         }
         if b.is_ascii_alphabetic() || b == b'_' {
