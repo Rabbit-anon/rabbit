@@ -217,7 +217,7 @@ where
                     evaluate_value(value_id, graph, &mut cache, &predecessors, &value_indices)?;
                 }
                 TypedStatement::Output { .. } => {
-                    match evaluate_value(value_id, graph, &mut cache, &predecessors)? {
+                    match evaluate_value(value_id, graph, &mut cache, &predecessors, &value_indices)? {
                         RuntimeValue::Int(value) => emit(&value.to_string()),
                         RuntimeValue::Bool(value) => emit(&value.to_string()),
                     }
@@ -1300,7 +1300,9 @@ mod tests {
         right_value.ty = SemanticType::Bool;
         right_value.kind = TypedValueKind::Boolean(true);
         let value_id = graph.values.iter().find(|value| matches!(&value.kind, TypedValueKind::Binary { .. })).unwrap().id;
-        let diagnostic = evaluate_value(value_id, &graph, &mut HashMap::new(), &HashMap::new()).unwrap_err();
+        let value_indices: HashMap<ValueId, usize> = graph.values.iter().enumerate()
+            .map(|(index, value)| (value.id, index)).collect();
+        let diagnostic = evaluate_value(value_id, &graph, &mut HashMap::new(), &HashMap::new(), &value_indices).unwrap_err();
         assert_eq!(diagnostic.code, "InvalidOperandType");
         assert_eq!(diagnostic.source_span, expression_span);
     }
