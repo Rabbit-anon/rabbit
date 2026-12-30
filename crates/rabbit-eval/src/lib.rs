@@ -1484,6 +1484,7 @@ mod tests {
         let cases = [
             ("genesis 1; sprout main() { echo((1 + 2); }", Some(";")),
             ("genesis 1; sprout main() { if true { echo(1); }", None),
+            ("sprout main() { seed value: Int = 9223372036854775808; }", Some("9223372036854775808")),
         ];
 
         for (source, marker) in cases {
