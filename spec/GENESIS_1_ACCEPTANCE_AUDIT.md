@@ -290,13 +290,13 @@ This section extends the integrated candidate record in section 9 through the di
 ### PR #37 — adversarial parser error boundaries
 
 - PR: [#37](https://github.com/Rabbit-anon/rabbit/pull/37), draft, open, unmerged; stacked on PR #36.
-- Code/test head: `81797a0cac26a5325490b282793c99ad4b1990b` (the subsequent audit-only refresh commit is tracked separately by the PR's current head).
+- Code/test head: `2fc68c3e44044c217162f38db876bbce2d747e0d`.
 - Added exact offending-token assertions for malformed profile declarations, function headers, nested expressions, range-loop delimiters, loop bodies, control statements, and trailing tokens.
 - Added zero-width EOF assertions for truncated profile declarations, function headers, nested blocks, and function bodies.
 - Added full-literal source-span coverage for out-of-range integer literals.
-- Added evaluator-boundary tests proving nested-token and EOF parse spans survive as `ParseError` diagnostic spans.
+- Added evaluator-boundary tests proving nested-token, EOF, and overflowing-integer lexer spans survive as `ParseError` diagnostic spans.
 - The first workflow attempt exposed a test assertion selecting the profile declaration's semicolon rather than the later malformed-statement semicolon. The test marker was corrected to select the final occurrence; no compiler or parser behavior change was made.
-- Corrected-head workflow: [run #52692205814](https://github.com/Rabbit-anon/rabbit/actions/runs/52692205814), completed successfully. It checked merge commit `5381615`, combining PR head `81797a0cac26a5325490b282793c99ad4b1990b` with PR #36 base head `1f9136df993134987153d0072428f2577f299212`.
+- Corrected-code-head workflow: [run #52692719639](https://github.com/Rabbit-anon/rabbit/actions/runs/52692719639), completed successfully. It checked merge commit `7cf83f6`, combining PR code head `2fc68c3e44044c217162f38db876bbce2d747e0d` with PR #36 base head `1f9136df993134987153d0072428f2577f299212`.
 - Strict workspace Clippy and locked workspace tests passed. Test summaries: 71 evaluator tests, 1 CLI test, 106 semantic/compiler tests, and 41 syntax tests; **219 passed, 0 failed**.
 
 ### Review package status and decision
