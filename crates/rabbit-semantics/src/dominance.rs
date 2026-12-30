@@ -192,18 +192,143 @@ mod tests {
     }
 
 
-    fn assert_immediate_dominators_match_reference(graph: &ControlFlowGraph) {
-        let info = DominanceInfo::compute(graph).unwrap();
-        for block in info.reachable_blocks().iter().copied().filter(|id| *id != graph.entry) {
-            let strict = info.dominators(block).unwrap().iter().copied()
-                .filter(|candidate| *candidate != block).collect::<Vec<_>>();
-            let expected = strict.iter().copied().find(|candidate| {
+    // Deliberately independent oracle: enumerate every simple entry-to-block
+    // path and intersect its nodes. A cyclic path with a repeated node can have
+    // that cycle removed without changing whether a node dominates the target,
+    // so simple paths are sufficient for this small test-only CFG oracle.
+    fn reference_successors(graph: &ControlFlowGraph) -> BTreeMap<u32, BTreeSet<u32>> {
+        graph.blocks.iter().map(|block| {
+            let targets = match &block.terminator {
+                Terminator::Return => BTreeSet::new(),
+                Terminator::Jump { target } => BTreeSet::from([*target]),
+                Terminator::Branch { then_target, else_target } =>
+                    BTreeSet::from([*then_target, *else_target]),
+            };
+            (block.id, targets)
+        }).collect()
+    }
+
+    fn collect_simple_paths(
+        current: u32,
+        target: u32,
+        successors: &BTreeMap<u32, BTreeSet<u32>>,
+        visited: &mut BTreeSet<u32>,
+        path: &mut Vec<u32>,
+        paths: &mut Vec<Vec<u32>>,
+    ) {
+        if current == target {
+            paths.push(path.clone());
+            return;
+        }
+        for next in successors.get(&current).into_iter().flatten() {
+            if visited.insert(*next) {
+                path.push(*next);
+                collect_simple_paths(*next, target, successors, visited, path, paths);
+                path.pop();
+                visited.remove(next);
+            }
+        }
+    }
+
+    fn reference_dominators(graph: &ControlFlowGraph) -> BTreeMap<u32, BTreeSet<u32>> {
+        let successors = reference_successors(graph);
+        let mut result = BTreeMap::new();
+        for block in graph.blocks.iter().map(|block| block.id) {
+            let mut paths = Vec::new();
+            let mut visited = BTreeSet::from([graph.entry]);
+            let mut path = vec![graph.entry];
+            collect_simple_paths(
+                graph.entry, block, &successors, &mut visited, &mut path, &mut paths,
+            );
+            if paths.is_empty() {
+                continue;
+            }
+            let mut dominators = paths[0].iter().copied().collect::<BTreeSet<_>>();
+            for path in paths.iter().skip(1) {
+                let path_nodes = path.iter().copied().collect::<BTreeSet<_>>();
+                dominators = dominators.intersection(&path_nodes).copied().collect();
+            }
+            result.insert(block, dominators);
+        }
+        result
+    }
+
+    fn reference_immediate_dominators(
+        dominators: &BTreeMap<u32, BTreeSet<u32>>,
+        entry: u32,
+    ) -> BTreeMap<u32, Option<u32>> {
+        let mut result = BTreeMap::from([(entry, None)]);
+        for (block, set) in dominators {
+            if *block == entry { continue; }
+            let strict = set.iter().copied().filter(|candidate| candidate != block)
+                .collect::<BTreeSet<_>>();
+            let immediate = strict.iter().copied().find(|candidate| {
                 strict.iter().all(|other| {
-                    other == candidate || info.dominators(*candidate)
-                        .is_some_and(|set| set.contains(other))
+                    other == candidate || dominators.get(candidate)
+                        .is_some_and(|candidate_doms| candidate_doms.contains(other))
                 })
             });
-            assert_eq!(info.immediate_dominator(block), expected, "block {block}");
+            result.insert(*block, immediate);
+        }
+        result
+    }
+
+    fn reference_frontiers(
+        graph: &ControlFlowGraph,
+        dominators: &BTreeMap<u32, BTreeSet<u32>>,
+    ) -> BTreeMap<u32, BTreeSet<u32>> {
+        let successors = reference_successors(graph);
+        let reachable = dominators.keys().copied().collect::<BTreeSet<_>>();
+        let mut predecessors = reachable.iter().map(|id| (*id, BTreeSet::new()))
+            .collect::<BTreeMap<_, _>>();
+        for (from, targets) in successors {
+            if !reachable.contains(&from) { continue; }
+            for target in targets {
+                if reachable.contains(&target) {
+                    predecessors.entry(target).or_default().insert(from);
+                }
+            }
+        }
+        let mut frontiers = reachable.iter().map(|id| (*id, BTreeSet::new()))
+            .collect::<BTreeMap<_, _>>();
+        for dominator in &reachable {
+            for block in &reachable {
+                let strictly_dominates_block = dominator != block
+                    && dominators.get(block).is_some_and(|set| set.contains(dominator));
+                if strictly_dominates_block { continue; }
+                let dominated_predecessor = predecessors.get(block).into_iter().flatten()
+                    .any(|pred| dominators.get(pred).is_some_and(|set| set.contains(dominator)));
+                if dominated_predecessor {
+                    frontiers.entry(*dominator).or_default().insert(*block);
+                }
+            }
+        }
+        frontiers
+    }
+
+    fn assert_dominance_matches_independent_path_oracle(graph: &ControlFlowGraph) {
+        let info = DominanceInfo::compute(graph).unwrap();
+        let expected_dominators = reference_dominators(graph);
+        let expected_immediate = reference_immediate_dominators(&expected_dominators, graph.entry);
+        let expected_frontiers = reference_frontiers(graph, &expected_dominators);
+
+        assert_eq!(
+            info.reachable_blocks(),
+            &expected_dominators.keys().copied().collect(),
+            "reachable blocks"
+        );
+        for (block, expected) in &expected_dominators {
+            assert_eq!(info.dominators(*block), Some(expected), "dominators of {block}");
+            assert_eq!(
+                info.immediate_dominator(*block),
+                expected_immediate.get(block).copied().flatten(),
+                "immediate dominator of {block}"
+            );
+            assert_eq!(
+                info.dominance_frontier(*block),
+                expected_frontiers.get(block),
+                "dominance frontier of {block}"
+            );
         }
     }
 
