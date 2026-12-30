@@ -695,4 +695,52 @@ mod tests {
         assert!(error.span.is_valid_for(source));
     }
 
+    #[test]
+    fn deterministic_malformed_input_fuzz_smoke_never_panics_and_keeps_spans_valid() {
+        const ALPHABET: &[char] = &[
+            'a', 'b', 'c', 'i', 'f', 's', 'p', 'r', 'o', 'u', 't', 'e', 'n',
+            'g', '1', '0', '2', '9', '_', '(', ')', '{', '}', '[', ']', ':',
+            ';', ',', '.', '+', '-', '*', '/', '=', '!', '&', '|', '<', '>',
+            ' ', '\\n', '\\r', '\\t', '@', '#', 'é', 'λ', '界', '🦀',
+        ];
+        let seeds = [
+            "genesis 1; sprout main() { echo(true); }",
+            "genesis 1; sprout main() { let mut x: Int = 0; while x < 3 { x = x + 1; } }",
+            "sprout main(",
+            "genesis 1; sprout main() { if true { echo(1); }",
+        ];
+
+        for seed in seeds {
+            let result = std::panic::catch_unwind(|| parse(seed));
+            assert!(result.is_ok(), "parser panicked for seed input: {seed:?}");
+            if let Ok(Err(error)) = result {
+                assert!(error.span.is_valid_for(seed), "invalid diagnostic span for seed: {seed:?}");
+            }
+        }
+
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        for case in 0..4096 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let length = (state as usize) % 97;
+            let mut source = String::with_capacity(length * 2);
+            for _ in 0..length {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                source.push(ALPHABET[(state as usize) % ALPHABET.len()]);
+            }
+
+            let result = std::panic::catch_unwind(|| parse(&source));
+            assert!(result.is_ok(), "parser panicked for generated case {case}: {source:?}");
+            if let Ok(Err(error)) = result {
+                assert!(
+                    error.span.is_valid_for(&source),
+                    "parser returned an invalid UTF-8 span for generated case {case}: {source:?}"
+                );
+            }
+        }
+    }
+
 }
