@@ -435,3 +435,32 @@ This section adds source-level coverage for simultaneous loop-carried binding-ph
 The independent dominance path oracle and its production self-loop frontier correction remain intact. This source-level regression supplements the existing hand-built mutually dependent phi graph tests; it does not replace them.
 
 Formal independent contributor review and explicit project-owner acceptance remain outstanding. The fixed-point analyzer still has no mechanized soundness proof. Systematic coverage-guided fuzzing and manual VS Code Extension Host testing remain outstanding. No Genesis 2 implementation, merge, release, or deployment is authorized by this update.
+
+
+## 14. Bound left-associative expression complexity (2026-12-30)
+
+This section records remediation for the independent review's Medium-severity finding that long left-associative expressions could bypass the recursive parser nesting limit and overflow recursive compiler/evaluator traversal. It does not change the Genesis 1 acceptance decision.
+
+### Remediation
+
+- Parser change: `crates/rabbit-syntax/src/lib.rs` introduces a per-expression AST-node budget of 256 nodes. The budget counts primary expression nodes and every binary, comparison, and logical operator node, including operators consumed iteratively by the Pratt parser.
+- Parenthesized subexpressions share their enclosing expression's budget; nested parentheses cannot reset the limit and evade it.
+- Exceeding the budget returns a source-located parse diagnostic: `maximum expression node count of 256 exceeded`.
+- The existing recursive parser nesting limit remains in place. The new budget addresses a separate dimension: AST complexity created by iterative operator parsing.
+- Because every AST node contributes to the budget, the maximum recursive expression-tree depth passed to compiler lowering is also bounded. The evaluator's recursively evaluated SSA expression chain is bounded by the same source-level limit.
+- No compiler or evaluator execution algorithm was changed; oversized source expressions are rejected before recursive lowering or evaluation.
+
+### Regression coverage
+
+- Parser test: `rejects_long_left_associative_expression_chains_with_bounded_diagnostic` generates a 300-term addition chain and verifies a stable bounded parser error with a valid source span.
+- End-to-end evaluator test: `rejects_long_left_associative_source_expression_before_recursive_lowering` submits a 10,000-term addition chain through public `run(source)` and verifies a Parse-phase `ParseError`, the expected node-budget diagnostic, and a valid source span. This verifies the input is rejected before compiler lowering/evaluator recursion.
+
+### Commits and validation
+
+- Parser and parser regression commit: `b3c7370709462f2705664a6afbff2419d0327b17`.
+- End-to-end evaluator regression commit: `8063f941d04fe924e80d092307376dfcabed8966`.
+- Exact final source/audit commit and CI evidence: pending at the time this audit section was authored; update this section with the resulting exact-head workflow run before treating this remediation as CI-verified.
+
+### Acceptance
+
+**The identified unbounded left-associative AST-growth path is addressed by a parser-enforced per-expression node budget and source-level regression tests. Genesis 1 acceptance remains BLOCKED pending exact-head CI, independent review of this remediation, completion of outstanding verification follow-ups, and explicit project-owner acceptance.** Systematic coverage-guided fuzzing, manual VS Code Extension Host testing, and a mechanized fixed-point analyzer soundness proof remain outstanding. No Genesis 2 implementation, merge, release, or deployment is authorized.
