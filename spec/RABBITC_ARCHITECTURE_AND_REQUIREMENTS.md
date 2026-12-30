@@ -415,6 +415,19 @@ The deterministic core must not require network access. Optional package downloa
 
 Runtime resource management must not depend on garbage-collector timing for external resource release. Resource ownership and deterministic cleanup need normative source semantics and runtime enforcement before compiler-generated programs may claim those guarantees.
 
+### 7.1 Filesystem host contract and acceptance
+
+Before file APIs are stabilized, the host boundary must specify:
+- How an authorized root is represented and canonicalized, including Windows drive paths, UNC paths, POSIX paths and platform-specific separators on declared targets.
+- Whether symlinks, Windows junctions and other reparse points are followed, rejected, or resolved under a race-resistant policy.
+- Case sensitivity and Unicode normalization behavior for path identity.
+- How the implementation prevents path traversal and time-of-check/time-of-use escapes when opening source files and creating outputs.
+- How temporary outputs are created in the destination filesystem, how final replacement is attempted, and what atomicity/durability guarantee is actually provided by the selected platform/filesystem.
+- What happens when atomic replacement is unavailable, a file is locked, permissions change, disk space is exhausted, or the process is interrupted.
+- Whether an existing successful artifact is preserved after any failed compile or failed replacement.
+
+Required conformance tests include traversal attempts, symlink/junction escapes, case-colliding paths on supported filesystems, concurrent path substitution where testable, interrupted writes, locked destinations, out-of-space simulation where available, and replacement failure. The compiler must never report success for a partial artifact. Platform-specific guarantees must be documented rather than generalized across all filesystems.
+
 ## 8. Security and robustness requirements
 
 The compiler processes potentially hostile source files and must treat source input as untrusted.
@@ -560,8 +573,8 @@ Architecture approval is not language-feature approval. The P0 compiler-host pro
 2. **First execution target:** RABBIT-owned bytecode/VM first, or native executable generation first? The decision must also state which runtime executes compiler artifacts before and after Rust retirement.
 3. **Initial host target:** which operating system and architecture are supported first?
 4. **Module system:** what is the normative module identity, import syntax, visibility and cycle policy?
-5. **Memory model:** what source-level ownership/reference model supports recursive AST/IR structures and dynamic collections safely?
-6. **Standard library boundary:** which file, process, collection, text and error APIs are core, and which require explicit capabilities?
+5. **Memory model:** compare arena allocation with checked handles, ownership-based references, reference counting and tracing collection. Select a model by specifying aliasing/mutation, lifetime validity, recursive structures, allocation failure, cleanup and resource behavior; add positive, negative, boundary and adversarial conformance tests before the compiler-host profile is approved.
+6. **Standard library and filesystem boundary:** which file, process, collection, text and error APIs are core, which require explicit capabilities, and what exact path-containment and artifact-replacement guarantees does each supported host provide?
 7. **Compiler-host profile:** should the compiler be allowed a narrowly defined bootstrap profile, or must it use only the same general-purpose language profile available to ordinary users?
 8. **Artifact format:** what is the initial executable/bytecode/object format, and how is it versioned and validated?
 
