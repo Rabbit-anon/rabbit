@@ -637,4 +637,62 @@ mod tests {
 
     #[test]
     fn rejects_unexpected_character() { assert!(lex("sprout main() { @ }").is_err()); }
+
+    #[test]
+    fn parser_errors_point_to_the_first_unexpected_token_at_grammar_boundaries() {
+        let cases = [
+            ("genesis ; sprout main() {}", Some(";")),
+            ("genesis 1 sprout main() {}", Some("sprout")),
+            ("sprout () {}", Some("(")),
+            ("sprout main {}" , Some("{")),
+            ("sprout main( {}", Some("{")),
+            ("genesis 1; sprout main() { echo((1 + 2); }", Some(";")),
+            ("genesis 1; sprout main() { for i 0..2 {} }", Some("0")),
+            ("genesis 1; sprout main() { for i in 0 2 {} }", Some("2")),
+            ("genesis 1; sprout main() { while true echo(1); }", Some("echo")),
+            ("genesis 1; sprout main() { break }", Some("}")),
+            ("sprout main() {} echo(1);", Some("echo")),
+        ];
+
+        for (source, unexpected) in cases {
+            let error = parse(source).expect_err("malformed source must be rejected");
+            let start = source.find(unexpected.expect("token marker")).unwrap();
+            let expected = SourceSpan::new(start, start + unexpected.unwrap().len());
+            assert_eq!(error.span, expected, "wrong error boundary for: {source}");
+            assert!(error.span.is_valid_for(source), "invalid UTF-8 span for: {source}");
+        }
+    }
+
+    #[test]
+    fn parser_eof_boundaries_are_zero_width_for_truncated_constructs() {
+        let cases = [
+            "genesis 1",
+            "sprout main(",
+            "sprout main() { echo(1);",
+            "genesis 1; sprout main() { if true { echo(1); }",
+        ];
+
+        for source in cases {
+            let error = parse(source).expect_err("truncated source must be rejected");
+            assert_eq!(
+                error.span,
+                SourceSpan::new(source.len(), source.len()),
+                "EOF diagnostic must be zero-width for: {source}"
+            );
+            assert!(error.span.is_valid_for(source));
+        }
+    }
+
+    #[test]
+    fn oversized_integer_diagnostic_covers_the_entire_literal() {
+        let source = "sprout main() { seed value: Int = 9223372036854775808; }";
+        let error = lex(source).expect_err("out-of-range integer must be rejected");
+        let start = source.find("9223372036854775808").unwrap();
+        assert_eq!(
+            error.span,
+            SourceSpan::new(start, start + "9223372036854775808".len())
+        );
+        assert!(error.span.is_valid_for(source));
+    }
+
 }
