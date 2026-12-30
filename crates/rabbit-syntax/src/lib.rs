@@ -656,7 +656,7 @@ mod tests {
 
         for (source, unexpected) in cases {
             let error = parse(source).expect_err("malformed source must be rejected");
-            let start = source.find(unexpected.expect("token marker")).unwrap();
+            let start = source.rfind(unexpected.expect("token marker")).unwrap();
             let expected = SourceSpan::new(start, start + unexpected.unwrap().len());
             assert_eq!(error.span, expected, "wrong error boundary for: {source}");
             assert!(error.span.is_valid_for(source), "invalid UTF-8 span for: {source}");
