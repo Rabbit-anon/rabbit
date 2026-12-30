@@ -355,7 +355,7 @@ mod tests {
                     };
                     blocks.push(block(id, terminator));
                 }
-                assert_immediate_dominators_match_reference(&ControlFlowGraph {
+                assert_dominance_matches_independent_path_oracle(&ControlFlowGraph {
                     entry: 0,
                     blocks,
                 });
