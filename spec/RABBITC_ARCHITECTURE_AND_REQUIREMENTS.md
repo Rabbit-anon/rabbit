@@ -80,7 +80,7 @@ The existing typed semantic graph and CFG contracts are useful design inputs. Th
 The architecture is a sequence of explicit, validated representations. Each phase consumes a defined input, returns a defined output or structured diagnostics, and must not silently repair invalid source or IR.
 
 ```text
-.r t source files
+.rt source files
       |
       v
 Source Manager + Module/Import Resolver
