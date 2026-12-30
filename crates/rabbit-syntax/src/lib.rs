@@ -175,8 +175,8 @@ pub fn parse(source: &str) -> Result<Program, ParseError> {
 }
 
 const MAX_PARSE_NESTING: usize = 128;
-// Bound total AST nodes per expression, including iterative left-associative chains.
-// This keeps recursive compiler lowering and evaluator traversal within a small bound.
+// Genesis 1 has a strict expression-node budget. Genesis 0 keeps its historical
+// arithmetic range by switching long left-associative chains to a flat AST form.
 const MAX_EXPRESSION_NODES: usize = 256;
 
 struct Parser {

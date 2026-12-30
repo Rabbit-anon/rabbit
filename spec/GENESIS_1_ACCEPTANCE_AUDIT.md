@@ -497,3 +497,43 @@ These tests supplement the existing 300-term parser-chain and 10,000-term public
 ### Acceptance
 
 The follow-up reviewer classified these as non-blocking hardening recommendations and reported no blocking defect in the 256-node remediation. These tests directly cover the exact budget boundary and parenthesized-budget sharing. Genesis 1 remains unaccepted pending independent review/approval gates, outstanding verification work, and explicit owner acceptance. No Genesis 2 implementation, merge, release, or deployment is authorized.
+
+
+## 16. Independent review finding remediation (2026-12-30)
+
+This section records implementation work on branch `fix/genesis-1-review-findings`, based directly on integrated candidate `79371a0fabdc46b41d697bf20d2a80af4ea23447`. It does not change Genesis 1 acceptance status.
+
+### G1-001 — preserve Genesis 0 arithmetic compatibility without recursive chain growth
+
+- The 256-node expression budget now applies only to explicit Genesis 1 programs. Genesis 0 parsing is not newly rejected at that threshold.
+- Long Genesis 0 left-associative arithmetic chains transition to a flat `BinaryChain` AST representation after the threshold. The chain retains source operator order; it does not reassociate arithmetic or change checked-overflow behavior.
+- Compiler lowering walks the flat chain iteratively and emits the same ordered typed binary operations.
+- Evaluator execution walks the corresponding SSA left spine iteratively, retaining checked arithmetic and intermediate error behavior without one Rust stack frame per term.
+- Regression coverage includes Genesis 0 arithmetic chains on both sides of the 256-node threshold and a 10,000-term public `run(source)` evaluation expecting `10000`. Existing Genesis 1 exact-256 acceptance, first-over-budget rejection, and parenthesized-budget-sharing tests remain in place.
+- The arithmetic-only Genesis 0 AST node count is odd (`2*n - 1` for `n` integer operands), so an exact 256-node arithmetic expression cannot be constructed in this grammar; the adjacent 255- and 257-node cases are tested instead.
+
+### G1-002 — enforce typed constants and arithmetic invariants
+
+- Integer constants must have type `Int`; Boolean constants must have type `Bool`.
+- Binary arithmetic results and both operands must have type `Int`.
+- Added malformed-graph regressions for both constant mismatches and Boolean arithmetic, plus a valid integer arithmetic graph.
+- Added an evaluator-boundary regression confirming malformed arithmetic IR is rejected during graph validation before runtime evaluation.
+
+### G1-003 — align line-comment editor support
+
+- VS Code language configuration now declares `//` as its line-comment syntax.
+- TextMate grammar highlights `//` comments.
+- Extension tests verify the grammar and language configuration, and the README now documents the lexer-supported line-comment behavior.
+- Block comments and string literals remain unsupported.
+
+### G1-004 — refresh target-independent IR documentation
+
+- Replaced the obsolete single-basic-block/no-phi implementation description with the implemented Genesis 1 CFG and edge-selected phi behavior.
+- Clarified that this is a prototype implementation contract, not a complete optimizer IR or native backend.
+
+### Exact-head validation and acceptance
+
+- Remediation branch head at this audit update: pending.
+- Exact-head CI for the complete remediation: pending; no test result is inferred from earlier candidate runs.
+- Formatting, workspace Clippy, workspace tests, Genesis 0/Genesis 1 conformance, and VS Code extension tests must be checked against the final exact head. The existing conformance workflow does not run `cargo fmt` or the VS Code extension test suite.
+- Genesis 1 remains **BLOCKED** pending exact-head validation, genuine independent contributor review of the integrated candidate and remediation, resolution of any further findings, and explicit project-owner acceptance. No Genesis 2 implementation, merge, release, or deployment is authorized.
