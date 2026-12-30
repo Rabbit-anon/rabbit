@@ -259,7 +259,7 @@ The following sequence minimizes semantic coupling while preserving reviewabilit
 
 1. **Specification and test vocabulary:** review and freeze this contract; define stable diagnostic categories and reusable end-to-end conformance harness cases.
 2. **Boolean composition:** implement `!`, `&&`, and `||`, including short-circuit CFG lowering and runtime tests.
-3. **Mutable bindings:** implement `seed mut`, assignment, SSA versioning, definite initialization, and branch-join phi construction.
+3. **Mutable bindings:** implement `let mut`, assignment, SSA versioning, definite initialization, and branch-join phi construction.
 4. **General loops:** implement `while` and `loop`, loop-carried SSA values, and fixed-point semantic analysis.
 5. **Loop control:** implement `break` and `continue`, edge routing, and lexical scope-exit validation.
 6. **Boolean output:** extend Genesis 1 `echo` to deterministic Boolean formatting.

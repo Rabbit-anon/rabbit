@@ -304,3 +304,54 @@ This section extends the integrated candidate record in section 9 through the di
 The current diagnostic-test stack is backed by successful CI, but this is not an independent review. As checked on 2026-12-30, GitHub has no formal review submissions on PR #25, PR #36, or PR #37. A contributor other than the author must review the integrated compiler/IR/source-span behavior, including the full stacked dependency chain, and submit a formal review. Findings must be resolved and the resulting exact head revalidated.
 
 **Current decision: implementation and test evidence for the recorded diagnostic slices is PASS; Genesis 1 acceptance remains BLOCKED.** The project owner has not explicitly accepted Genesis 1. The fixed-point analyzer still lacks a mechanized semantic-soundness proof, resource destruction/cleanup remains deferred by contract, and this finite regression suite is not a substitute for fuzzing or a formal proof. No PR in this follow-up has been merged or deployed. Genesis 2 remains blocked.
+
+## 11. Integrated Genesis 1 candidate refresh (2026-12-30)
+
+This section supersedes the older implementation-head and CI snapshots above for the current integrated candidate. It does not waive the independent-review or owner-acceptance gates.
+
+### Current integrated candidate
+
+- Integrated review PR: [#38](https://github.com/Rabbit-anon/rabbit/pull/38), with follow-up remediation PRs [#39–#45](https://github.com/Rabbit-anon/rabbit/pulls).
+- Current tip PR: [#45](https://github.com/Rabbit-anon/rabbit/pull/45), branch `docs/genesis-1-mutable-binding-syntax`.
+- Exact integrated head: `774a707a84b0465bfae9db3cb1f3c25367451bf7`.
+- PR #38 is based on `main`; PRs #39–#45 are a stacked chain ending at PR #45.
+- PRs #38–#45 are all open, draft, and unmerged. No merge or deployment is included in this acceptance work.
+
+### Exact-head CI verification
+
+GitHub Actions [run #52729079404](https://github.com/Rabbit-anon/rabbit/actions/runs/52729079404) completed successfully for exact head `774a707a84b0465bfae9db3cb1f3c25367451bf7`.
+
+The run executed:
+- `cargo clippy --workspace --all-targets --locked -- -D warnings` — passed.
+- `cargo test --workspace --locked` — passed.
+
+Test results from the workflow log:
+
+| Suite | Passed | Failed |
+|---|---:|---:|
+| Evaluator and conformance | 73 | 0 |
+| CLI extensions | 1 | 0 |
+| Semantic/compiler/typed-IR | 109 | 0 |
+| Parser/syntax | 44 | 0 |
+| **Total** | **227** | **0** |
+
+The Genesis 0 and Genesis 1 conformance suites ran as part of the evaluator/workspace workflow. This is exact-head CI evidence; it is not a formal proof or independent review. The workflow did not run `cargo fmt --all -- --check`, systematic coverage-guided fuzzing, or a mechanized fixed-point soundness proof. No result for those checks is claimed here.
+
+### Independent review gate
+
+GitHub review submissions were checked on each PR in the integrated stack, #38 through #45. All eight PRs currently have zero submitted formal reviews. PR #38 and PR #45 also have zero inline review threads. The earlier external review report dated 2026-12-30 was explicitly inconclusive because its author could not retrieve or inspect the source tree; it does not satisfy this gate.
+
+A reviewer who is not the PR author must inspect the integrated candidate at the exact head above and submit a formal review. Any findings must be fixed and the complete required CI rerun against the resulting exact head. Assistant-performed review, passing CI, or an inconclusive report cannot substitute for this independent review.
+
+### Acceptance decision
+
+**Implementation and exact-head CI evidence: PASS for the recorded candidate. Genesis 1 acceptance: BLOCKED.**
+
+The remaining mandatory gates are:
+1. Formal independent contributor review of the integrated source and stacked changes.
+2. Resolution of any review findings and exact-head revalidation.
+3. Explicit project-owner acceptance after the independent review is complete.
+
+The fixed-point analyzer's lack of a mechanized soundness proof remains an assurance limitation and must not be represented as proven. Resource cleanup remains deferred by the normative contract and is not silently added to Genesis 1 scope. The missing project license, dependency-advisory review, systematic coverage-guided fuzzing, and manual VS Code Extension Host session remain disclosed project-quality follow-ups; this audit does not claim they were completed.
+
+Genesis 1 is not accepted or stable at this point. Genesis 2 remains blocked. No merge, release, or deployment is authorized by this audit.
