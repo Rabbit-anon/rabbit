@@ -1706,7 +1706,7 @@ mod tests {
         };
         assert_eq!(
             graph.validate_values(),
-            Err(ValueGraphError::PhiNeedsMultipleInputs(ValueId(0))),
+            Err(ValueGraphError::InvalidUnreachablePhi(ValueId(0))),
         );
     }
 
