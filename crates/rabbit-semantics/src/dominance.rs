@@ -110,15 +110,15 @@ impl DominanceInfo {
         let mut immediate_dominators = BTreeMap::new();
         immediate_dominators.insert(graph.entry, None);
         for block in reachable.iter().copied().filter(|id| *id != graph.entry) {
-            let strict = dominators.get(&block).cloned().unwrap_or_default()
-                .into_iter().filter(|candidate| *candidate != block)
-                .collect::<Vec<_>>();
-            let immediate = strict.iter().copied().find(|candidate| {
-                strict.iter().all(|other| {
-                    other == candidate || dominators.get(candidate)
-                        .is_some_and(|set| set.contains(other))
-                })
-            });
+            // Strict dominators of a reachable block form a chain. The
+            // immediate dominator is therefore the strict dominator with the
+            // largest dominator set; selecting it avoids pairwise candidate
+            // comparisons on deep control-flow graphs.
+            let immediate = dominators.get(&block).into_iter().flatten()
+                .copied().filter(|candidate| *candidate != block)
+                .max_by_key(|candidate| {
+                    dominators.get(candidate).map_or(0, BTreeSet::len)
+                });
             if let Some(parent) = immediate {
                 immediate_dominators.insert(block, Some(parent));
             }
@@ -189,6 +189,69 @@ mod tests {
 
     fn block(id: u32, terminator: Terminator) -> BasicBlock {
         BasicBlock { id, instructions: vec![], terminator }
+    }
+
+
+    fn assert_immediate_dominators_match_reference(graph: &ControlFlowGraph) {
+        let info = DominanceInfo::compute(graph).unwrap();
+        for block in info.reachable_blocks().iter().copied().filter(|id| *id != graph.entry) {
+            let strict = info.dominators(block).unwrap().iter().copied()
+                .filter(|candidate| *candidate != block).collect::<Vec<_>>();
+            let expected = strict.iter().copied().find(|candidate| {
+                strict.iter().all(|other| {
+                    other == candidate || info.dominators(*candidate)
+                        .is_some_and(|set| set.contains(other))
+                })
+            });
+            assert_eq!(info.immediate_dominator(block), expected, "block {block}");
+        }
+    }
+
+    #[test]
+    fn optimized_immediate_dominators_match_reference_across_generated_cfgs() {
+        let mut state = 0x6a09_e667_f3bc_c909_u64;
+        for size in 2..=8_u32 {
+            for _ in 0..96 {
+                let mut blocks = Vec::with_capacity(size as usize);
+                for id in 0..size {
+                    state = state.wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1_442_695_040_888_963_407);
+                    let first = (state % u64::from(size)) as u32;
+                    state = state.wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1_442_695_040_888_963_407);
+                    let second = (state % u64::from(size)) as u32;
+                    let terminator = match state % 3 {
+                        0 => Terminator::Return,
+                        1 => Terminator::Jump { target: first },
+                        _ => Terminator::Branch {
+                            then_target: first,
+                            else_target: second,
+                        },
+                    };
+                    blocks.push(block(id, terminator));
+                }
+                assert_immediate_dominators_match_reference(&ControlFlowGraph {
+                    entry: 0,
+                    blocks,
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn computes_immediate_dominators_for_a_deep_linear_cfg() {
+        let count = 256_u32;
+        let blocks = (0..count).map(|id| {
+            let terminator = if id + 1 == count {
+                Terminator::Return
+            } else {
+                Terminator::Jump { target: id + 1 }
+            };
+            block(id, terminator)
+        }).collect();
+        let info = DominanceInfo::compute(&ControlFlowGraph { entry: 0, blocks }).unwrap();
+        assert_eq!(info.immediate_dominator(count - 1), Some(count - 2));
+        assert_eq!(info.immediate_dominator(count / 2), Some(count / 2 - 1));
     }
 
     #[test]
