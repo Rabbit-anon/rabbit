@@ -769,6 +769,15 @@ mod tests {
     }
 
     #[test]
+    fn accepts_single_input_phi_when_loop_has_no_backedge() {
+        let for_break = "genesis 1; sprout main() { for i in 0..3 { echo(i); break; } }";
+        assert_eq!(run(for_break).unwrap(), vec!["0"]);
+
+        let unconditional_break = "genesis 1; sprout main() { let mut x: Int = 0; loop { x = 1; break; } echo(x); }";
+        assert_eq!(run(unconditional_break).unwrap(), vec!["1"]);
+    }
+
+    #[test]
     fn break_exits_for_while_and_unconditional_loops() {
         assert_eq!(run("genesis 1; sprout main() {
             let mut count: Int = 0;
