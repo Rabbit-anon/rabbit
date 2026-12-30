@@ -461,7 +461,13 @@ This section records remediation for the independent review's Medium-severity fi
 - Initial end-to-end evaluator regression commit: `8063f941d04fe924e80d092307376dfcabed8966`.
 - Initial exact-head CI run [#52770819898](https://github.com/Rabbit-anon/rabbit/actions/runs/52770819898) failed at strict Clippy before tests ran. Clippy's Rust 1.101 lint `manual_repeat_n` required replacing `repeat().take()` in the two tests with `repeat_n()`. No parser/compiler correctness failure was reported by that run.
 - Lint correction commits: parser/test `3005d316b68c147384ce1079a2bc3cba5f5cd5dd`; evaluator/test `e451146b09818c2d3ad376c7a8c83eb8275baa40`.
-- Exact final source/audit commit and CI evidence: pending; the audit must be refreshed with the resulting final head and completed workflow result before this remediation is called CI-verified.
+- Final source/test/audit candidate before this evidence refresh: `b47a62fe7ec7f176e2581a959da5d56078b8406b`.
+- Exact-head GitHub Actions [run #52771010661](https://github.com/Rabbit-anon/rabbit/actions/runs/52771010661) completed successfully for that exact commit.
+- Strict workspace Clippy: passed.
+- `cargo test --workspace --locked`: passed, including Genesis 0 and Genesis 1 conformance.
+- Suite totals: evaluator/conformance 75 passed; CLI 1 passed; semantic/compiler/typed-IR 110 passed; parser/syntax 45 passed. **231 passed, 0 failed.**
+- Both new regressions passed: `rejects_long_left_associative_expression_chains_with_bounded_diagnostic` and `rejects_long_left_associative_source_expression_before_recursive_lowering`.
+- The final audit refresh is documentation-only and will receive its own exact-head CI run; do not infer that result from run #52771010661.
 
 ### Acceptance
 
