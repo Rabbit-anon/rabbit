@@ -273,3 +273,34 @@ The tests covering exact nested AST ranges, undefined-name spans, operand-specif
 Implementation/test evidence for the current candidate: PASS. Genesis 1 acceptance: BLOCKED.
 
 Do not describe Genesis 1 as accepted or stable. The stack still requires a formal review by someone other than the PR author, resolution of any review findings with exact-head revalidation, and explicit owner acceptance. PRs #25–#29 remain draft and unmerged; no deployment has occurred; main remains untouched.
+
+
+## 10. Adversarial parser-boundary and diagnostic propagation follow-up (2026-12-30)
+
+This section extends the integrated candidate record in section 9 through the diagnostic-test stack. It does not change the Genesis 1 acceptance decision.
+
+### PR #36 — exact source ranges for nested diagnostics
+
+- PR: [#36](https://github.com/Rabbit-anon/rabbit/pull/36), draft, open, unmerged; base PR #35.
+- Head: `1f9136df993134987153d0072428f2577f299212`.
+- Added regressions for nested undefined identifiers, nested type mismatches, assignment RHS type mismatches, immutable assignment targets, and Unicode UTF-8-byte to UTF-16 LSP range conversion.
+- Exact PR-head workflow: [run #52691124020](https://github.com/Rabbit-anon/rabbit/actions/runs/52691124020), completed successfully. The PR workflow checked merge commit `0a125c06ac097d4b6012f93ae4fac7efbe41928c`, combining the PR head with base head `2f2e015416c86682f091d2e9245bfab2a0f95b6b`.
+- Strict workspace Clippy and locked workspace tests passed. Test summaries: 70 evaluator tests, 1 CLI test, 106 semantic/compiler tests, and 38 syntax tests; **215 passed, 0 failed**.
+
+### PR #37 — adversarial parser error boundaries
+
+- PR: [#37](https://github.com/Rabbit-anon/rabbit/pull/37), draft, open, unmerged; stacked on PR #36.
+- Code/test head: `2fc68c3e44044c217162f38db876bbce2d747e0d`.
+- Added exact offending-token assertions for malformed profile declarations, function headers, nested expressions, range-loop delimiters, loop bodies, control statements, and trailing tokens.
+- Added zero-width EOF assertions for truncated profile declarations, function headers, nested blocks, and function bodies.
+- Added full-literal source-span coverage for out-of-range integer literals.
+- Added evaluator-boundary tests proving nested-token, EOF, and overflowing-integer lexer spans survive as `ParseError` diagnostic spans.
+- The first workflow attempt exposed a test assertion selecting the profile declaration's semicolon rather than the later malformed-statement semicolon. The test marker was corrected to select the final occurrence; no compiler or parser behavior change was made.
+- Corrected-code-head workflow: [run #52692719639](https://github.com/Rabbit-anon/rabbit/actions/runs/52692719639), completed successfully. It checked merge commit `7cf83f6`, combining PR code head `2fc68c3e44044c217162f38db876bbce2d747e0d` with PR #36 base head `1f9136df993134987153d0072428f2577f299212`.
+- Strict workspace Clippy and locked workspace tests passed. Test summaries: 71 evaluator tests, 1 CLI test, 106 semantic/compiler tests, and 41 syntax tests; **219 passed, 0 failed**.
+
+### Review package status and decision
+
+The current diagnostic-test stack is backed by successful CI, but this is not an independent review. As checked on 2026-12-30, GitHub has no formal review submissions on PR #25, PR #36, or PR #37. A contributor other than the author must review the integrated compiler/IR/source-span behavior, including the full stacked dependency chain, and submit a formal review. Findings must be resolved and the resulting exact head revalidated.
+
+**Current decision: implementation and test evidence for the recorded diagnostic slices is PASS; Genesis 1 acceptance remains BLOCKED.** The project owner has not explicitly accepted Genesis 1. The fixed-point analyzer still lacks a mechanized semantic-soundness proof, resource destruction/cleanup remains deferred by contract, and this finite regression suite is not a substitute for fuzzing or a formal proof. No PR in this follow-up has been merged or deployed. Genesis 2 remains blocked.

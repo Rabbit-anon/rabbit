@@ -1478,4 +1478,27 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn parser_diagnostics_preserve_unexpected_token_and_eof_spans() {
+        let cases = [
+            ("genesis 1; sprout main() { echo((1 + 2); }", Some(";")),
+            ("genesis 1; sprout main() { if true { echo(1); }", None),
+            ("sprout main() { seed value: Int = 9223372036854775808; }", Some("9223372036854775808")),
+        ];
+
+        for (source, marker) in cases {
+            let diagnostic = run(source).expect_err("malformed source must produce a diagnostic");
+            assert_eq!(diagnostic.code, "ParseError");
+            let expected = marker.map_or(
+                SourceSpan::new(source.len(), source.len()),
+                |token| {
+                    let start = source.rfind(token).unwrap();
+                    SourceSpan::new(start, start + token.len())
+                },
+            );
+            assert_eq!(diagnostic.source_span, Some(expected), "wrong propagated span for: {source}");
+        }
+    }
+
 }
