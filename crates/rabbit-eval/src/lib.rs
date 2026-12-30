@@ -92,9 +92,8 @@ fn compile_error(error: CompileCheckError) -> Diagnostic {
 /// Use [`run_with_output`] when output emitted before a runtime failure must remain
 /// observable.
 pub fn run(source: &str) -> Result<Vec<String>, Diagnostic> {
-    let mut output = Vec::new();
-    run_with_output(source, |line| output.push(line.to_owned()))?;
-    Ok(output)
+    let graph = compile_and_check(source, &Policy::default()).map_err(compile_error)?;
+    evaluate_graph(&graph)
 }
 
 /// Compile and evaluate a Genesis program, delivering each `echo` line immediately.
@@ -112,7 +111,9 @@ where
 
 /// Collect output for internal callers that require the historical evaluator result.
 fn evaluate_graph(graph: &TypedSemanticGraph) -> Result<Vec<String>, Diagnostic> {
-    evaluate_graph_with_step_limit(graph, 1_000_000)
+    let mut output = Vec::new();
+    evaluate_graph_with_emit(graph, &mut |line| output.push(line.to_owned()))?;
+    Ok(output)
 }
 
 /// Execute the typed CFG and deliver output as each echo statement is evaluated.
@@ -124,6 +125,7 @@ where
 }
 
 /// Execute with a bounded number of block steps while collecting successful output.
+#[cfg(test)]
 fn evaluate_graph_with_step_limit(
     graph: &TypedSemanticGraph,
     max_block_steps: usize,
