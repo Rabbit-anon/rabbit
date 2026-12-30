@@ -737,7 +737,7 @@ sprout main() {
 
     #[test]
     fn rejects_long_left_associative_expression_chains_with_bounded_diagnostic() {
-        let chain = std::iter::repeat("1").take(300).collect::<Vec<_>>().join(" + ");
+        let chain = std::iter::repeat_n("1", 300).collect::<Vec<_>>().join(" + ");
         let source = format!("genesis 1; sprout main() {{ echo({chain}); }}");
         let error = parse(&source).expect_err("oversized expression AST must be rejected");
         assert!(error.message.contains("maximum expression node count"));
