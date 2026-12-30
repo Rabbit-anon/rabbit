@@ -303,38 +303,78 @@ fn evaluate_value(
     cache: &mut HashMap<ValueId, RuntimeValue>,
     predecessors: &HashMap<u32, u32>,
 ) -> Result<RuntimeValue, Diagnostic> {
-    let value = graph.values.iter().find(|value| value.id == id).ok_or_else(|| {
-        Diagnostic::runtime_error("InvalidValueReference", format!("SSA value {} is missing", id.0))
-    })?;
     if let Some(cached) = cache.get(&id) {
         return Ok(*cached);
     }
+
+    // Genesis 0 permits long left-associative arithmetic expressions. Walk the
+    // SSA left spine iteratively so evaluation preserves exact left-to-right
+    // checked-arithmetic semantics without consuming one Rust stack frame per term.
+    let mut pending = Vec::new();
+    let mut cursor = id;
+    let mut result = loop {
+        if let Some(cached) = cache.get(&cursor) {
+            break *cached;
+        }
+        let value = graph.values.iter().find(|value| value.id == cursor).ok_or_else(|| {
+            Diagnostic::runtime_error("InvalidValueReference", format!("SSA value {} is missing", cursor.0))
+        })?;
+        match &value.kind {
+            TypedValueKind::Binary { op, left, right } => {
+                pending.push((cursor, *op, *right, value.source_span));
+                cursor = *left;
+            }
+            _ => break evaluate_non_binary_value(cursor, graph, cache, predecessors)?,
+        }
+    };
+
+    for (value_id, op, right, source_span) in pending.into_iter().rev() {
+        let RuntimeValue::Int(lhs) = result else {
+            return Err(Diagnostic::runtime_error_at(
+                "InvalidOperandType", "arithmetic operands must be Int", source_span,
+            ));
+        };
+        let RuntimeValue::Int(rhs) = evaluate_value(right, graph, cache, predecessors)? else {
+            return Err(Diagnostic::runtime_error_at(
+                "InvalidOperandType", "arithmetic operands must be Int", source_span,
+            ));
+        };
+        let checked = match op {
+            rabbit_semantics::compiler::BinaryOp::Add => lhs.checked_add(rhs),
+            rabbit_semantics::compiler::BinaryOp::Subtract => lhs.checked_sub(rhs),
+            rabbit_semantics::compiler::BinaryOp::Multiply => lhs.checked_mul(rhs),
+            rabbit_semantics::compiler::BinaryOp::Divide if rhs == 0 =>
+                return Err(Diagnostic::runtime_error_at("DivisionByZero", "integer division by zero", source_span)),
+            rabbit_semantics::compiler::BinaryOp::Divide => lhs.checked_div(rhs),
+        };
+        result = RuntimeValue::Int(checked.ok_or_else(|| Diagnostic::runtime_error_at(
+            "ArithmeticOverflow", "checked Int arithmetic overflowed", source_span,
+        ))?);
+        cache.insert(value_id, result);
+    }
+
+    Ok(result)
+}
+
+fn evaluate_non_binary_value(
+    id: ValueId,
+    graph: &TypedSemanticGraph,
+    cache: &mut HashMap<ValueId, RuntimeValue>,
+    predecessors: &HashMap<u32, u32>,
+) -> Result<RuntimeValue, Diagnostic> {
+    let value = graph.values.iter().find(|value| value.id == id).ok_or_else(|| {
+        Diagnostic::runtime_error("InvalidValueReference", format!("SSA value {} is missing", id.0))
+    })?;
     let result = match &value.kind {
         TypedValueKind::Integer(number) => RuntimeValue::Int(*number),
         TypedValueKind::Boolean(boolean) => RuntimeValue::Bool(*boolean),
         TypedValueKind::ReadBinding { source, .. } => evaluate_value(*source, graph, cache, predecessors)?,
-        TypedValueKind::Binary { op, left, right } => {
-            let RuntimeValue::Int(lhs) = evaluate_value(*left, graph, cache, predecessors)? else {
-                return Err(Diagnostic::runtime_error_at("InvalidOperandType", "arithmetic operands must be Int", value.source_span));
-            };
-            let RuntimeValue::Int(rhs) = evaluate_value(*right, graph, cache, predecessors)? else {
-                return Err(Diagnostic::runtime_error_at("InvalidOperandType", "arithmetic operands must be Int", value.source_span));
-            };
-            let result = match op {
-                rabbit_semantics::compiler::BinaryOp::Add => lhs.checked_add(rhs),
-                rabbit_semantics::compiler::BinaryOp::Subtract => lhs.checked_sub(rhs),
-                rabbit_semantics::compiler::BinaryOp::Multiply => lhs.checked_mul(rhs),
-                rabbit_semantics::compiler::BinaryOp::Divide if rhs == 0 =>
-                    return Err(Diagnostic::runtime_error_at("DivisionByZero", "integer division by zero", value.source_span)),
-                rabbit_semantics::compiler::BinaryOp::Divide => lhs.checked_div(rhs),
-            };
-            RuntimeValue::Int(result.ok_or_else(|| Diagnostic::runtime_error_at("ArithmeticOverflow", "checked Int arithmetic overflowed", value.source_span))?)
-        }
+        TypedValueKind::Binary { .. } => unreachable!("binary values are evaluated by the iterative left-spine path"),
         TypedValueKind::Not { operand } => {
-            let RuntimeValue::Bool(value) = evaluate_value(*operand, graph, cache, predecessors)? else {
+            let RuntimeValue::Bool(operand_value) = evaluate_value(*operand, graph, cache, predecessors)? else {
                 return Err(Diagnostic::runtime_error_at("InvalidOperandType", "logical NOT operand must be Bool", value.source_span));
             };
-            RuntimeValue::Bool(!value)
+            RuntimeValue::Bool(!operand_value)
         }
         TypedValueKind::Compare { op, left, right } => {
             let RuntimeValue::Int(lhs) = evaluate_value(*left, graph, cache, predecessors)? else {
@@ -432,6 +472,13 @@ mod tests {
                 (expected, actual) => panic!("case {} mismatch: expected {expected:?}, got {actual:?}", case.id),
             }
         }
+    }
+
+    #[test]
+    fn evaluates_long_genesis_zero_left_associative_arithmetic_without_stack_growth() {
+        let chain = std::iter::repeat_n("1", 10_000).collect::<Vec<_>>().join(" + ");
+        let source = format!("sprout main() {{ echo({chain}); }}");
+        assert_eq!(run(&source).unwrap(), vec!["10000"]);
     }
 
     #[test]
