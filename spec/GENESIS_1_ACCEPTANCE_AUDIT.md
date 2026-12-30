@@ -290,7 +290,7 @@ This section extends the integrated candidate record in section 9 through the di
 ### PR #37 — adversarial parser error boundaries
 
 - PR: [#37](https://github.com/Rabbit-anon/rabbit/pull/37), draft, open, unmerged; stacked on PR #36.
-- Head: `81797a0cac26a5325490b282793c99ad4b1990b`.
+- Code/test head: `81797a0cac26a5325490b282793c99ad4b1990b` (the subsequent audit-only refresh commit is tracked separately by the PR's current head).
 - Added exact offending-token assertions for malformed profile declarations, function headers, nested expressions, range-loop delimiters, loop bodies, control statements, and trailing tokens.
 - Added zero-width EOF assertions for truncated profile declarations, function headers, nested blocks, and function bodies.
 - Added full-literal source-span coverage for out-of-range integer literals.
