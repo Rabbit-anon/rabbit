@@ -173,6 +173,9 @@ pub fn parse(source: &str) -> Result<Program, ParseError> {
 }
 
 const MAX_PARSE_NESTING: usize = 128;
+// Bound total AST nodes per expression, including iterative left-associative chains.
+// This keeps recursive compiler lowering and evaluator traversal within a small bound.
+const MAX_EXPRESSION_NODES: usize = 256;
 
 struct Parser {
     tokens: Vec<Token>,
@@ -180,6 +183,7 @@ struct Parser {
     language_version: u32,
     statement_nesting_depth: usize,
     expression_nesting_depth: usize,
+    expression_node_count: usize,
 }
 
 impl Parser {
@@ -190,6 +194,7 @@ impl Parser {
             language_version: 0,
             statement_nesting_depth: 0,
             expression_nesting_depth: 0,
+            expression_node_count: 0,
         }
     }
 
@@ -393,7 +398,24 @@ impl Parser {
             _ => Err(error_span(self.current().span, "expected 'seed', 'let mut', assignment, 'echo', 'if', 'for', 'while', 'loop', 'break', or 'continue' statement")),
         }
     }
-    fn expression(&mut self) -> Result<Expr, ParseError> { self.parse_precedence(0) }
+    fn expression(&mut self) -> Result<Expr, ParseError> {
+        // Parenthesized expressions share their enclosing expression's budget.
+        if self.expression_nesting_depth == 0 {
+            self.expression_node_count = 0;
+        }
+        self.parse_precedence(0)
+    }
+
+    fn record_expression_node(&mut self, span: SourceSpan) -> Result<(), ParseError> {
+        self.expression_node_count += 1;
+        if self.expression_node_count > MAX_EXPRESSION_NODES {
+            return Err(error_span(
+                span,
+                format!("maximum expression node count of {MAX_EXPRESSION_NODES} exceeded"),
+            ));
+        }
+        Ok(())
+    }
     fn parse_precedence(&mut self, min_precedence: u8) -> Result<Expr, ParseError> {
         self.with_expression_nesting(|parser| {
             let start = parser.current().span.start_byte;
@@ -432,6 +454,7 @@ impl Parser {
                 return Err(error_span(self.current().span, "Boolean and comparison operators require the Genesis 1 profile; add 'genesis 1;'"));
             }
             let token = self.advance();
+            self.record_expression_node(token.span)?;
             let right = self.parse_precedence(precedence + 1)?;
             left = match operator {
                 0 | 1 => Expr::Logical {
@@ -472,6 +495,9 @@ impl Parser {
 
     fn primary_inner(&mut self) -> Result<Expr, ParseError> {
         let token = self.advance();
+        if !matches!(&token.kind, TokenKind::LeftParen) {
+            self.record_expression_node(token.span)?;
+        }
         if token.kind == TokenKind::Bang {
             if self.language_version < 1 {
                 return Err(error_span(token.span, "Boolean operators require the Genesis 1 profile; add 'genesis 1;'"));
@@ -707,6 +733,15 @@ sprout main() {
         assert_eq!(&source[error.span.start_byte..error.span.end_byte], "é");
         assert!(error.span.is_valid_for(source));
         assert!(!SourceSpan::new(error.span.start_byte + 1, error.span.end_byte).is_valid_for(source));
+    }
+
+    #[test]
+    fn rejects_long_left_associative_expression_chains_with_bounded_diagnostic() {
+        let chain = std::iter::repeat("1").take(300).collect::<Vec<_>>().join(" + ");
+        let source = format!("genesis 1; sprout main() {{ echo({chain}); }}");
+        let error = parse(&source).expect_err("oversized expression AST must be rejected");
+        assert!(error.message.contains("maximum expression node count"));
+        assert!(error.span.is_valid_for(&source));
     }
 
     #[test]
