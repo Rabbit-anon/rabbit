@@ -148,6 +148,8 @@ where
     })?;
 
     let blocks: HashMap<u32, _> = graph.blocks.iter().map(|block| (block.id, block)).collect();
+    let value_indices: HashMap<ValueId, usize> = graph.values.iter().enumerate()
+        .map(|(index, value)| (value.id, index)).collect();
     let mut cache = HashMap::<ValueId, RuntimeValue>::new();
     let mut predecessors = HashMap::<u32, u32>::new();
     // Phi results are computed simultaneously on incoming edges. Keep them
@@ -184,7 +186,7 @@ where
             .map(|value| value.id)
             .collect();
         for value_id in uncached_phi_ids {
-            evaluate_value(value_id, graph, &mut cache, &predecessors)?;
+            evaluate_value(value_id, graph, &mut cache, &predecessors, &value_indices)?;
         }
 
         // The validated block-local positions, not vector insertion order,
@@ -212,10 +214,10 @@ where
             }
             match statement {
                 TypedStatement::Binding { .. } | TypedStatement::Assignment { .. } => {
-                    evaluate_value(value_id, graph, &mut cache, &predecessors)?;
+                    evaluate_value(value_id, graph, &mut cache, &predecessors, &value_indices)?;
                 }
                 TypedStatement::Output { .. } => {
-                    match evaluate_value(value_id, graph, &mut cache, &predecessors)? {
+                    match evaluate_value(value_id, graph, &mut cache, &predecessors, &value_indices)? {
                         RuntimeValue::Int(value) => emit(&value.to_string()),
                         RuntimeValue::Bool(value) => emit(&value.to_string()),
                     }
@@ -226,7 +228,7 @@ where
         match &block.terminator {
             rabbit_semantics::cfg::Terminator::Return => return Ok(()),
             rabbit_semantics::cfg::Terminator::Jump { target } => {
-                prepare_phi_edge(*target, current, graph, &mut cache, &mut predecessors, &mut pending_phi_values)?;
+                prepare_phi_edge(*target, current, graph, &mut cache, &mut predecessors, &mut pending_phi_values, &value_indices)?;
                 current = *target;
             }
             rabbit_semantics::cfg::Terminator::Branch { then_target, else_target } => {
@@ -235,7 +237,7 @@ where
                     format!("branch block {current} has no typed condition value"),
                     block.terminator_source_span,
                 ))?;
-                let take_then = match evaluate_value(condition, graph, &mut cache, &predecessors)? {
+                let take_then = match evaluate_value(condition, graph, &mut cache, &predecessors, &value_indices)? {
                     RuntimeValue::Bool(value) => value,
                     RuntimeValue::Int(_) => return Err(Diagnostic::runtime_error_at(
                         "InvalidBranchCondition", "branch condition did not evaluate to Bool",
@@ -243,7 +245,7 @@ where
                     )),
                 };
                 let target = if take_then { *then_target } else { *else_target };
-                prepare_phi_edge(target, current, graph, &mut cache, &mut predecessors, &mut pending_phi_values)?;
+                prepare_phi_edge(target, current, graph, &mut cache, &mut predecessors, &mut pending_phi_values, &value_indices)?;
                 current = target;
             }
         }
@@ -266,6 +268,7 @@ fn prepare_phi_edge(
     cache: &mut HashMap<ValueId, RuntimeValue>,
     predecessors: &mut HashMap<u32, u32>,
     pending_phi_values: &mut HashMap<u32, HashMap<ValueId, RuntimeValue>>,
+    value_indices: &HashMap<ValueId, usize>,
 ) -> Result<(), Diagnostic> {
     predecessors.insert(target, predecessor);
     let selected_inputs: Vec<(ValueId, ValueId)> = graph.values.iter()
@@ -280,7 +283,7 @@ fn prepare_phi_edge(
             Diagnostic::runtime_error_at(
                 "InvalidPhiEdge",
                 format!("phi value {} has no input for predecessor block {predecessor}", phi.0),
-                graph.values.iter().find(|value| value.id == phi).and_then(|value| value.source_span),
+                value_indices.get(&phi).and_then(|index| graph.values.get(*index)).and_then(|value| value.source_span),
             )
         }))
         .collect::<Result<_, _>>()?;
@@ -290,7 +293,7 @@ fn prepare_phi_edge(
     // outside `cache`: the destination block's definitions are cleared on entry.
     let mut resolved_phi_values = HashMap::with_capacity(selected_inputs.len());
     for (phi, input) in selected_inputs {
-        let result = evaluate_value(input, graph, cache, predecessors)?;
+        let result = evaluate_value(input, graph, cache, predecessors, value_indices)?;
         resolved_phi_values.insert(phi, result);
     }
     pending_phi_values.insert(target, resolved_phi_values);
@@ -302,45 +305,87 @@ fn evaluate_value(
     graph: &TypedSemanticGraph,
     cache: &mut HashMap<ValueId, RuntimeValue>,
     predecessors: &HashMap<u32, u32>,
+    value_indices: &HashMap<ValueId, usize>,
 ) -> Result<RuntimeValue, Diagnostic> {
-    let value = graph.values.iter().find(|value| value.id == id).ok_or_else(|| {
-        Diagnostic::runtime_error("InvalidValueReference", format!("SSA value {} is missing", id.0))
-    })?;
     if let Some(cached) = cache.get(&id) {
         return Ok(*cached);
     }
+
+    // Genesis 0 permits long left-associative arithmetic expressions. Walk the
+    // SSA left spine iteratively so evaluation preserves exact left-to-right
+    // checked-arithmetic semantics without consuming one Rust stack frame per term.
+    let mut pending = Vec::new();
+    let mut cursor = id;
+    let mut result = loop {
+        if let Some(cached) = cache.get(&cursor) {
+            break *cached;
+        }
+        let value = value_indices.get(&cursor).and_then(|index| graph.values.get(*index)).ok_or_else(|| {
+            Diagnostic::runtime_error("InvalidValueReference", format!("SSA value {} is missing", cursor.0))
+        })?;
+        match &value.kind {
+            TypedValueKind::Binary { op, left, right } => {
+                pending.push((cursor, *op, *right, value.source_span));
+                cursor = *left;
+            }
+            _ => break evaluate_non_binary_value(cursor, graph, cache, predecessors, value_indices)?,
+        }
+    };
+
+    for (value_id, op, right, source_span) in pending.into_iter().rev() {
+        let RuntimeValue::Int(lhs) = result else {
+            return Err(Diagnostic::runtime_error_at(
+                "InvalidOperandType", "arithmetic operands must be Int", source_span,
+            ));
+        };
+        let RuntimeValue::Int(rhs) = evaluate_value(right, graph, cache, predecessors, value_indices)? else {
+            return Err(Diagnostic::runtime_error_at(
+                "InvalidOperandType", "arithmetic operands must be Int", source_span,
+            ));
+        };
+        let checked = match op {
+            rabbit_semantics::compiler::BinaryOp::Add => lhs.checked_add(rhs),
+            rabbit_semantics::compiler::BinaryOp::Subtract => lhs.checked_sub(rhs),
+            rabbit_semantics::compiler::BinaryOp::Multiply => lhs.checked_mul(rhs),
+            rabbit_semantics::compiler::BinaryOp::Divide if rhs == 0 =>
+                return Err(Diagnostic::runtime_error_at("DivisionByZero", "integer division by zero", source_span)),
+            rabbit_semantics::compiler::BinaryOp::Divide => lhs.checked_div(rhs),
+        };
+        result = RuntimeValue::Int(checked.ok_or_else(|| Diagnostic::runtime_error_at(
+            "ArithmeticOverflow", "checked Int arithmetic overflowed", source_span,
+        ))?);
+        cache.insert(value_id, result);
+    }
+
+    Ok(result)
+}
+
+fn evaluate_non_binary_value(
+    id: ValueId,
+    graph: &TypedSemanticGraph,
+    cache: &mut HashMap<ValueId, RuntimeValue>,
+    predecessors: &HashMap<u32, u32>,
+    value_indices: &HashMap<ValueId, usize>,
+) -> Result<RuntimeValue, Diagnostic> {
+    let value = value_indices.get(&id).and_then(|index| graph.values.get(*index)).ok_or_else(|| {
+        Diagnostic::runtime_error("InvalidValueReference", format!("SSA value {} is missing", id.0))
+    })?;
     let result = match &value.kind {
         TypedValueKind::Integer(number) => RuntimeValue::Int(*number),
         TypedValueKind::Boolean(boolean) => RuntimeValue::Bool(*boolean),
-        TypedValueKind::ReadBinding { source, .. } => evaluate_value(*source, graph, cache, predecessors)?,
-        TypedValueKind::Binary { op, left, right } => {
-            let RuntimeValue::Int(lhs) = evaluate_value(*left, graph, cache, predecessors)? else {
-                return Err(Diagnostic::runtime_error_at("InvalidOperandType", "arithmetic operands must be Int", value.source_span));
-            };
-            let RuntimeValue::Int(rhs) = evaluate_value(*right, graph, cache, predecessors)? else {
-                return Err(Diagnostic::runtime_error_at("InvalidOperandType", "arithmetic operands must be Int", value.source_span));
-            };
-            let result = match op {
-                rabbit_semantics::compiler::BinaryOp::Add => lhs.checked_add(rhs),
-                rabbit_semantics::compiler::BinaryOp::Subtract => lhs.checked_sub(rhs),
-                rabbit_semantics::compiler::BinaryOp::Multiply => lhs.checked_mul(rhs),
-                rabbit_semantics::compiler::BinaryOp::Divide if rhs == 0 =>
-                    return Err(Diagnostic::runtime_error_at("DivisionByZero", "integer division by zero", value.source_span)),
-                rabbit_semantics::compiler::BinaryOp::Divide => lhs.checked_div(rhs),
-            };
-            RuntimeValue::Int(result.ok_or_else(|| Diagnostic::runtime_error_at("ArithmeticOverflow", "checked Int arithmetic overflowed", value.source_span))?)
-        }
+        TypedValueKind::ReadBinding { source, .. } => evaluate_value(*source, graph, cache, predecessors, value_indices)?,
+        TypedValueKind::Binary { .. } => unreachable!("binary values are evaluated by the iterative left-spine path"),
         TypedValueKind::Not { operand } => {
-            let RuntimeValue::Bool(value) = evaluate_value(*operand, graph, cache, predecessors)? else {
+            let RuntimeValue::Bool(operand_value) = evaluate_value(*operand, graph, cache, predecessors, value_indices)? else {
                 return Err(Diagnostic::runtime_error_at("InvalidOperandType", "logical NOT operand must be Bool", value.source_span));
             };
-            RuntimeValue::Bool(!value)
+            RuntimeValue::Bool(!operand_value)
         }
         TypedValueKind::Compare { op, left, right } => {
-            let RuntimeValue::Int(lhs) = evaluate_value(*left, graph, cache, predecessors)? else {
+            let RuntimeValue::Int(lhs) = evaluate_value(*left, graph, cache, predecessors, value_indices)? else {
                 return Err(Diagnostic::runtime_error_at("InvalidOperandType", "comparison operands must be Int", value.source_span));
             };
-            let RuntimeValue::Int(rhs) = evaluate_value(*right, graph, cache, predecessors)? else {
+            let RuntimeValue::Int(rhs) = evaluate_value(*right, graph, cache, predecessors, value_indices)? else {
                 return Err(Diagnostic::runtime_error_at("InvalidOperandType", "comparison operands must be Int", value.source_span));
             };
             let result = match op {
@@ -365,7 +410,7 @@ fn evaluate_value(
                     "InvalidPhiEdge",
                     format!("phi value {} has no input for predecessor block {predecessor}", id.0),
                 ))?;
-            evaluate_value(selected, graph, cache, predecessors)?
+            evaluate_value(selected, graph, cache, predecessors, value_indices)?
         }
     };
     cache.insert(id, result);
@@ -432,6 +477,71 @@ mod tests {
                 (expected, actual) => panic!("case {} mismatch: expected {expected:?}, got {actual:?}", case.id),
             }
         }
+    }
+
+    #[test]
+    fn rejects_malformed_typed_graph_before_evaluation() {
+        use rabbit_semantics::cfg::Terminator;
+        use rabbit_semantics::compiler::{
+            BlockPosition, SemanticType, TypedBasicBlock, TypedSemanticGraph, TypedValue,
+            TypedValueKind, ValueId,
+        };
+        use std::collections::BTreeMap;
+
+        let graph = TypedSemanticGraph {
+            function_name: "malformed-boolean-arithmetic".into(),
+            source_text: String::new(),
+            entry: 0,
+            blocks: vec![TypedBasicBlock {
+                id: 0, operations: vec![], branch_condition: None,
+                terminator_source_span: None, terminator_source_derived: false,
+                terminator: Terminator::Return,
+            }],
+            values: vec![
+                TypedValue {
+                    id: ValueId(0), ty: SemanticType::Bool, defining_block: 0,
+                    position: BlockPosition::body(0), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Boolean(true),
+                },
+                TypedValue {
+                    id: ValueId(1), ty: SemanticType::Bool, defining_block: 0,
+                    position: BlockPosition::body(1), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Boolean(false),
+                },
+                TypedValue {
+                    id: ValueId(2), ty: SemanticType::Bool, defining_block: 0,
+                    position: BlockPosition::body(2), source_span: None, source_derived: false,
+                    kind: TypedValueKind::Binary {
+                        op: rabbit_semantics::compiler::BinaryOp::Add,
+                        left: ValueId(0), right: ValueId(1),
+                    },
+                },
+            ],
+            statements: vec![],
+            bindings: vec![],
+            value_types: BTreeMap::new(),
+        };
+
+        let error = evaluate_graph(&graph).expect_err("invalid typed IR must be rejected before evaluation");
+        assert_eq!(error.phase, Phase::Type);
+        assert_eq!(error.code, "InvalidTypedGraph");
+        assert!(error.message.contains("InvalidArithmeticType"));
+    }
+
+    #[test]
+    fn evaluates_long_genesis_zero_left_associative_arithmetic_without_stack_growth() {
+        let chain = std::iter::repeat_n("1", 10_000).collect::<Vec<_>>().join(" + ");
+        let source = format!("sprout main() {{ echo({chain}); }}");
+        assert_eq!(run(&source).unwrap(), vec!["10000"]);
+    }
+
+    #[test]
+    fn long_genesis_zero_arithmetic_chain_preserves_left_to_right_overflow() {
+        let tail = std::iter::repeat_n(" - 1", 128).collect::<String>();
+        let source = format!("sprout main() {{ echo(9223372036854775807 + 1{tail}); }}");
+        let error = run(&source).expect_err("the first left-associative addition must overflow");
+        assert_eq!(error.phase, Phase::Runtime);
+        assert_eq!(error.code, "ArithmeticOverflow");
     }
 
     #[test]
@@ -1190,7 +1300,9 @@ mod tests {
         right_value.ty = SemanticType::Bool;
         right_value.kind = TypedValueKind::Boolean(true);
         let value_id = graph.values.iter().find(|value| matches!(&value.kind, TypedValueKind::Binary { .. })).unwrap().id;
-        let diagnostic = evaluate_value(value_id, &graph, &mut HashMap::new(), &HashMap::new()).unwrap_err();
+        let value_indices: HashMap<ValueId, usize> = graph.values.iter().enumerate()
+            .map(|(index, value)| (value.id, index)).collect();
+        let diagnostic = evaluate_value(value_id, &graph, &mut HashMap::new(), &HashMap::new(), &value_indices).unwrap_err();
         assert_eq!(diagnostic.code, "InvalidOperandType");
         assert_eq!(diagnostic.source_span, expression_span);
     }
@@ -1207,7 +1319,9 @@ mod tests {
         right_value.ty = SemanticType::Bool;
         right_value.kind = TypedValueKind::Boolean(true);
         let value_id = graph.values.iter().find(|value| matches!(&value.kind, TypedValueKind::Compare { .. })).unwrap().id;
-        let diagnostic = evaluate_value(value_id, &graph, &mut HashMap::new(), &HashMap::new()).unwrap_err();
+        let value_indices: HashMap<ValueId, usize> = graph.values.iter().enumerate()
+            .map(|(index, value)| (value.id, index)).collect();
+        let diagnostic = evaluate_value(value_id, &graph, &mut HashMap::new(), &HashMap::new(), &value_indices).unwrap_err();
         assert_eq!(diagnostic.code, "InvalidOperandType");
         assert_eq!(diagnostic.source_span, expression_span);
     }

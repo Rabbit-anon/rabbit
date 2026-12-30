@@ -40,6 +40,10 @@ test("grammar covers the current lexer keywords, types, booleans, and operators"
     assert.ok(source.includes(token), `grammar is missing token ${token}`);
   }
 
+  const commentPattern = grammar.patterns.find((pattern) => pattern.name === "comment.line.double-slash.rabbit");
+  assert.ok(commentPattern, "grammar is missing line-comment highlighting");
+  assert.ok(new RegExp(commentPattern.match).test("// comment"), "grammar does not recognize // comments");
+
   const operatorPattern = new RegExp(
     grammar.patterns.find((pattern) => pattern.name === "keyword.operator.rabbit").match
   );
@@ -48,11 +52,11 @@ test("grammar covers the current lexer keywords, types, booleans, and operators"
   }
 });
 
-test("language configuration matches implemented delimiters without inventing comments", () => {
+test("language configuration matches implemented delimiters and line comments", () => {
   const config = readJson("language-configuration.json");
 
   assert.deepEqual(config.brackets, [["{", "}"], ["(", ")"]]);
-  assert.equal(Object.hasOwn(config, "comments"), false);
+  assert.equal(config.comments.lineComment, "//");
 });
 
 test("all snippets are valid editor snippet definitions", () => {

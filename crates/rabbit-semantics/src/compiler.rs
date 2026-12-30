@@ -314,6 +314,12 @@ impl TypedSemanticGraph {
                 return Err(ValueGraphError::InvalidUnreachablePhi(value.id));
             }
             match &value.kind {
+                TypedValueKind::Integer(_) if value.ty != SemanticType::Int => {
+                    return Err(ValueGraphError::InvalidConstantType(value.id));
+                }
+                TypedValueKind::Boolean(_) if value.ty != SemanticType::Bool => {
+                    return Err(ValueGraphError::InvalidConstantType(value.id));
+                }
                 TypedValueKind::Integer(_) | TypedValueKind::Boolean(_) => {}
                 TypedValueKind::ReadBinding { name, binding, source } => {
                     check_use(value.id, *source, value.defining_block, value.position)?;
@@ -331,10 +337,13 @@ impl TypedSemanticGraph {
                     }
                 }
                 TypedValueKind::Binary { left, right, .. } => {
+                    if value.ty != SemanticType::Int {
+                        return Err(ValueGraphError::InvalidArithmeticType(value.id));
+                    }
                     for operand in [*left, *right] {
                         check_use(value.id, operand, value.defining_block, value.position)?;
-                        if self.values[definitions[&operand]].ty != value.ty {
-                            return Err(ValueGraphError::TypeMismatch { value: value.id, operand });
+                        if self.values[definitions[&operand]].ty != SemanticType::Int {
+                            return Err(ValueGraphError::InvalidArithmeticType(value.id));
                         }
                     }
                 }
@@ -683,6 +692,8 @@ pub enum ValueGraphError {
     InvalidUnreachablePhi(ValueId),
     PhiInEntryBlock(ValueId),
     InvalidComparisonType(ValueId),
+    InvalidConstantType(ValueId),
+    InvalidArithmeticType(ValueId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -909,6 +920,24 @@ impl Compiler {
                 Ok(self.define_value(SemanticType::Int, TypedValueKind::Binary {
                     op: *op, left: left_id, right: right_id,
                 }))
+            }
+            Expr::BinaryChain { first, rest } => {
+                let mut left_id = self.expression(first)?;
+                for (op, right) in rest {
+                    let right_id = self.expression(right)?;
+                    let left_ty = self.type_of(left_id);
+                    let right_ty = self.type_of(right_id);
+                    if left_ty != SemanticType::Int {
+                        return Err(type_mismatch_for_expression(SemanticType::Int, left_ty, first));
+                    }
+                    if right_ty != SemanticType::Int {
+                        return Err(type_mismatch_for_expression(SemanticType::Int, right_ty, right));
+                    }
+                    left_id = self.define_value(SemanticType::Int, TypedValueKind::Binary {
+                        op: *op, left: left_id, right: right_id,
+                    });
+                }
+                Ok(left_id)
             }
             Expr::Not(operand) => {
                 let operand_id = self.expression(operand)?;
@@ -1584,6 +1613,73 @@ pub enum CompileCheckError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_integer_constant_with_boolean_type() {
+        let graph = TypedSemanticGraph {
+            function_name: "bad-integer-constant".into(), source_text: String::new(), entry: 0,
+            blocks: vec![TypedBasicBlock { id: 0, operations: vec![], branch_condition: None, terminator_source_span: None, terminator_source_derived: false, terminator: Terminator::Return }],
+            values: vec![TypedValue { id: ValueId(0), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Integer(7) }],
+            statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
+        };
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::InvalidConstantType(ValueId(0))));
+    }
+
+    #[test]
+    fn rejects_boolean_constant_with_integer_type() {
+        let graph = TypedSemanticGraph {
+            function_name: "bad-boolean-constant".into(), source_text: String::new(), entry: 0,
+            blocks: vec![TypedBasicBlock { id: 0, operations: vec![], branch_condition: None, terminator_source_span: None, terminator_source_derived: false, terminator: Terminator::Return }],
+            values: vec![TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 0, position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Boolean(true) }],
+            statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
+        };
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::InvalidConstantType(ValueId(0))));
+    }
+
+    #[test]
+    fn rejects_boolean_arithmetic_operands() {
+        let graph = TypedSemanticGraph {
+            function_name: "boolean-arithmetic-operands".into(), source_text: String::new(), entry: 0,
+            blocks: vec![TypedBasicBlock { id: 0, operations: vec![], branch_condition: None, terminator_source_span: None, terminator_source_derived: false, terminator: Terminator::Return }],
+            values: vec![
+                TypedValue { id: ValueId(0), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Boolean(true) },
+                TypedValue { id: ValueId(1), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(1), source_span: None, source_derived: false, kind: TypedValueKind::Boolean(false) },
+                TypedValue { id: ValueId(2), ty: SemanticType::Int, defining_block: 0, position: BlockPosition::body(2), source_span: None, source_derived: false, kind: TypedValueKind::Binary { op: BinaryOp::Add, left: ValueId(0), right: ValueId(1) } },
+            ],
+            statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
+        };
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::InvalidArithmeticType(ValueId(2))));
+    }
+
+    #[test]
+    fn rejects_arithmetic_with_boolean_result_type() {
+        let graph = TypedSemanticGraph {
+            function_name: "boolean-arithmetic-result".into(), source_text: String::new(), entry: 0,
+            blocks: vec![TypedBasicBlock { id: 0, operations: vec![], branch_condition: None, terminator_source_span: None, terminator_source_derived: false, terminator: Terminator::Return }],
+            values: vec![
+                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 0, position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Integer(1) },
+                TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 0, position: BlockPosition::body(1), source_span: None, source_derived: false, kind: TypedValueKind::Integer(2) },
+                TypedValue { id: ValueId(2), ty: SemanticType::Bool, defining_block: 0, position: BlockPosition::body(2), source_span: None, source_derived: false, kind: TypedValueKind::Binary { op: BinaryOp::Add, left: ValueId(0), right: ValueId(1) } },
+            ],
+            statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
+        };
+        assert_eq!(graph.validate_values(), Err(ValueGraphError::InvalidArithmeticType(ValueId(2))));
+    }
+
+    #[test]
+    fn accepts_integer_arithmetic_with_integer_result() {
+        let graph = TypedSemanticGraph {
+            function_name: "valid-integer-arithmetic".into(), source_text: String::new(), entry: 0,
+            blocks: vec![TypedBasicBlock { id: 0, operations: vec![], branch_condition: None, terminator_source_span: None, terminator_source_derived: false, terminator: Terminator::Return }],
+            values: vec![
+                TypedValue { id: ValueId(0), ty: SemanticType::Int, defining_block: 0, position: BlockPosition::body(0), source_span: None, source_derived: false, kind: TypedValueKind::Integer(2) },
+                TypedValue { id: ValueId(1), ty: SemanticType::Int, defining_block: 0, position: BlockPosition::body(1), source_span: None, source_derived: false, kind: TypedValueKind::Integer(3) },
+                TypedValue { id: ValueId(2), ty: SemanticType::Int, defining_block: 0, position: BlockPosition::body(2), source_span: None, source_derived: false, kind: TypedValueKind::Binary { op: BinaryOp::Add, left: ValueId(0), right: ValueId(1) } },
+            ],
+            statements: vec![], bindings: vec![], value_types: BTreeMap::new(),
+        };
+        assert_eq!(graph.validate_values(), Ok(()));
+    }
 
     #[test]
     fn creates_unique_typed_ssa_values_for_expressions() {
