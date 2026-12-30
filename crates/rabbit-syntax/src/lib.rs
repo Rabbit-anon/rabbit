@@ -173,28 +173,52 @@ struct Parser {
     tokens: Vec<Token>,
     current: usize,
     language_version: u32,
-    nesting_depth: usize,
+    statement_nesting_depth: usize,
+    expression_nesting_depth: usize,
 }
 
 impl Parser {
     fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, current: 0, language_version: 0, nesting_depth: 0 }
+        Self {
+            tokens,
+            current: 0,
+            language_version: 0,
+            statement_nesting_depth: 0,
+            expression_nesting_depth: 0,
+        }
     }
 
-    fn with_nesting<T>(
+    fn with_statement_nesting<T>(
         &mut self,
         parse: impl FnOnce(&mut Self) -> Result<T, ParseError>,
     ) -> Result<T, ParseError> {
-        if self.nesting_depth >= MAX_PARSE_NESTING {
+        if self.statement_nesting_depth >= MAX_PARSE_NESTING {
             return Err(error_span(
                 self.current().span,
-                format!("maximum parser nesting depth of {MAX_PARSE_NESTING} exceeded"),
+                format!("maximum parser statement nesting depth of {MAX_PARSE_NESTING} exceeded"),
             ));
         }
 
-        self.nesting_depth += 1;
+        self.statement_nesting_depth += 1;
         let result = parse(self);
-        self.nesting_depth -= 1;
+        self.statement_nesting_depth -= 1;
+        result
+    }
+
+    fn with_expression_nesting<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<T, ParseError>,
+    ) -> Result<T, ParseError> {
+        if self.expression_nesting_depth >= MAX_PARSE_NESTING {
+            return Err(error_span(
+                self.current().span,
+                format!("maximum parser expression nesting depth of {MAX_PARSE_NESTING} exceeded"),
+            ));
+        }
+
+        self.expression_nesting_depth += 1;
+        let result = parse(self);
+        self.expression_nesting_depth -= 1;
         result
     }
     fn current(&self) -> &Token { &self.tokens[self.current] }
@@ -258,7 +282,7 @@ impl Parser {
         Ok(statements)
     }
     fn statement(&mut self) -> Result<Statement, ParseError> {
-        self.with_nesting(|parser| {
+        self.with_statement_nesting(|parser| {
             let start = parser.current().span.start_byte;
             let statement = parser.statement_inner()?;
             let end = parser.tokens[parser.current.saturating_sub(1)].span.end_byte;
@@ -366,7 +390,7 @@ impl Parser {
     }
     fn expression(&mut self) -> Result<Expr, ParseError> { self.parse_precedence(0) }
     fn parse_precedence(&mut self, min_precedence: u8) -> Result<Expr, ParseError> {
-        self.with_nesting(|parser| {
+        self.with_expression_nesting(|parser| {
             let start = parser.current().span.start_byte;
             let expression = parser.parse_precedence_inner(min_precedence)?;
             let end = parser.tokens[parser.current.saturating_sub(1)].span.end_byte;
