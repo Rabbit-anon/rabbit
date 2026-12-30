@@ -736,6 +736,35 @@ sprout main() {
     }
 
     #[test]
+    fn accepts_expression_at_exact_256_node_budget() {
+        // 128 Boolean literals + 127 logical operators + 1 unary operator = 256 nodes.
+        let tail = std::iter::repeat_n(" && true", 127).collect::<String>();
+        let source = format!("genesis 1; sprout main() {{ echo(!true{tail}); }}");
+        assert!(parse(&source).is_ok(), "exactly 256 expression nodes must be accepted");
+    }
+
+    #[test]
+    fn rejects_expression_at_first_node_over_256_budget() {
+        // One additional Boolean literal and logical operator produce 257 nodes.
+        let tail = std::iter::repeat_n(" && true", 128).collect::<String>();
+        let source = format!("genesis 1; sprout main() {{ echo(!true{tail}); }}");
+        let error = parse(&source).expect_err("257 expression nodes must be rejected");
+        assert!(error.message.contains("maximum expression node count of 256 exceeded"));
+        assert!(error.span.is_valid_for(&source));
+    }
+
+    #[test]
+    fn parenthesized_expression_cannot_reset_node_budget() {
+        // The parenthesized inner expression has 255 nodes. The outer && true
+        // adds two more, so the shared expression budget must reject 257.
+        let inner = std::iter::repeat_n(" && true", 127).collect::<String>();
+        let source = format!("genesis 1; sprout main() {{ echo((true{inner}) && true); }}");
+        let error = parse(&source).expect_err("parentheses must not reset expression budget");
+        assert!(error.message.contains("maximum expression node count of 256 exceeded"));
+        assert!(error.span.is_valid_for(&source));
+    }
+
+    #[test]
     fn rejects_long_left_associative_expression_chains_with_bounded_diagnostic() {
         let chain = std::iter::repeat_n("1", 300).collect::<Vec<_>>().join(" + ");
         let source = format!("genesis 1; sprout main() {{ echo({chain}); }}");
