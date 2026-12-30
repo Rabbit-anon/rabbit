@@ -822,7 +822,7 @@ mod tests {
         let block_result = std::panic::catch_unwind(|| parse(&nested_blocks));
         assert!(block_result.is_ok(), "deeply nested blocks must not panic");
         let block_error = block_result.unwrap().expect_err("excessive block nesting must be rejected");
-        assert!(block_error.message.contains("maximum parser nesting depth"));
+        assert!(block_error.message.contains("maximum parser statement nesting depth"));
         assert!(block_error.span.is_valid_for(&nested_blocks));
 
         let nested_expression = format!(
@@ -833,7 +833,7 @@ mod tests {
         let expression_result = std::panic::catch_unwind(|| parse(&nested_expression));
         assert!(expression_result.is_ok(), "deeply nested expressions must not panic");
         let expression_error = expression_result.unwrap().expect_err("excessive expression nesting must be rejected");
-        assert!(expression_error.message.contains("maximum parser nesting depth"));
+        assert!(expression_error.message.contains("maximum parser expression nesting depth"));
         assert!(expression_error.span.is_valid_for(&nested_expression));
     }
 
