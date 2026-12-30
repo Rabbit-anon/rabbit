@@ -472,3 +472,28 @@ This section records remediation for the independent review's Medium-severity fi
 ### Acceptance
 
 **The identified unbounded left-associative AST-growth path is addressed by a parser-enforced per-expression node budget and source-level regression tests. Genesis 1 acceptance remains BLOCKED pending exact-head CI, independent review of this remediation, completion of outstanding verification follow-ups, and explicit project-owner acceptance.** Systematic coverage-guided fuzzing, manual VS Code Extension Host testing, and a mechanized fixed-point analyzer soundness proof remain outstanding. No Genesis 2 implementation, merge, release, or deployment is authorized.
+
+
+## 15. Expression-budget boundary and grouping regressions (2026-12-30)
+
+This section records the non-blocking hardening recommended by the follow-up parser review. It does not alter Genesis 1 acceptance status.
+
+### Added tests
+
+Added three parser regressions in `crates/rabbit-syntax/src/lib.rs`:
+
+- `accepts_expression_at_exact_256_node_budget`: constructs 256 AST nodes (128 Boolean literals, 127 logical operators, and one unary operator) and verifies parsing succeeds.
+- `rejects_expression_at_first_node_over_256_budget`: constructs 257 AST nodes and verifies a source-located diagnostic stating that the 256-node expression budget was exceeded.
+- `parenthesized_expression_cannot_reset_node_budget`: constructs a 255-node expression inside parentheses and adds two nodes outside the parentheses. It verifies the shared enclosing expression budget rejects the resulting 257-node expression. This directly protects against nested grouping resetting the counter.
+
+These tests supplement the existing 300-term parser-chain and 10,000-term public `run(source)` regressions. No production parser behavior or limit was changed in this follow-up.
+
+### Commits and CI
+
+- Boundary and grouping regression commit: `9e80e72cd012bb2d8223f6141e32824dd26b890a`.
+- Exact-head CI for this source commit: pending.
+- The earlier 231-test result on commit `b47a62fe7ec7f176e2581a959da5d56078b8406b` does not cover these three newly added tests and must not be cited as their validation.
+
+### Acceptance
+
+The follow-up reviewer classified these as non-blocking hardening recommendations and reported no blocking defect in the 256-node remediation. These tests directly cover the exact budget boundary and parenthesized-budget sharing. Genesis 1 remains unaccepted pending independent review/approval gates, outstanding verification work, and explicit owner acceptance. No Genesis 2 implementation, merge, release, or deployment is authorized.
