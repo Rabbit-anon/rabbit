@@ -128,7 +128,10 @@ impl DominanceInfo {
             .map(|id| (*id, BTreeSet::new())).collect::<BTreeMap<_, _>>();
         for block in reachable.iter().copied() {
             let preds = reachable_predecessors(block);
-            if preds.len() < 2 { continue; }
+            // A single-predecessor self-loop can put the block in its own
+            // dominance frontier (notably when the entry block loops to itself).
+            // The runner algorithm is valid for every non-empty predecessor set.
+            if preds.is_empty() { continue; }
             let stop = immediate_dominators.get(&block).copied().flatten();
             for pred in preds {
                 let mut runner = Some(pred);
