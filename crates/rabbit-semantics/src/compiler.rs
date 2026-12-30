@@ -996,7 +996,7 @@ impl Compiler {
                     let binding = self.binding_ids.get(name).copied()
                         .ok_or_else(|| CompileError::UndefinedName(name.clone()).with_span(*target_span))?;
                     if self.binding_mutability.get(name) != Some(&BindingMutability::Mutable) {
-                        return Err(CompileError::AssignmentToImmutable(name.clone()));
+                        return Err(CompileError::AssignmentToImmutable(name.clone()).with_span(*target_span));
                     }
                     let expected = *self.value_types.get(name)
                         .ok_or_else(|| CompileError::UndefinedName(name.clone()))?;
