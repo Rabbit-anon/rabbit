@@ -7,7 +7,7 @@
 
 ## 1. Decision summary
 
-The project owner formally approved **D1 — native-first compilation**, **D2 — first native target**, **D3 — assembly-first backend**, **D4 — ELF64 artifact format**, **D5 — System V AMD64 ABI**, **D6 — temporary Rust seed compiler**, and **D7 — RABBIT-owned runtime boundary** on 2026-12-31. RABBITC will prioritize native executable generation and will not require a permanent RABBIT-specific bytecode VM as part of its compiler/runtime architecture. Temporary target-independent compiler IR remains permitted. An optional VM may be developed later only if it provides independent value; it must not become a required execution dependency. These approvals cover D1–D8 only. Exact assembler/linker toolchain and other technical subdecisions below remain subject to their own decisions.
+The project owner formally approved **D1 — native-first compilation**, **D2 — first native target**, **D3 — assembly-first backend**, **D4 — ELF64 artifact format**, **D5 — System V AMD64 ABI**, **D6 — temporary Rust seed compiler**, **D7 — RABBIT-owned runtime boundary**, and **D8 — manifested reproducible bootstrap and provenance** on 2026-12-31. RABBITC will prioritize native executable generation and will not require a permanent RABBIT-specific bytecode VM as part of its compiler/runtime architecture. Temporary target-independent compiler IR remains permitted. An optional VM may be developed later only if it provides independent value; it must not become a required execution dependency. These approvals cover D1–D8 only. Exact assembler/linker toolchain and other technical subdecisions below remain subject to their own decisions.
 
 Approved first target; remaining artifact-chain details are proposals:
 
