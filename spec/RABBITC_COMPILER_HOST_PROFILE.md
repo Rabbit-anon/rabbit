@@ -783,3 +783,130 @@ The document now records:
 Before the project owner can approve Gate 1 as a whole, independent reviewers must assess implementability, internal consistency, compatibility with Genesis 0/1, and the completeness of the cross-gate interfaces. Any review finding that changes a language guarantee must be returned for an explicit decision or handled under the limited Gate 1 standing authorization if it is a remaining Gate 1 recommendation.
 
 **Non-authorization remains unchanged:** no RABBITC implementation, seed expansion, runtime/standard-library implementation, Genesis 2 work, merge, release, or deployment is authorized.
+
+
+## 25. Provisional H0 grammar profile
+
+The following grammar is the recommended H0 surface syntax under the standing authorization. It is intentionally compact and excludes function values, closures, overloading, macros, operator overloading, tuple types, type aliases, and implicit constructors. It is a grammar proposal for technical review; lexical details and parser conformance must be validated before Gate 1 approval.
+
+### 25.1 Declarations
+
+```ebnf
+source_file       = profile_decl?, module_decl?, import_decl*, declaration* ;
+profile_decl      = "profile", profile_id, ";" ;
+module_decl       = "module", qualified_name, ";" ;
+import_decl       = "use", qualified_name, ("as", identifier)?, ";" ;
+
+declaration       = visibility?, function_decl
+                  | visibility?, record_decl
+                  | visibility?, union_decl
+                  | visibility?, trait_decl
+                  | visibility?, impl_decl ;
+
+visibility        = "pub" ;
+function_decl     = "sprout", identifier, generic_params?,
+                    "(", parameter_list?, ")", "->", type, block ;
+parameter_list    = parameter, (",", parameter)* ;
+parameter         = ("var")?, identifier, ":", type ;
+
+record_decl       = "record", identifier, generic_params?,
+                    "{", field_decl*, "}" ;
+field_decl        = ("let" | "var"), identifier, ":", type, ";" ;
+
+union_decl        = "union", identifier, generic_params?,
+                    "{", variant_decl, (",", variant_decl)*, ","? "}" ;
+variant_decl      = identifier, ("{", field_decl_payload*, "}")? ;
+field_decl_payload= identifier, ":", type, (",", identifier, ":", type)* ;
+
+trait_decl        = "trait", identifier, generic_params?,
+                    ("where", constraints)?, "{", trait_fn_sig*, "}" ;
+trait_fn_sig      = "sprout", identifier, generic_params?,
+                    "(", parameter_list?, ")", "->", type, ";" ;
+impl_decl         = "impl", qualified_name, "for", type,
+                    ("where", constraints)?, "{", function_decl* "}" ;
+
+generic_params    = "<", generic_param, (",", generic_param)*, ">" ;
+generic_param     = identifier, (":", qualified_name, ("+", qualified_name)*)? ;
+constraints       = constraint, (",", constraint)* ;
+constraint        = type_param, ":", qualified_name, ("+", qualified_name)* ;
+```
+
+### 25.2 Types and expressions
+
+```ebnf
+type              = primitive_type
+                  | qualified_name, generic_args?
+                  | "&", type ; (* reference syntax is reserved; use requires Gate 2 approval *)
+generic_args      = "<", type, (",", type)*, ">" ;
+primitive_type    = "Int" | "Bool" | "Float64" | "String" | "Bytes" | "Unit" ;
+
+block             = "{", statement*, expression? , "}" ;
+statement         = binding_stmt | assignment_stmt | return_stmt
+                  | while_stmt | loop_stmt | break_stmt | continue_stmt
+                  | expression_stmt | match_stmt ;
+binding_stmt      = ("let" | "var"), identifier, (":", type)?, "=", expression, ";" ;
+assignment_stmt   = place, "=", expression, ";" ;
+return_stmt       = "return", expression?, ";" ;
+while_stmt        = "while", expression, block ;
+loop_stmt         = "loop", block ;
+break_stmt        = "break", ";" ;
+continue_stmt     = "continue", ";" ;
+expression_stmt   = expression, ";" ;
+
+expression        = literal | name | call | field_access | index_access
+                  | unary_expr | binary_expr | match_expr
+                  | record_construct | union_construct | "(", expression, ")" ;
+call              = qualified_name, "(", argument_list?, ")" ;
+argument_list     = expression, (",", expression)* ;
+field_access      = expression, ".", identifier ;
+index_access      = expression, "[", expression, "]" ;
+record_construct  = qualified_name, "{", named_value_list?, "}" ;
+union_construct   = qualified_name, "::", identifier,
+                    ("{", named_value_list?, "}")? ;
+named_value_list  = identifier, ":", expression, (",", identifier, ":", expression)* ;
+match_expr        = "match", expression, "{", match_arm, (",", match_arm)*, ","? "}" ;
+match_stmt        = "match", expression, "{", match_arm, (",", match_arm)*, ","? "}" ;
+match_arm         = pattern, ("if", expression)?, "=>", expression ;
+pattern           = "_"
+                  | "true" | "false"
+                  | qualified_name, ("{", pattern_fields?, "}")?
+                  | literal ;
+pattern_fields    = identifier, (",", identifier)* ;
+```
+
+This grammar is deliberately incomplete in areas that require exact Gate 2 or Gate 3 contracts: reference syntax is reserved but not enabled; qualified-name resolution, import paths, module identity and constructor qualification are Gate 3; expression precedence and the complete operator token table must be frozen by parser conformance. No parser may accept reserved syntax merely because it appears in this illustrative grammar.
+
+### 25.3 Standard type and value names
+
+- The no-value result type is `Unit`, with the single value `unit`. A function with no meaningful result declares `-> Unit`; falling off the end is permitted only for such a function.
+- H0 excludes tuple types and tuple expressions. Multiple values are represented by named records or tagged unions.
+- H0 excludes type aliases. A new nominal type is declared as a record or tagged union; no alias can create an alternate path around nominal type identity.
+- `Option<T>` and `Result<T,E>` are standard tagged unions with the exact variants `Some(value)`, `None`, `Ok(value)`, and `Err(error)`. Their payloads may use named-field syntax in the frozen grammar; the API must not allow alternate variant spellings.
+- `Seq<T>` is the standard growable sequence. Its exact reference-returning access signature is pending Gate 2.
+- The standard integer boundary constants are `Int64.MIN` and `Int64.MAX`; they do not introduce a separate `Int64` value type.
+- `Float64` literals use a deterministic decimal grammar and IEEE binary64 conversion as specified in Section 17. Byte literals must be lexically distinct from text literals; the exact spelling is to be frozen with lexer tests.
+
+### 25.4 Grammar exclusions and lexical contract
+
+- Function declarations use the existing `sprout` introducer. The source extension remains `.rt`.
+- `//` begins a line comment. Comments and whitespace do not affect declaration semantics.
+- String literals produce valid UTF-8 `String` values. Byte literals produce arbitrary `Bytes` values and cannot be implicitly interpreted as text.
+- Identifiers are case-sensitive and compared by exact code-point sequence; no Unicode normalization is performed on identifiers in H0. The allowed identifier character set must be explicitly defined by the lexer (recommended: ASCII letters/underscore initially, followed by ASCII letters/digits/underscore).
+- Numeric literals cannot contain separators or suffixes unless the lexer specification explicitly adds them. Overflowing integer literals are compile-time errors.
+- The grammar does not admit lambdas, function references, dynamic dispatch, overloaded functions/operators, macros, reflection, arbitrary compile-time evaluation, tuple syntax, type aliases, implicit constructors, or user-defined destructors.
+- All declaration and expression grammar must have bounded nesting and token/source-size limits. The limits must be explicit profile constants and tested at boundary values; the compiler must reject excessive input with a diagnostic rather than stack overflow.
+
+### 25.5 Grammar validation still required
+
+Before Gate 1 approval, the technical review must validate that:
+- The grammar is unambiguous and admits no conflicting parse for generic argument lists versus comparison operators.
+- The block-tail expression rule and statement/expression distinction are consistent.
+- Function return syntax and Unit handling preserve Genesis 0/1 compatibility.
+- Tagged-union payload field grammar is consistent with named construction and exhaustive patterns.
+- `Result`/`Option` variant construction and pattern syntax are consistent.
+- Trait and implementation grammar supports the static dispatch rules without implicit method injection.
+- Source profile declarations are recognized before profile-specific syntax and conflict with CLI selection deterministically.
+- Reserved reference syntax is rejected until Gate 2 approves it.
+- Lexical, nesting, and source-size limits are enforceable and conformance-tested.
+
+This grammar is a review candidate, not a frozen parser contract. A reviewer may identify ambiguity or inconsistency; such findings must be resolved before Gate 1 is presented for final approval.
