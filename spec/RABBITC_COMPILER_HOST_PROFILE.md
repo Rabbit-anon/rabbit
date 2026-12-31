@@ -459,3 +459,33 @@ The following recommendations are approved under the limited standing authorizat
 ## 16. Updated Gate 1 status
 
 The standing authorization has been used to resolve additional H0 policy boundaries in Sections 13 and 15. Gate 1 is still not approved as a whole. The remaining work is now primarily normative specification and review: complete grammar, type/trait coherence rules, numeric and text API definitions, memory-safe mutability/cleanup integration with Gate 2, module/name resolution integration with Gate 3, diagnostic identifiers, standard-library contracts, and conformance fixtures. Gates 2–9 remain independent and unapproved. No implementation, merge, release, deployment, or Genesis 2 work is authorized.
+
+
+## 17. Float64 and numeric conversion details
+
+The following detailed H0 rules are approved under the standing authorization and refine Sections 13.2 and 15.4.
+
+### Float64 evaluation
+
+- H0 `Float64` uses IEEE 754 binary64 values and round-to-nearest, ties-to-even for ordinary arithmetic and decimal-literal conversion.
+- Subnormal values are preserved; implementations must not silently flush subnormals to zero.
+- Positive and negative zero are preserved as distinct representations. They compare equal under ordinary equality and neither is less than the other.
+- NaN compares unequal to every value, including itself; `!=` is true for NaN comparisons; ordered comparisons (`<`, `<=`, `>`, `>=`) involving NaN are false.
+- Positive and negative infinity participate in ordinary IEEE 754 comparisons and arithmetic.
+- Floating-point division by positive or negative zero follows IEEE 754 (including signed infinity or NaN results); it is not the integer division-by-zero error.
+- Invalid floating-point operations produce NaN; overflow produces the corresponding infinity; underflow follows gradual-underflow/subnormal behavior.
+- Each basic arithmetic operation rounds to binary64. The compiler must not silently contract separate operations into fused multiply-add or otherwise change observable rounding.
+- H0 does not expose floating-point exception flags or NaN payload inspection as language guarantees. NaN payload bits are not a portable semantic contract.
+- Decimal floating literals must be parsed deterministically and rounded to the nearest representable binary64 value using ties-to-even.
+
+### Numeric conversions
+
+- Integer-to-Float64 conversion is explicit and rounds to nearest, ties-to-even; precision loss for large integers is permitted and must be documented.
+- Float64-to-Int conversion is explicit, truncates toward zero, and returns a defined recoverable conversion error for NaN, infinity, or a value outside the signed 64-bit range.
+- No implicit integer/floating-point conversions are permitted in expressions, comparisons, assignments, or function calls.
+- Formatting must use a deterministic representation that round-trips finite binary64 values; exact formatting syntax and exponent thresholds belong in the standard-library specification.
+
+### Integer remainder edge case
+
+- `Int64.MIN % -1` evaluates to zero. The remainder is mathematically representable even though the corresponding quotient `Int64.MIN / -1` overflows.
+- The conformance suite must test this separately from the division overflow case.
