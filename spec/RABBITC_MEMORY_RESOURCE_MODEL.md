@@ -462,13 +462,21 @@ Each CFG block contains ordered events. At minimum, events distinguish:
 - Initialize(place).
 - BorrowShared(loan-id, place, parent-loan?).
 - BorrowMutable(loan-id, place, parent-loan?).
-- UseReference(reference-id).
-- DefineReference(reference-id, loan-id).
-- Call(parameter contracts, actual places).
+- CreateReferenceValue(value-id, provenance).
+- UseReferenceValue(value-id).
+- DefineReference(reference-id, value-id).
+- MoveReference(source-id, destination-id).
+- CopySharedReference(source-id, destination-id).
+- DefineReferenceWrapper(wrapper-id, contained-reference-values).
+- ReserveAssignment(reservation-id, canonical-place).
+- CommitAssignment(reservation-id).
+- ReleaseAssignmentReservation(reservation-id).
+- Call(parameter contracts, actual values/places).
 - Return.
 - Break / Continue.
 - Propagate.
 - Drop(place).
+- EndTemporary(value-id).
 
 The implementation MAY use a richer intermediate representation, but it MUST preserve equivalent information.
 
@@ -534,79 +542,94 @@ At return, break, continue and propagation, the checker follows the explicit CFG
 
 A block proven unreachable by the language's specified compile-time control-flow rules does not contribute to liveness joins. The compiler MAY still parse and type-check unreachable source according to Gate 1 rules. It MUST NOT use a runtime condition as proof of unreachability.
 
-### 11.10 Normative transfer procedure
-
-The following procedure fixes the event ordering and the reference-to-loan mapping used by Sections 11.3–11.7.
-
-Each reference variable has a finite provenance set. A direct borrow defines one fresh loan identity. Copying a shared reference copies its provenance set. Moving a mutable reference transfers its provenance set and makes the source reference unavailable. A reborrow defines a fresh child loan whose parent is the source reference's active loan. A permitted returned reference receives the provenance of the single input lifetime named by the function signature.
-
-For every basic block b, the checker computes reference liveness as follows:
-
-    for every block b:
-        LIVE_IN[b]  = {}
-        LIVE_OUT[b] = {}
-
-    repeat:
-        changed = false
-
-        for b in reverse_postorder(CFG):
-            out = union(LIVE_IN[s] for each reachable successor s of b)
-            live = copy(out)
-
-            for event e in reverse(events[b]):
-                if e defines reference r:
-                    remove r from live
-                if e uses reference r:
-                    add r to live
-
-            if out != LIVE_OUT[b] or live != LIVE_IN[b]:
-                LIVE_OUT[b] = out
-                LIVE_IN[b] = live
-                changed = true
-    until not changed
-
-The finite reference-variable set and monotone union at successors guarantee termination.
-
-For each event position p, LIVE_AT[p] is the set of references live immediately before or after p, plus references explicitly used by p. The active loan set is:
-
-    ACTIVE_LOANS[p] =
-        union(PROVENANCE[r] for each r in LIVE_AT[p])
-        union all ancestors of those loans
-
-A parent loan included only because a child is active is marked SUSPENDED for conflicting access through the parent. It remains part of the active ancestry and cannot be discarded while the child is live.
-
-At a reference-definition event, the right-hand-side expression is evaluated first. The old destination reference remains live during that evaluation. The assignment then ends the old destination association and installs the new provenance. A move of a mutable reference transfers provenance; it does not duplicate it.
-
-At a borrow event:
-1. Evaluate the borrowed place once.
-2. Compute its canonical place and projection path.
-3. Check the new borrow against all loans active immediately before the event.
-4. Create a fresh loan identity with its parent, if any.
-5. Associate the result reference with that loan.
-6. Keep the loan active after the event only if the result reference is live after the event or a permitted child/result retains it.
-
-At every access event, determine the access origin:
-- Direct owner access.
-- Access through a shared reference.
-- Access through a mutable reference.
-- Access through a child reborrow.
-
-An access through a reference is authorized only by the provenance of that reference. For every other active loan, apply the overlap and conflict rules in Sections 7–9. An access through a suspended parent is rejected if it conflicts with a live child.
-
-At a call event, all actual reference arguments are live for the call. Validate pairwise overlap using parameter access modes before entering the callee. A returned reference may inherit provenance from exactly one declared input lifetime. The caller associates that provenance with the result reference before continuing liveness analysis.
-
-At a return, break, continue or propagation event, use the CFG edge to determine which reference variables remain live. Loans not carried by a live reference or child are ended on that edge. A returned reference is the only permitted way for a loan to cross a function boundary, and it must satisfy Section 10.
-
-The checker MUST use this transfer procedure, or a formally equivalent procedure with identical results on all normative fixtures. It MUST NOT replace the may-live union at branch joins with an intersection.
-
 ### 11.9 Algorithmic acceptance criteria
 
-Two conforming compilers given the same source, profile and semantic inputs MUST agree on accept/reject results for the normative fixtures.
+Two conforming compilers given the same source, profile and semantic inputs MUST agree on accept/reject results for the normative fixtures, including the documented conservative rejections in Section 11.13.
 
 Diagnostic wording MAY differ. Diagnostic phase/code and primary source span MUST be stable according to Gate 1/Gate 9 diagnostic contracts.
 
 This algorithm is a proposed implementable model, not a proof that an implementation is sound. Gate 9 must define conformance execution; independent soundness work must examine the algorithm and its implementation.
 
+### 11.10 Normative event and loan-transfer procedure
+
+The checker MUST analyze ordered events at the exact program point where they occur. LIVE_AT[p] means the set of reference values that may be used immediately before or after event p, together with any reference values explicitly consumed by p. A definition kills the old destination association only after its RHS has been evaluated.
+
+At a borrow event:
+
+1. Evaluate the borrowed place once.
+2. Compute its canonical root and projection path.
+3. Check the new loan against every loan active immediately before the event, applying the parent/child exception only to a valid reborrow from that parent.
+4. Create a loan identity for this static borrow site in the current function analysis, with its parent identity if any. Repeated dynamic executions of a borrow site in a loop are conservatively represented by that site's abstract loan identity.
+5. Create a reference value carrying that loan's provenance.
+6. Keep the loan active while any reference value carrying it or any live descendant requires it.
+
+A parent loan included because a child is active remains in the active ancestry and is marked suspended for conflicting access through the parent. A child access is authorized only through that child or a valid descendant. No general exemption is granted to unrelated overlapping loans.
+
+At every access event, determine the access origin: direct owner, shared reference, mutable reference, or child reborrow. An access through a reference is authorized only by the provenance of that reference. For every other active loan, apply the overlap and conflict rules in Sections 7–9.
+
+At a call event, every reference-valued actual argument and every temporary used to construct it remains live for the complete call. Validate all pairwise alias constraints before entering the callee. A returned reference receives only the provenance permitted by the callee's declared input-lifetime contract. The caller MUST create a result reference value before continuing analysis.
+
+At assignment, the destination is reserved before RHS evaluation as specified in Section 16. The reservation is checked against active loans and blocks every operation that could invalidate or redirect the canonical destination until commit or rollback. The RHS is evaluated once under that reservation. A reservation MUST be released on every recoverable exit.
+
+At return, break, continue or propagation, the checker follows the corresponding CFG edge. A reference value remains live across the edge only if it can be used on a reachable continuation or is transferred through a permitted return/call contract. All other loans end only after their last carrying reference value and every child loan have ended.
+
+### 11.11 Forward reference-provenance dataflow
+
+Reference liveness alone is not sufficient. The checker MUST separately compute reaching provenance for reference values and reference variables.
+
+The forward dataflow state at each CFG point contains:
+
+- PROVENANCE_AT[p]: a mapping from each currently defined reference value/variable to a finite set of possible loan identities.
+- DEFINITELY_DEFINED_AT[p]: the set of reference variables/values defined on every reachable path to p.
+- Wrapper provenance for transient reference-bearing values such as Option<&T>.
+
+The entry state contains no defined local reference values. Transfer is performed in source event order:
+
+- A fresh borrow creates a new loan identity and defines the result reference with the singleton provenance set containing that loan.
+- A shared-reference copy defines the destination with the source's current provenance set; it does not change the source.
+- A mutable-reference move transfers the source provenance set to the destination and marks the source unavailable.
+- A reference assignment evaluates its RHS first, then kills the destination's old association and installs exactly the RHS provenance set. The old loan remains active only if another live reference value, wrapper or descendant still carries it.
+- A conditional definition contributes its provenance only along the edge on which that definition reaches the join.
+- A permitted function result receives the provenance set associated with the single input lifetime named by the function contract.
+- Some(reference) carries the contained reference provenance; None carries the empty set. Pattern extraction transfers the contained provenance to the extracted reference value.
+- An unsupported or unknown provenance source is rejected; it MUST NOT be replaced with an empty set.
+
+At a CFG join, possible provenance sets are unioned for each reference value that reaches the join. Definite-definition state is intersected across reachable incoming edges. A use is rejected unless the reference is definitely defined on every path reaching that use. The provenance union therefore represents all possible reaching definitions, not stale definitions killed on every incoming path.
+
+The analysis iterates to a least fixed point over the finite CFG and finite static loan/value identity sets. Loops include back-edge transfer. A conforming implementation MUST produce the same provenance result independent of traversal order.
+
+A new unconditional definition kills the prior destination association at that event. It MUST NOT retain the old loan merely because the old loan appeared in a predecessor's provenance set. The old loan remains active only when another currently live value or descendant still carries it.
+
+### 11.12 Temporary reference-value identity and liveness
+
+Every expression that produces, contains, copies, moves, returns, unwraps or passes a reference MUST have a compiler-visible reference-value identity, even when no source-level local variable receives it.
+
+This includes at least:
+
+- Direct borrow expressions.
+- Reborrow expressions.
+- Function-call results.
+- References passed directly as call arguments.
+- Temporary shared reborrows.
+- References extracted from Option<&T>.
+- References used inside compound expressions.
+- References transferred through permitted return expressions.
+
+A temporary identity has a creation event, provenance, parent-loan ancestry, use events and an end point. A temporary used as a call argument remains live through the complete call. A temporary used in a compound expression remains live through the complete expression evaluation unless a more precise last-use point is proven. A reference-bearing wrapper carries the identities/provenance of its contained references until extraction, overwrite or wrapper death.
+
+Temporary identities participate in the same liveness and provenance analyses as named references. The compiler MUST NOT end a loan merely because its reference has no source-level variable name.
+
+At each temporary's end event, its value association is removed. The underlying loan ends only if no other live reference value or child loan retains it.
+
+### 11.13 Completeness boundary of H0 may-live analysis
+
+The H0 algorithm is intentionally path-insensitive at joins. It unions all loans that may be live on any reachable incoming path and MUST NOT replace that union with an intersection.
+
+This choice is a soundness-oriented conservative restriction, not a claim of complete acceptance for every program that is safe on each individual execution path. It can reject a program when a branch condition correlates a reference's provenance with a later mutation on the opposite branch, even though no concrete execution performs a conflicting access.
+
+Such rejection is an intentional H0 false positive. It MUST be deterministic and MUST be documented as a conservative rejection rather than diagnosed as proof that every concrete path is unsafe. Path-sensitive refinement is outside this proposal and requires a separately reviewed change.
+
+The conformance suite MUST include a correlated-branch example that is safe on every concrete path but is rejected by the may-live union. This fixture documents the H0 completeness boundary; it does not weaken any memory-safety rule.
 ## 12. Function calls and reference contracts
 
 ### 12.1 Signature contracts
@@ -709,17 +732,25 @@ H0 owned values form an acyclic ownership graph. A value may own child values th
 
 Shared references may temporarily point into an owned graph subject to lifetime rules, but references cannot be stored in that graph in H0.
 
-### 14.3 Recursive cleanup
+### 14.3 Recursive cleanup and bounded work storage
 
-Cleanup MUST release every initialized owned child exactly once.
+Cleanup MUST release every initialized owned child exactly once and MUST NOT require unbounded native call-stack recursion.
 
-An implementation MUST NOT require unbounded native call-stack recursion to clean arbitrarily deep values. It MUST use an explicitly bounded strategy, an iterative work structure whose own resource behavior is specified, or reject/limit depth before cleanup can exceed the documented bound.
+H0 requires an iterative depth-first cleanup algorithm with a pre-existing, fixed-capacity work stack. The stack MUST be provisioned before ordinary execution can exhaust the allocator and MUST NOT grow during cleanup.
 
-Cleanup MUST NOT allocate after a fatal allocation failure. The mechanism used for recursive cleanup must therefore have bounded or pre-existing resources.
+Each work-stack frame MUST contain only the current owned node identity and a bounded continuation cursor identifying the next child to visit. A sequence frame MUST visit elements incrementally; it MUST NOT push every element onto the work stack at once. Record/enum frames MUST visit initialized fields/payloads in reverse successful initialization order.
+
+The profile MUST define a maximum owned-graph depth, MAX_OWNED_DEPTH, and the maximum cleanup frame size. The cleanup work-stack capacity MUST be at least MAX_OWNED_DEPTH frames. An implementation-defined value is permitted only if it is documented and queryable under Section 15.6.
+
+Every operation that constructs, attaches, replaces or otherwise increases an owned-graph depth MUST validate the resulting depth before commit. If the operation would exceed MAX_OWNED_DEPTH, it MUST fail before exposing the deeper graph; already initialized temporary components are cleaned using the existing bounded work stack.
+
+Because H0 ownership graphs are acyclic and depth is checked before commit, a valid owned graph cannot require more than MAX_OWNED_DEPTH cleanup frames. Reaching work-stack capacity while cleaning a valid graph is an implementation invariant violation, not an ordinary recoverable allocation error. The runtime MUST take its specified non-allocating fatal path and MUST NOT attempt to allocate a larger stack.
+
+Cleanup MUST NOT allocate after fatal allocation failure. Resource-release operations used by this algorithm MUST be non-allocating and non-reentrant.
 
 ### 14.4 Resource exhaustion during traversal
 
-If recursive construction or traversal reaches a documented resource limit, it MUST fail before exposing a partially initialized result. Any already initialized owned components are cleaned according to Section 17.
+If recursive construction or traversal reaches a documented resource limit, it MUST fail before exposing a partially initialized result. Any already initialized owned components are cleaned using the pre-existing bounded cleanup work stack. An operation MUST NOT commit an owned graph whose depth exceeds MAX_OWNED_DEPTH.
 
 ## 15. Allocation and resource limits
 
@@ -786,40 +817,70 @@ Integer overflow in size arithmetic is distinct from a valid size request that e
 
 ## 16. Assignment and replacement
 
-### 16.1 Transactional replacement
+### 16.1 Assignment transaction and destination reservation
 
-For assignment to an initialized place, the language MUST:
-1. Evaluate the destination place once.
-2. Evaluate the replacement expression once.
-3. Successfully construct and validate the replacement value.
-4. Verify borrow, alias and initialization constraints.
-5. Commit the replacement.
-6. Release the previous value exactly once.
-7. Update initialization state.
+Assignment MUST be treated as a transaction. Evaluating a destination place does not grant permission to let the replacement expression invalidate or redirect that place.
 
-The exact internal commit sequence MAY vary only if it is observationally equivalent and preserves the guarantees below.
+For every assignment, the compiler MUST perform these steps in this order:
 
-### 16.2 Failure atomicity
+1. Evaluate the destination expression exactly once, including each base and index expression in the language-defined order.
+2. Convert the result to a canonical abstract place handle: root identity plus evaluated projection values. The handle is not a promise that a physical address remains stable.
+3. Before evaluating the replacement expression, validate destination initialization state, type compatibility, existing loans, aliasing and write permission. Reject the assignment before RHS evaluation if these checks fail.
+4. Establish an internal assignment reservation for the destination. The reservation is a compiler analysis capability, not a source-visible reference and cannot escape.
+5. Evaluate the replacement expression exactly once while the reservation remains active.
+6. If RHS evaluation succeeds, verify that the reservation is still valid and that the replacement is fully initialized and type-correct.
+7. Commit the replacement as one non-failing ownership/state transition. The commit MUST identify the same abstract place captured in step 2.
+8. Release the previous destination value exactly once, after the replacement is secured.
+9. Release the reservation and publish the resulting initialization state.
 
-If evaluation or construction of the replacement fails before commit:
-- The previous destination value remains initialized and unchanged.
-- The replacement's successfully initialized components are cleaned.
+The reservation MUST be established before the RHS. Checking only after RHS evaluation is insufficient.
+
+For an initialized destination, reservation preserves the old value until commit. For an uninitialized or moved destination, it reserves the selected storage path without inventing an old value. A failed RHS leaves an uninitialized/moved destination unavailable and leaves every other pre-existing value unchanged.
+
+### 16.2 Reservation access and invalidation rules
+
+While an assignment reservation is active:
+
+- Reads of the old destination value needed by the RHS MAY be permitted through direct owner access, subject to all other live-loan rules. This permits ordinary read-modify-write expressions such as x = x + 1.
+- Writes, moves, replacement assignments, mutable borrows and any operation that can invalidate or redirect the reserved destination MUST be rejected.
+- A shared borrow of the reserved destination MUST be rejected in H0. The reservation is not a shared reference and cannot be converted into one.
+- Disjoint projections MAY be accessed only when Section 7 proves them disjoint and the operation cannot invalidate the reserved root or projection.
+- If the destination is an element of a sequence, the reservation also protects the sequence's structural identity and index interpretation. Growth, removal, reordering, replacement of the sequence storage, or any other structural mutation of that sequence MUST be rejected until commit or rollback.
+- Calls made during RHS evaluation MUST be checked against their reference/var parameter contracts and any statically known effects on the reserved place. A call that may write, move, replace or structurally invalidate the reservation MUST be rejected. If the compiler cannot prove that the call preserves the reservation, it MUST reject the call during that RHS.
+- An indirect operation through another alias is subject to the same rules. Source-level indirection MUST NOT bypass a reservation.
+
+For a destination projection through a dynamic index, the evaluated index value is captured in the abstract place handle. The reservation protects the selected element and the collection structure; it does not retain a raw pointer that could become stale after relocation.
+
+### 16.3 Failure atomicity and rollback
+
+If RHS evaluation, replacement construction or validation fails before commit:
+
+- An initialized previous destination remains initialized and unchanged.
+- An uninitialized or moved destination remains unavailable.
+- Successfully initialized RHS temporaries and replacement components are cleaned exactly once in reverse initialization order.
 - No previous destination component is released.
+- The reservation is released on every recoverable exit, including error propagation.
 - The assignment does not partially commit.
 
-### 16.3 Partial aggregate replacement
+The reservation itself MUST NOT require allocation. It is compile-time/runtime operation state whose representation is covered by the compiler's bounded evaluation/cleanup resources.
 
-Replacing a field in a partially moved record is permitted only if the destination field is currently unavailable or the operation can safely replace an initialized field under exclusive access.
+### 16.4 Partial aggregate replacement
+
+Replacing a field in a partially moved record is permitted only when the selected field is currently unavailable, or when it is initialized and the reservation can be established under exclusive access.
 
 A successful replacement initializes that field. Whole-record use remains rejected until every field is initialized.
 
-### 16.4 Self-assignment and overlap
+A field reservation does not authorize access to overlapping whole-record places. Disjoint fields may be accessed only under the proof rules in Sections 7 and 16.2.
 
-If source and destination are the same place, the compiler MUST preserve single ownership and MUST NOT drop the value before it is safely retained or transferred.
+### 16.5 Self-assignment and overlapping source/destination
 
-If source and destination partially overlap, the operation is rejected in H0 unless the compiler can prove an evaluation and commit sequence that preserves all ownership and initialization invariants.
+A Copy value may be read from the reserved destination to construct its replacement.
 
-No implementation may use a raw memory copy to implement non-Copy self-assignment.
+A non-Copy value MUST NOT be moved out of an initialized destination while that same destination is reserved for replacement. H0 MUST reject non-Copy self-move assignment rather than create an ownership gap.
+
+If source and destination partially overlap, the operation is rejected in H0 unless the compiler proves that the source read/move, destination reservation, commit and cleanup preserve every ownership and initialization invariant. A move from a disjoint field MAY be permitted when the canonical projection relation proves disjointness and the field initialization state is updated transactionally.
+
+No implementation may use a raw memory copy to implement non-Copy assignment, self-assignment or replacement.
 
 ## 17. Deterministic cleanup and failure taxonomy
 
@@ -1120,9 +1181,29 @@ Expected: ACCEPT if the explicit Gate 1 lifetime syntax declares the output tied
 
 The signature names exactly one source lifetime.
 
-### 20.12 Fixture K — partial record move
+### 20.12 Fixture K1 — partial record move preserves remaining field
 
-Expected: ACCEPT for access to the remaining initialized field; REJECT for whole-record use until reinitialized.
+Expected: ACCEPT.
+
+    profile RCHP-1;
+
+    record Pair {
+        left: String;
+        right: String;
+    }
+
+    sprout main() -> Unit {
+        let pair = make_pair();
+        let left_value = pair.left;
+        show(pair.right);
+        consume(left_value);
+    }
+
+The left field is moved. The independently initialized right field remains readable. The moved value is consumed separately.
+
+### 20.13 Fixture K2 — whole-record use after partial move
+
+Expected: REJECT.
 
     profile RCHP-1;
 
@@ -1138,9 +1219,9 @@ Expected: ACCEPT for access to the remaining initialized field; REJECT for whole
         consume(pair);
     }
 
-The final whole-record consume is rejected because left has moved.
+The whole-record consume is rejected because left has moved and has not been reinitialized.
 
-### 20.13 Fixture L — reinitialize moved field
+### 20.14 Fixture L — reinitialize moved field
 
 Expected: ACCEPT if construction succeeds and all other fields remain initialized.
 
@@ -1161,7 +1242,7 @@ Expected: ACCEPT if construction succeeds and all other fields remain initialize
 
 After successful replacement, both fields are initialized and the record can be consumed.
 
-### 20.14 Fixture M — aliased mutable parameters
+### 20.15 Fixture M — aliased mutable parameters
 
 Expected: REJECT at call site.
 
@@ -1179,7 +1260,7 @@ Expected: REJECT at call site.
 
 The two actual arguments overlap.
 
-### 20.15 Fixture N — sequence growth while element borrow lives
+### 20.16 Fixture N — sequence growth while element borrow lives
 
 Expected: REJECT.
 
@@ -1194,7 +1275,7 @@ Expected: REJECT.
 
 The shared element loan is collection-wide and prevents structural mutation.
 
-### 20.16 Fixture O — failed sequence growth preserves old state
+### 20.17 Fixture O — failed sequence growth preserves old state
 
 Expected: ACCEPT with deterministic injected allocation failure; operation returns the documented allocation error and the sequence remains unchanged.
 
@@ -1214,7 +1295,7 @@ Expected: ACCEPT with deterministic injected allocation failure; operation retur
 
 The injected-failure helper is a conformance-runner facility, not a required ordinary-user standard-library API. Gate 9 must define its fixture representation.
 
-### 20.17 Fixture P — replacement failure preserves destination
+### 20.18 Fixture P — replacement failure preserves destination
 
 Expected: ACCEPT with deterministic injected allocation failure; current remains the original value.
 
@@ -1229,7 +1310,7 @@ Expected: ACCEPT with deterministic injected allocation failure; current remains
 
 The helper is a conformance fixture facility. The test asserts transactional replacement and exactly-once ownership.
 
-### 20.18 Fixture Q — cleanup on propagation
+### 20.19 Fixture Q — cleanup on propagation
 
 Expected: ACCEPT; the owned file resource is released on each recoverable propagation path.
 
@@ -1244,7 +1325,7 @@ Expected: ACCEPT; the owned file resource is released on each recoverable propag
 
 The exact resource API and error types belong to Gate 1/Gate 4/Gate 6. Gate 2 requires the cleanup behavior.
 
-### 20.19 Fixture R — failed aggregate construction
+### 20.20 Fixture R — failed aggregate construction
 
 Expected: ACCEPT; initialized fields are cleaned exactly once, and uninitialized fields are not touched.
 
@@ -1264,27 +1345,50 @@ Expected: ACCEPT; initialized fields are cleaned exactly once, and uninitialized
 
 The fixture runner MUST instrument cleanup events and verify reverse initialization order.
 
-### 20.20 Fixture S — unknown branch loan liveness
+### 20.21 Fixture S — unknown branch loan liveness
 
 Expected: REJECT if a reference is used after the join; ACCEPT if all possible uses precede the join and the reference is dead thereafter.
 
 The fixture set MUST include both forms, with the branch condition not compile-time constant.
 
-### 20.21 Fixture T — loop-carried loan
+### 20.22 Fixture T — loop-carried loan
 
 Expected: deterministic result according to the CFG fixed point. A loan used on a later iteration remains live across the back edge; conflicting mutation in that interval is rejected.
 
 The fixture MUST include both a valid loop whose borrow ends before mutation and an invalid loop carrying a borrow across a conflicting write.
 
-### 20.22 Fixture U — cleanup after break and continue
+### 20.23 Fixture U — cleanup after break and continue
 
 Expected: ACCEPT; resources owned by scopes exited by break/continue are cleaned in reverse initialization order exactly once.
 
 The fixture MUST instrument cleanup order and verify that resources in scopes not exited remain owned.
 
-### 20.23 Fixture V — fatal native fault
+### 20.24 Fixture V — fatal native fault
 
 Expected: no assertion of ordinary cleanup. The test must verify only the explicitly specified process/runtime behavior; it MUST NOT require cleanup after an unrecoverable native fault.
+
+### 20.25 Fixture W — correlated branch provenance (documented conservative rejection)
+
+Expected: REJECT by the H0 path-insensitive may-live algorithm, even though each concrete execution path is non-conflicting.
+
+    profile RCHP-1;
+
+    sprout main() -> Unit {
+        var a: Int = 1;
+        var b: Int = 2;
+        let condition_value = condition();
+        let reference = if condition_value { &a } else { &b };
+
+        if condition_value {
+            b = 3;
+        } else {
+            a = 4;
+        }
+
+        show(*reference);
+    }
+
+The first branch correlates the selected reference with the value that is not mutated by the second branch. The H0 may-live union loses that correlation and conservatively retains both possible loans at the mutation join. A conforming implementation rejects this fixture. This rejection is a documented precision limitation, not a claim that a concrete execution necessarily contains an aliasing violation.
 
 ## 21. Soundness obligations and limits of evidence
 
@@ -1333,17 +1437,17 @@ This table maps the supplied review to the normative sections added in this revi
 
 | Finding | Severity in review | Proposed resolution sections | Remaining evidence required |
 |---|---|---|---|
-| G2-01 deterministic borrow algorithm | High | 7, 8, 11 | Independent algorithm review; CFG/loop fixtures |
-| G2-02 reborrow/suspension | High | 9, 11 | Nested reborrow and function-boundary review |
+| G2-01 deterministic borrow algorithm | High | 7, 8, 11, 20 | Independent algorithm review; CFG/loop fixtures; explicit H0 completeness boundary |
+| G2-02 reborrow/suspension | High | 9, 11, 20 | Nested reborrow, temporary identity and function-boundary review |
 | G2-03 partial moves/initialization | High | 4, 5, 17, 20 | State-transition review; construction/cleanup tests |
 | G2-04 projection/alias analysis | High | 7, 8, 12 | Overlap relation review; mutable argument fixtures |
-| G2-05 lifetime/escape | High | 10, 12 | Lifetime constraint review; Gate 1 syntax reconciliation |
+| G2-05 lifetime/escape | High | 10, 11, 12 | Lifetime/provenance dataflow review; Gate 1 syntax reconciliation |
 | G2-06 collection invalidation | High | 13, 20 | Seq API reconciliation; invalidation tests |
 | G2-07 allocation failure | High | 15, 16, 20 | Failure injection and emergency path review |
 | G2-08 cleanup/failure taxonomy | High | 17, 20 | Exit-path and resource integration review |
 | G2-09 generic Copy | High | 6 | Gate 1 generic constraint/coherence reconciliation |
-| G2-10 assignment replacement | High | 16, 20 | Self/overlap assignment and failure atomicity tests |
-| G2-11 recursive storage/cleanup | High | 14, 17 | Deep recursion and bounded cleanup validation |
+| G2-10 assignment replacement | High | 11, 16, 20 | Destination reservation, alias/invalidation analysis, self/overlap assignment and failure atomicity tests |
+| G2-11 recursive storage/cleanup | High | 14, 17, 20 | Validate depth limit, fixed work-stack capacity and fatal invariant behavior |
 | G2-12 portable resource limits | Medium | 15, 18 | Gate 5/6 target limit and runtime API reconciliation |
 
 ### 23.1 Deliberate restrictions used to close ambiguity
@@ -1383,16 +1487,19 @@ Gate 2 may be presented for project-owner approval only when all of the followin
 
 - [ ] Every rule in Sections 1–19 is internally consistent and normative where marked.
 - [ ] The abstract place model and overlap relation are independently reviewed.
-- [ ] The borrow-checking algorithm, fixed-point rules, joins, loop behavior and exit behavior are independently reviewed.
+- [ ] The borrow-checking algorithm, fixed-point rules, joins, loop behavior, exit behavior, reaching-provenance transfer and temporary-reference liveness are independently reviewed.
+- [ ] The H0 may-live algorithm's documented conservative false-positive boundary is accepted explicitly.
 - [ ] Reborrowing, suspension and parent resumption are unambiguous.
 - [ ] Lifetime constraints and escape rules are reconciled with Gate 1 grammar and type-system rules.
 - [ ] Partial move, initialization and cleanup state transitions are unambiguous.
 - [ ] Copy and generic constraints are reconciled with Gate 1.
 - [ ] Seq.get and collection invalidation are reconciled with Gate 1.
 - [ ] Allocation failure, emergency error representation and failure atomicity are operationally specified.
+- [ ] Assignment reservations prevent RHS invalidation of captured destinations and are released on every recoverable exit.
+- [ ] Recursive cleanup has a documented maximum graph depth and a pre-existing fixed-capacity work stack with defined exhaustion behavior.
 - [ ] Cleanup guarantees distinguish recoverable failures, fatal exhaustion and unrecoverable faults.
 - [ ] Recursive storage and cleanup are bounded and do not rely on unbounded native recursion.
-- [ ] Every fixture in Section 20 has an agreed executable representation under Gate 9.
+- [ ] Every fixture in Section 20, including separate K1/K2 partial-move cases and documented conservative-rejection fixture W, has an agreed executable representation under Gate 9.
 - [ ] All 12 independent review findings have a documented disposition and follow-up review.
 - [ ] No unresolved critical soundness ambiguity remains.
 - [ ] The exact reviewed specification commit is identified.
