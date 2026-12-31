@@ -397,3 +397,60 @@ This decision log supplements and supersedes any earlier open-decision wording i
 - Gates 2–9 remain independently unapproved.
 - RABBITC implementation, seed expansion, runtime/standard-library implementation, and Genesis 2 implementation remain unauthorized.
 - Merge, release, and deployment remain unauthorized.
+
+
+## 15. Further Gate 1 decisions under standing authorization
+
+The following recommendations are approved under the limited standing authorization recorded in Section 13. They refine H0 boundaries; they do not approve Gate 1 as a whole.
+
+### 15.1 Operator overloading
+
+- User-defined operator overloading is excluded from H0 and deferred for a separately reviewed future profile.
+- H0 operators are defined only for the built-in operand types and combinations explicitly listed by the normative specification.
+- A user-defined type cannot change the meaning of an existing operator.
+- No implicit conversion may be inserted to make an operator expression type-check.
+- Each supported operator must specify operand types, result type, evaluation order, overflow/failure behavior, and conformance cases.
+
+**Rationale:** Operator overloading combined with generics and traits would expand type checking, coherence, diagnostics, and cross-module resolution before those foundations are established.
+
+### 15.2 Named-function declaration and call rules
+
+- H0 has named functions and direct calls only; function values and indirect calls remain H1, and closures remain H2.
+- Function overloading is excluded from H0: a module may not declare multiple functions with the same name. Duplicate declarations are compile-time errors.
+- H0 function parameters and return types are explicit.
+- A direct call must resolve to exactly one visible declaration under the Gate 3 module/import rules; ambiguous or unresolved calls are compile-time errors.
+- Arguments are evaluated exactly once, from left to right, before function entry. The normative specification must define the behavior of argument evaluation failures.
+- Recursive direct calls are permitted only with a specified stack-exhaustion/resource failure contract; the actual stack and resource model belongs to Gate 2.
+- Function declaration order must not silently change name resolution; declaration visibility and cross-module availability are governed by Gate 3.
+
+### 15.3 Exhaustive matching boundary
+
+- Exhaustiveness is mandatory for finite tagged unions, `Bool`, `Option<T>`, and `Result<T,E>`.
+- H0 supports explicit variant patterns and a wildcard pattern for intentionally covering remaining values.
+- Integer, floating-point, and string domains are not implicitly treated as finite; a match over such a domain requires a wildcard/default arm unless a future specification defines a sound finite coverage rule.
+- Guarded arms do not contribute to proving exhaustiveness because their predicates may fail.
+- Duplicate or statically unreachable arms produce compile-time diagnostics.
+- Matching has no implicit fallthrough; exactly one matching arm is selected.
+- NaN behavior in floating-point patterns/comparisons must follow the approved IEEE 754 contract and be covered by tests.
+
+### 15.4 String and Bytes operations
+
+- `String` stores valid UTF-8. Its equality is exact Unicode-scalar UTF-8 content equality; no implicit Unicode normalization is performed.
+- H0 exposes clearly distinguished byte length and Unicode-scalar iteration/count operations; an ambiguous generic `len` or index operation must not conflate bytes, scalars, or grapheme clusters.
+- Byte-oriented source processing uses explicit `Bytes` access. Arbitrary byte indexing/slicing is bounds-checked.
+- Text slicing must preserve UTF-8 validity; a slice boundary inside a UTF-8 encoding is rejected through a defined error result rather than producing an invalid `String`.
+- `Bytes` to `String` conversion validates UTF-8 and returns a recoverable result on invalid input. `String` to `Bytes` conversion is explicit.
+- Grapheme-cluster segmentation and locale-sensitive text behavior are deferred. No implicit normalization, case folding, or locale-dependent comparison is performed.
+- Whether byte views/conversions copy or borrow storage, and the associated lifetime/aliasing rules, remain Gate 2 matters.
+
+### 15.5 H1 map/set determinism boundary
+
+- H1 maps and sets must expose deterministic iteration order independent of hash-table layout, process address, randomized hash seed, or insertion history unless insertion order is explicitly part of a separately approved API.
+- Key equality and ordering must be consistent: keys that compare equal are the same logical key.
+- The public H1 contract should prefer a deterministic total-order requirement for keys; an implementation may use hashing internally only if observable iteration remains deterministic and collision behavior is correct.
+- No public hash value or hash iteration order is exposed as a stable language guarantee in the initial H1 design.
+- Key constraints, ordering semantics for floating-point special values, resource limits, and algorithmic complexity require a separate H1 technical specification. In particular, NaN keys must not be admitted without a precise equality/order rule.
+
+## 16. Updated Gate 1 status
+
+The standing authorization has been used to resolve additional H0 policy boundaries in Sections 13 and 15. Gate 1 is still not approved as a whole. The remaining work is now primarily normative specification and review: complete grammar, type/trait coherence rules, numeric and text API definitions, memory-safe mutability/cleanup integration with Gate 2, module/name resolution integration with Gate 3, diagnostic identifiers, standard-library contracts, and conformance fixtures. Gates 2–9 remain independent and unapproved. No implementation, merge, release, deployment, or Genesis 2 work is authorized.
