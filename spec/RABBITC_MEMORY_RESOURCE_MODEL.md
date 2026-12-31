@@ -740,7 +740,7 @@ H0 requires an iterative depth-first cleanup algorithm with a pre-existing, fixe
 
 Each work-stack frame MUST contain only the current owned node identity and a bounded continuation cursor identifying the next child to visit. A sequence frame MUST visit elements incrementally; it MUST NOT push every element onto the work stack at once. Record/enum frames MUST visit initialized fields/payloads in reverse successful initialization order.
 
-The profile MUST define a maximum owned-graph depth, MAX_OWNED_DEPTH, and the maximum cleanup frame size. The cleanup work-stack capacity MUST be at least MAX_OWNED_DEPTH frames. An implementation-defined value is permitted only if it is documented and queryable under Section 15.6.
+The profile MUST define a maximum owned-graph depth, MAX_OWNED_DEPTH, and the maximum cleanup frame size. The cleanup work-stack capacity MUST be at least MAX_OWNED_DEPTH frames. An implementation-defined value is permitted only if it is documented and queryable through the mandatory API in Section 15.6.
 
 Every operation that constructs, attaches, replaces or otherwise increases an owned-graph depth MUST validate the resulting depth before commit. If the operation would exceed MAX_OWNED_DEPTH, it MUST fail before exposing the deeper graph; already initialized temporary components are cleaned using the existing bounded work stack.
 
@@ -803,13 +803,11 @@ For push, reserve or any operation that grows sequence storage:
 
 The language MUST define which resource limits are language-guaranteed and which are implementation-defined.
 
-Implementation-defined limits MUST be:
-- Documented per target/profile.
-- Queryable through a specified API before reliance where practical.
-- Reported using a stable error category when exceeded.
-- Independent of silent truncation or undefined behavior.
+Every implementation-defined limit that affects whether a valid H0 operation can succeed MUST be documented per target/profile and MUST be queryable before the operation is attempted. Queryability is mandatory, not optional or merely preferred. A query MUST return the effective limit for the current process/profile and MUST NOT itself allocate or fail for lack of heap memory.
 
-Physical allocation size, pointer width, alignment and ABI details remain Gate 5/6 responsibilities. Gate 2 specifies portable abstract behavior.
+Gate 1 and Gate 6 MUST specify the public names, result types and availability of the query API. At minimum, the API MUST expose the effective maximum owned-graph depth. Gate 6 MUST additionally expose authority/delegation depth and metadata quotas if those limits can cause an operation to fail.
+
+Every exceeded limit MUST be reported using a stable error category. Implementations MUST NOT silently truncate, wrap, or substitute a different limit. Physical allocation size, pointer width, alignment and ABI details remain Gate 5/6 responsibilities. Gate 2 specifies portable abstract behavior.
 
 ### 15.7 Arithmetic versus quota
 
@@ -1618,3 +1616,136 @@ Passing this checklist does not authorize compiler implementation until all nine
 No compiler, borrow checker, allocator, runtime, standard-library implementation or executable conformance suite is created by this document.
 
 The purpose of this revision is to provide a precise, reviewable semantic contract and concrete counterexamples so that independent reviewers can challenge it before any implementation is authorized.
+
+
+## 27. Capability ownership and revocation compatibility amendment
+
+**Amendment ID:** RPIA-G2-001  
+**Version:** 0.2  
+**Status:** proposed normative amendment; not approved.  
+**Supersedes:** conflicting provisional capability-handle lifetime wording in the standalone RPIA-G2-001 v0.1 draft.  
+**Dependencies:** Gate 1 reference syntax; Gate 4 operating-system enforcement; Gate 6 authority identity, revocation and metadata lifecycle; Gate 9 conformance.
+
+This section is normative only if Gate 2 is approved. It defines source-level ownership and cleanup obligations. Gate 6 defines the concrete runtime representation and state transitions.
+
+### 27.1 Three distinct entities
+
+The language MUST distinguish:
+
+1. **Access handle:** an affine, non-Copy value permitting operations within one authority.
+2. **Authority record:** runtime-managed state identified by an opaque authority identity; it records scope, operations, constraints, parent identity and validity.
+3. **Revocation handle:** an affine, non-Copy value carrying the exclusive program-visible right to revoke one authority and its descendants.
+
+An access handle is not a revocation handle. Destroying an access handle MUST NOT, by itself, revoke the authority. Destroying a live revocation handle MUST revoke its authority subtree before the handle's cleanup completes.
+
+### 27.2 Ownership and borrowing
+
+Access handles and revocation handles MUST be non-Copy and affine. They MUST NOT implement user-defined Copy, implicit cloning, serialization or identity reconstruction.
+
+Moving either handle transfers the handle's ownership obligation without changing the referenced authority identity. A move MUST NOT create a second handle or alter the authority record.
+
+Operations that only exercise granted authority MUST accept a shared reference to the access handle. They MUST NOT consume the handle by value. Revocation MUST require an exclusive mutable reference to the revocation handle.
+
+The exact source syntax is defined by Gate 1. The semantic parameter modes are:
+- `&'a T`: shared borrow for lifetime `'a`.
+- `&'a mut T`: exclusive mutable borrow for lifetime `'a`.
+
+No operation may retain either borrow beyond its declared call lifetime unless a separately approved API contract explicitly permits a returned reference tied to that input lifetime.
+
+### 27.3 Delegation
+
+Delegation MUST be explicit and atomic. Successful delegation creates:
+- one child authority record with a fresh identity;
+- one child access handle; and
+- exactly one child revocation handle.
+
+The child's scope, operations, constraints, lifetime and delegation rights MUST be subsets of the parent's effective authority. A child cannot widen authority through nested delegation. The parent-child relation MUST be acyclic and immutable after publication.
+
+If any allocation, validation, quota or depth check fails, no child authority or handle may become observable, the parent remains unchanged, and all unpublished temporary state is cleaned. The caller retains ownership of any input values not explicitly moved by the failed call.
+
+H0 MUST NOT support copying, splitting or duplicating a revocation handle. Transfer of revocation authority to another task, thread or process is outside H0.
+
+### 27.4 Destruction and revocation
+
+Destroying an access handle releases only that handle. It does not revoke the authority and does not invalidate independently held descendant access handles.
+
+Destroying a live revocation handle MUST synchronously revoke its authority and every descendant before the handle's cleanup completes. Explicit revocation is idempotent: after successful explicit revocation, later destruction of the same revocation handle performs no additional state transition.
+
+Revocation is monotonic. Once an authority is revoked, it MUST never become valid again. A moved handle cannot evade revocation because identity belongs to the authority record, not to the source-level handle.
+
+A revocation operation MUST fail closed. It MUST NOT report success until the runtime has made the authority and all descendants observably invalid to subsequent operation admissions. Already committed operating-system operations cannot be promised cancellation; Gate 4 and Gate 6 define the operation-admission/commit boundary.
+
+A parent access handle may be destroyed while a child remains valid, provided the child's authority and revocation handle remain valid. The parent authority record MUST remain available for ancestor-validity checks until no live descendant or in-flight operation can depend on it. The parent revocation handle, if still live, retains the ability to revoke the entire subtree.
+
+### 27.5 Cleanup ordering and failure behavior
+
+Revocation-handle cleanup is a security-critical, non-allocating operation. It MUST NOT invoke user code, perform arbitrary callbacks, or fail at the language level. The runtime MUST reserve or otherwise guarantee the metadata/work capacity required to complete revocation before publishing the handle.
+
+The runtime MUST NOT reclaim an authority record while:
+- its revocation handle remains live;
+- any access handle or descendant requires its validity state;
+- any admitted operation may still refer to it; or
+- any runtime lineage structure still references it.
+
+If runtime metadata cannot be safely reclaimed, it MAY be retained longer. Reclamation MUST never precede invalidation or create identity reuse while a stale handle, descendant or in-flight operation can refer to the old identity.
+
+External resources are separate owned resources. Revoking authority prevents future authorized operations; it does not silently duplicate, destroy or transfer the ownership of an already opened resource. Gate 4/6 MUST specify whether each operation revalidates authority and how open OS handles are treated.
+
+### 27.6 Required Gate 6 contract
+
+Gate 6 MUST define the authority-record state machine, identity format and non-reuse rule, ancestor validation, subtree revocation algorithm, handle-drop behavior, operation admission boundary, metadata exhaustion behavior, and safe reclamation. Gate 6 MUST NOT rely on source-level reference counting or shared ownership.
+
+### 27.7 Conformance fixtures
+
+Gate 9 MUST define executable fixtures covering at least:
+- moving an access handle preserves identity and does not revoke;
+- destroying an access handle does not revoke a live child;
+- destroying a revocation handle revokes its authority and descendants;
+- explicit revoke followed by destruction is idempotent;
+- child revocation leaves the parent valid;
+- failed delegation publishes no child and leaves the parent unchanged;
+- a parent record remains available while descendants need ancestor checks;
+- metadata exhaustion fails closed;
+- identity is not reused while any stale reference can exist;
+- revocation does not silently destroy an independently owned external resource.
+
+### 27.8 Amendment precedence and unresolved cross-gate work
+
+This amendment supersedes any earlier provisional statement that parent-handle destruction alone determines child validity. It does not supersede the general ownership, borrow, lifetime, cleanup or resource-limit rules in Sections 1–26.
+
+Gate 1 must add and validate the reference syntax and update capability signatures. Gate 6 must define the runtime state machine. Gate 4 must define OS-handle binding and TOCTOU-resistant operation enforcement. Gate 9 must turn the fixtures into executable conformance cases.
+
+No implementation, merge, release, deployment or Genesis 2 work is authorized by this amendment.
+
+
+## 28. Cleanup capacity for rejected construction
+
+Section 14.3's fixed-capacity stack guarantee applies to valid committed owned graphs, but rejected candidate construction MUST also be bounded. The following ordering is REQUIRED and takes precedence over any interpretation that attaches an over-depth child before checking the resulting depth.
+
+Before an operation transfers ownership of a child into a candidate parent, it MUST compute the candidate resulting depth from the already-valid child depth and the candidate parent's own nesting contribution. If the resulting depth would exceed `MAX_OWNED_DEPTH`, the operation MUST reject before attaching or moving the child.
+
+On rejection:
+- the child remains owned by its original owner and is not part of the candidate parent;
+- any independently initialized candidate-parent components are cleaned as a graph whose depth is at most `MAX_OWNED_DEPTH`;
+- no cleanup traversal may need a frame for a graph that was never committed;
+- no allocation is permitted during cleanup; and
+- the operation leaves all pre-existing values unchanged.
+
+If construction has already moved an input component before the depth can be known, that construction order is non-conforming. Implementations MUST arrange validation before ownership transfer, or use an equivalent reservation protocol that guarantees the input remains independently cleanable.
+
+Gate 9 MUST include:
+1. construction at exactly `MAX_OWNED_DEPTH` succeeds;
+2. construction one level beyond the limit is rejected before child attachment;
+3. rejection cleans candidate components exactly once;
+4. the original child remains valid and usable after rejection; and
+5. failure injection at every pre-commit allocation point preserves these invariants.
+
+This rule closes only the specification's ordering ambiguity. It is not implementation evidence.
+
+## 29. Mandatory maximum-depth query
+
+The maximum owned-graph depth is an implementation-defined, per-target/profile limit and MUST be queryable before constructing a graph whose depth may approach the limit.
+
+The public API name is provisionally `RuntimeLimits.max_owned_depth() -> Int`. It MUST return a positive value, MUST be stable for the lifetime of the process, MUST NOT allocate, and MUST report the same effective value used by the runtime's construction and cleanup checks.
+
+Gate 1 owns the final public spelling and type declaration. Gate 6 owns runtime implementation and target-specific values. If either gate changes the API spelling, it MUST preserve these semantics and update this document before Gate 2 approval.
