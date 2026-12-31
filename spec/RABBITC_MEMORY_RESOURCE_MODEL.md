@@ -1377,7 +1377,13 @@ Expected: REJECT by the H0 path-insensitive may-live algorithm, even though each
         var a: Int = 1;
         var b: Int = 2;
         let condition_value = condition();
-        let reference = if condition_value { &a } else { &b };
+        var reference: &Int = &a;
+
+        if condition_value {
+            reference = &a;
+        } else {
+            reference = &b;
+        }
 
         if condition_value {
             b = 3;
@@ -1389,6 +1395,81 @@ Expected: REJECT by the H0 path-insensitive may-live algorithm, even though each
     }
 
 The first branch correlates the selected reference with the value that is not mutated by the second branch. The H0 may-live union loses that correlation and conservatively retains both possible loans at the mutation join. A conforming implementation rejects this fixture. This rejection is a documented precision limitation, not a claim that a concrete execution necessarily contains an aliasing violation.
+
+
+### 20.26 Fixture X1 — RHS attempts to invalidate reserved sequence destination
+
+Expected: REJECT.
+
+    profile RCHP-1;
+
+    sprout append_and_return(values: &mut Seq<Int>) -> Int {
+        values.push(9);
+        return 5;
+    }
+
+    sprout main() -> Unit {
+        var values = make_values();
+        values[0] = append_and_return(&mut values);
+    }
+
+The destination element and sequence structure are reserved before RHS evaluation. Passing the same sequence to a mutable parameter would structurally mutate the reserved owner and MUST be rejected before the callee executes.
+
+### 20.27 Fixture X2 — read-modify-write of reserved destination
+
+Expected: ACCEPT.
+
+    profile RCHP-1;
+
+    sprout main() -> Unit {
+        var value: Int = 10;
+        value = value + 1;
+        show(value);
+    }
+
+The RHS reads the old value through direct owner access. The reservation prevents conflicting mutation but does not prohibit this read.
+
+### 20.28 Fixture Y — overwritten reference releases obsolete provenance
+
+Expected: ACCEPT.
+
+    profile RCHP-1;
+
+    sprout main() -> Unit {
+        var a: Int = 1;
+        var b: Int = 2;
+        let first = &a;
+        var selected = first;
+        selected = &b;
+        let exclusive = &mut a;
+        *exclusive = 3;
+        show(*selected);
+    }
+
+After selected is overwritten, its association with the loan of a is killed. The old loan is not retained unless another live reference value or child still carries it. The mutable borrow of a is therefore accepted.
+
+### 20.29 Fixture Z — temporary returned reference remains live through call
+
+Expected: ACCEPT.
+
+    profile RCHP-1;
+
+    sprout identity<'a>(value: &'a Int) -> &'a Int {
+        return value;
+    }
+
+    sprout consume(value: &Int) -> Unit {
+        show(*value);
+    }
+
+    sprout main() -> Unit {
+        var value: Int = 10;
+        consume(identity(&value));
+        let exclusive = &mut value;
+        *exclusive = 20;
+    }
+
+The temporary reference returned by identity remains live for the complete consume call. Its loan ends after the call because no reference value carries it beyond that point. The subsequent mutable borrow is accepted.
 
 ## 21. Soundness obligations and limits of evidence
 
