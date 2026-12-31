@@ -1531,6 +1531,23 @@ This table maps the supplied review to the normative sections added in this revi
 | G2-11 recursive storage/cleanup | High | 14, 17, 20 | Validate depth limit, fixed work-stack capacity and fatal invariant behavior |
 | G2-12 portable resource limits | Medium | 15, 18 | Gate 5/6 target limit and runtime API reconciliation |
 
+
+### 23.2 Follow-up review findings supplied on 2026-12-31
+
+A follow-up review report identified findings G2-R1 through G2-R5 against commit 1ae65a979979e15d15f9366f9b3ce99bd859449c. The report's verdict was Request changes. The report was supplied to the project outside GitHub; its author identity, qualifications and independence are not authenticated by this repository record. The dispositions below record the specification changes made in response, not reviewer acceptance or proof of resolution.
+
+| Finding | Review severity | Response in this revision | Evidence still required |
+|---|---|---|---|
+| G2-R1 assignment destination can be invalidated during RHS evaluation | High | Sections 11.1, 11.10 and 16.1–16.3 add pre-RHS destination validation, an assignment reservation, invalidation/effect restrictions, and rollback rules. Fixtures X1 and X2 cover invalidating mutation and read-modify-write. | Independent follow-up review of reservation semantics, especially indirect calls, dynamic sequence indices and every recoverable exit. |
+| G2-R2 may-live unions reject path-correlated safe programs | Medium | Section 11.13 explicitly documents path-insensitive false positives as an intentional H0 completeness restriction. Fixture W records the conservative rejection. | Owner acceptance of this expressiveness limitation and independent confirmation that the rejection cannot create an unsound acceptance. |
+| G2-R3 reference provenance lacks a complete reaching-definition transfer model | Medium | Section 11.11 defines forward provenance state, definite-definition joins, kill/gen behavior, moves, copies, wrappers, returns and loop fixed points. Fixture Y covers overwritten provenance. | Independent review of the transfer equations and adversarial branch/loop tests under Gate 9. |
+| G2-R4 nested/overlapping assignment failure atomicity is underspecified | Medium | Sections 16.3–16.5 define rollback, partial aggregate replacement, self-move rejection and overlap constraints. | Independent review and executable nested/overlap/failure-injection fixtures under Gate 9. |
+| G2-R5 temporary reference values may escape loan accounting | Medium | Section 11.12 requires identities and liveness for unnamed reference-valued expressions and wrappers. Fixture Z covers a returned temporary passed directly to a call. | Independent review of temporary lifetime boundaries, nested calls, wrappers and returned references. |
+
+The same report also questioned whether recursive cleanup has a defined bounded-work exhaustion behavior. Sections 14.3–14.4 now require a profile-defined maximum owned-graph depth and a pre-existing fixed-capacity iterative cleanup stack. Independent review and target/runtime reconciliation remain required.
+
+None of these changes closes the Gate 2 review. Every response remains provisional until a reviewer examines the revised exact commit and the project owner explicitly approves Gate 2.
+
 ### 23.1 Deliberate restrictions used to close ambiguity
 
 This revision chooses conservative H0 restrictions instead of leaving underspecified behavior:
