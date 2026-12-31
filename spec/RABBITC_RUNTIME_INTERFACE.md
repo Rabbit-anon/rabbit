@@ -79,7 +79,7 @@ The lineage graph MUST be a tree in H0: each non-root record has exactly one par
 
 H0 creates exactly one child access handle and one child revocation handle on successful delegation. Revocation handles are not delegable. If delegation fails, no child record or handle is published and the parent remains unchanged.
 
-The runtime MUST validate that the requested child depth does not exceed the effective authority-depth limit before publishing or transferring ownership into the candidate. The exact API for querying this limit is listed in Section 10.
+The runtime MUST validate the requested child depth before publishing or transferring ownership into the candidate. A child at depth `d + 1` may be published only when `d + 1 <= MAX_AUTHORITY_DEPTH`. The exact API for querying this limit is listed in Section 10.
 
 ## 6. Revocation semantics
 
@@ -87,7 +87,7 @@ Revocation of authority A invalidates A and every descendant of A. Revocation is
 
 The runtime MUST make all affected records observably invalid before reporting successful revocation. Subsequent operation admissions using any affected handle MUST fail with the stable revoked-authority error category.
 
-The runtime MUST NOT require heap allocation to complete revocation. Implementations must provision bounded revocation work capacity at runtime initialization or use an equivalent non-allocating traversal. If that capacity cannot be guaranteed, the runtime MUST reject issuance/delegation before publishing any authority whose revocation could exceed it.
+The runtime MUST NOT require heap allocation to complete revocation. It MUST use an iterative depth-first traversal with a pre-existing, fixed-capacity work stack. Each frame MUST contain an authority-record identity and a bounded cursor for the next child; the traversal MUST NOT push every sibling onto the stack at once. The stack capacity MUST be at least the effective `MAX_AUTHORITY_DEPTH` in frames. Child publication MUST be rejected before commit if the resulting lineage depth would exceed that limit. Because the authority lineage is an acyclic tree and depth is checked before publication, revoking any valid subtree MUST fit the pre-existing stack. Reaching capacity while revoking a valid tree is an invariant violation and MUST take the non-allocating fatal path; it MUST NOT attempt allocation. The runtime MUST provision this capacity before publishing any authority.
 
 H0 has no threads, async tasks or shared-memory mutation. There is therefore no concurrent revocation race in the initial profile. Re-entrant callbacks into RABBIT during authority-sensitive OS calls are prohibited in H0. Once an external operation has crossed its defined commit point, revocation cannot promise cancellation; Gate 4 specifies the commit boundary for each resource operation.
 
