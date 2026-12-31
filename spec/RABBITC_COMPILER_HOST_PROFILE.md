@@ -1,6 +1,6 @@
 # RABBITC Compiler-Host Language Profile — Gate 1 Proposal
 
-**Status:** technical-gate proposal for review; minimum generics, exhaustive sum-type matching, and named-functions-only H0 scope have explicit owner approval; function values are deferred to H1 and closures to H2; the complete Gate 1 profile remains unapproved and not implemented.  
+**Status:** technical-gate proposal for review; minimum generics, exhaustive sum-type matching, named-functions-only H0 scope, and separate `String`/`Bytes` types with explicit conversion and byte-level access have explicit owner approval; function values are deferred to H1 and closures to H2; the complete Gate 1 profile remains unapproved and not implemented.  
 **Gate:** D9 prerequisite 1 of 9 — Compiler-host language profile.  
 **Working profile label:** RCHP-1 (provisional; not a language-version or Genesis designation).  
 **Design baseline:** RABBIT Genesis 1 accepted by the project owner on 2026-12-31; RABBITC bootstrap decisions D1–D9 approved as governance decisions.  
@@ -59,7 +59,7 @@ The priorities below are proposals except where explicitly marked owner-approved
 | Closures | H2 — owner-approved deferral | Capturing lexical environments is deferred; capture-by-value/reference, mutation, escape and lifetime rules require a separate future design. | Future language decision; depends on Gate 2 memory/resource semantics. |
 | Primitive types | H0 | Preserve `Int` and `Bool`; add explicit-width integer types and a target-independent size/index type with specified conversions and checked arithmetic. | Gate 1; data layout details cross-reference Gate 5. |
 | Records and tagged unions | H0 | Named records and tagged sum types sufficient for tokens, AST nodes, diagnostics, types and IR instructions. | Gate 1; storage, aliasing and recursive layout cross-reference Gate 2. |
-| Strings and bytes | H0 | Valid UTF-8 text distinct from arbitrary bytes; explicit byte access and conversion; deterministic equality, length and slicing rules. | Gate 1; allocation/aliasing cross-reference Gate 2. |
+| Strings and bytes | H0 — owner-approved capability decision | `String` is valid UTF-8 text; `Bytes` is an arbitrary byte sequence. Conversion is explicit, with byte-level access for lexer/source processing. Deterministic equality, length and slicing rules still require normative specification. | Gate 1; allocation/aliasing cross-reference Gate 2. |
 | Dynamic sequence | H0 | A growable sequence with length, capacity, checked indexing, append and iteration primitives sufficient for compiler data structures. | Gate 1; allocation and mutation/aliasing cross-reference Gate 2. |
 | Maps/sets | H1 | Deterministic map/set API with specified key equality and iteration ordering where observable. | Gate 1; hashing and resource costs need explicit limits. |
 | Generic functions/types | H0 — owner-approved minimum | Parametric functions and types sufficient to define reusable containers and result types; coherent deterministic constraint rules. | Gate 1; generic representation is target-independent; ABI details cross-reference Gate 5. |
@@ -116,6 +116,8 @@ The profile should distinguish:
 - Collection length/capacity and overflow behavior.
 - Mutation and aliasing rules.
 - Allocation failure and capacity-growth failure.
+
+**Owner decision (2026-12-31):** separate `String` and `Bytes` types are approved as H0 capabilities, with explicit conversions and byte-level access. This does not approve detailed conversion error types, indexing/slicing semantics, Unicode scalar APIs, normalization behavior, or memory/resource semantics; those remain to be specified and reviewed.
 
 **Recommendation:** do not make grapheme-cluster indexing implicit. Provide byte access for lexer/source processing and a clearly named Unicode-scalar iteration operation for text. Do not make text implicitly convertible to arbitrary bytes or vice versa.
 
@@ -206,7 +208,7 @@ The following choices need explicit resolution before Gate 1 can be approved:
 
 1. Review the remaining H0 capability set and the detailed generic constraint/coherence and exhaustive matching semantics; the priority of minimum generics and exhaustive matching as H0 is already owner-approved.
 2. The owner has approved named functions only for H0, function values at H1 and closures at H2. Remaining work is to specify named-function declaration/call rules for H0; H1/H2 semantics remain deferred.
-3. Approve the proposed String/Bytes distinction and byte-oriented lexer access.
+3. The owner has approved separate H0 `String` and `Bytes` types, explicit conversions, and byte-level access. Remaining work is to specify conversion failures, text/byte length and indexing/slicing semantics, Unicode scalar operations, and normalization policy.
 4. Decide whether deterministic maps are H0 or H1; the recommendation is H1 if a sorted-sequence implementation is sufficient initially.
 5. Approve the provisional named-profile approach and choose the final profile identifier/selection mechanism.
 6. Decide whether H0 requires a source-level test harness or whether an external conformance runner is sufficient temporarily. Any permanent required developer tooling must ultimately be RABBIT-owned per the self-hosting policy.
@@ -215,7 +217,7 @@ These are proposals, not assumed decisions.
 
 ## 12. Status and non-authorization
 
-- Gate 1: proposed and not approved as a whole. The project owner has approved minimum generics and exhaustive pattern matching as H0, named functions only for H0, function values deferred to H1, and closures deferred to H2.
+- Gate 1: proposed and not approved as a whole. The project owner has approved minimum generics and exhaustive pattern matching as H0; named functions only for H0, function values deferred to H1, and closures deferred to H2; and separate H0 `String`/`Bytes` types with explicit conversions and byte-level access.
 - Gates 2–9: not yet individually specified/approved.
 - RABBITC implementation and seed expansion: not authorized.
 - Runtime/standard-library implementation: not authorized.
