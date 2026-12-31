@@ -503,7 +503,7 @@ This section converts the approved H0 capability decisions into a conservative p
 - No implicit subtyping, structural record conversion, numeric conversion, text/bytes conversion, or truthiness conversion exists.
 - Assignment and argument passing require identical types, except where an explicitly specified generic substitution or named conversion applies.
 - Type aliases, if admitted, introduce an alternate name only; they do not create a new nominal type. Newtypes require a distinct record or tagged-union declaration.
-- H0 has no null type, bottom type exposed to users, union coercion, or implicit optional injection.
+- H0 has no null type, bottom type exposed to users, union coercion, implicit optional injection, or type aliases. Type aliases are excluded categorically; nominal identity is introduced only by record and tagged-union declarations.
 
 ### 18.2 Type inference and literal typing
 
@@ -839,15 +839,16 @@ constraint        = type_param, ":", qualified_name, ("+", qualified_name)* ;
 
 ```ebnf
 type              = primitive_type
-                  | qualified_name, generic_args?
-                  | "&", type ; (* reference syntax is reserved; use requires Gate 2 approval *)
+                  | qualified_name, generic_args? ;
+generic_args      =
 generic_args      = "<", type, (",", type)*, ">" ;
 primitive_type    = "Int" | "Bool" | "Float64" | "String" | "Bytes" | "Unit" ;
 
 block             = "{", statement*, expression? , "}" ;
 statement         = binding_stmt | assignment_stmt | return_stmt
                   | if_stmt | while_stmt | for_range_stmt | loop_stmt
-                  | break_stmt | continue_stmt | expression_stmt | match_stmt ;
+                  | break_stmt | continue_stmt | expression_stmt ;
+binding_stmt      =
 binding_stmt      = ("let" | "var"), identifier, (":", type)?, "=", expression, ";" ;
 assignment_stmt   = place, "=", expression, ";" ;
 return_stmt       = "return", expression?, ";" ;
@@ -870,16 +871,20 @@ unary             = ("-" | "!"), unary | postfix ;
 postfix           = primary, postfix_suffix* ;
 postfix_suffix    = ".", identifier
                   | "[", expression, "]"
+                  | call_suffix
                   | "?" ;
-primary           = literal | qualified_name | call | match_expr
+call_suffix       = generic_args?, "(", argument_list?, ")" ;
+primary           = literal | qualified_name | match_expr
                   | record_construct | union_construct | option_result_construct
                   | "(", expression, ")" ;
-call              = qualified_name, generic_args?, "(", argument_list?, ")" ;
+(* generic_args in call_suffix is recognized only when the closing ">" is
+   immediately followed by "(". Otherwise "<" and ">" are comparison tokens. *)
 option_result_construct
-                  = "Some", "(", expression, ")"
-                  | "None"
-                  | "Ok", "(", expression, ")"
-                  | "Err", "(", expression, ")" ;
+                  = "some", "(", expression, ")"
+                  | "none"
+                  | "ok", "(", expression, ")"
+                  | "err", "(", expression, ")" ;
+argument_list     =
 argument_list     = expression, (",", expression)* ;
 record_construct  = qualified_name, "{", named_value_list?, "}" ;
 union_construct   = qualified_name, "::", identifier,
@@ -890,27 +895,28 @@ qualified_name    = identifier, ("::", identifier)* ;
 literal           = integer_literal | float_literal | string_literal
                   | bytes_literal | "true" | "false" | "unit" ;
 match_expr        = "match", expression, "{", match_arm, (",", match_arm)*, ","? "}" ;
-match_stmt        = "match", expression, "{", match_arm, (",", match_arm)*, ","? "}" ;
 match_arm         = pattern, ("if", expression)?, "=>", expression ;
 pattern           = "_"
-                  | "true" | "false" | "None"
-                  | "Some", "(", identifier, ")"
-                  | "Ok", "(", identifier, ")"
-                  | "Err", "(", identifier, ")"
+                  | "true" | "false" | "none"
+                  | "some", "(", identifier, ")"
+                  | "ok", "(", identifier, ")"
+                  | "err", "(", identifier, ")"
                   | qualified_name, ("{", pattern_fields?, "}")?
                   | integer_literal | string_literal | bytes_literal ;
+pattern_fields    =
 pattern_fields    = identifier, (",", identifier)* ;
 ```
 
-This grammar is deliberately incomplete in areas that require exact Gate 2 or Gate 3 contracts: reference syntax is reserved but not enabled; qualified-name resolution, import paths, module identity and constructor qualification are Gate 3; expression precedence and the complete operator token table must be frozen by parser conformance. No parser may accept reserved syntax merely because it appears in this illustrative grammar.
+This grammar deliberately leaves exact qualified-name resolution, import paths, module identity and constructor qualification to Gate 3. Reference types are not part of H0 and are not admitted by this grammar; any future reference syntax requires Gate 2 approval. Generic arguments in call suffixes are recognized only when a balanced closing ">" is immediately followed by "(", so ordinary comparisons remain unambiguous. A match is one expression form; when its value is discarded, it is used as an expression statement with a trailing semicolon. Match arms therefore always produce an expression; block-valued arms are not part of H0.
 
+### 25.3 Standard type and value names
 ### 25.3 Standard type and value names
 
 - The no-value result type is `Unit`, with the single value `unit`. A function with no meaningful result declares `-> Unit`; falling off the end is permitted only for such a function.
 - H0 excludes tuple types and tuple expressions. Multiple values are represented by named records or tagged unions.
-- H0 excludes type aliases; new nominal types use record or tagged-union declarations.
+- H0 excludes type aliases. A new nominal type is declared only by a record or tagged union.
 - H0 excludes type aliases. A new nominal type is declared as a record or tagged union; no alias can create an alternate path around nominal type identity.
-- `Option<T>` and `Result<T,E>` are standard tagged unions with the exact variants `Some(value)`, `None`, `Ok(value)`, and `Err(error)`. Their payloads may use named-field syntax in the frozen grammar; the API must not allow alternate variant spellings.
+- `Option<T>` and `Result<T,E>` are standard tagged unions with the exact variants `Some(value)`, `None`, `Ok(value)`, and `Err(error)`. H0 surface construction and patterns use the reserved lowercase forms `some(value)`, `none`, `ok(value)`, and `err(error)`; these are keywords, not ordinary function names. Their payloads are positional for these four standard variants only. User-defined tagged-union variants use named payload fields.
 - `Seq<T>` is the standard growable sequence. Its exact reference-returning access signature is pending Gate 2.
 - The standard integer boundary constants are `Int64.MIN` and `Int64.MAX`; they do not introduce a separate `Int64` value type.
 - `Float64` literals use a deterministic decimal grammar and IEEE binary64 conversion as specified in Section 17. Byte literals must be lexically distinct from text literals; the exact spelling is to be frozen with lexer tests.
@@ -944,7 +950,8 @@ Assignment is a statement, not an expression. Range `..` is permitted only in th
 
 - Text literals use double quotes and decode a documented escape set; the decoded sequence must be valid UTF-8.
 - Byte literals use a distinct `b"…"` form. Byte escapes represent exact byte values; unescaped source characters are UTF-8 encoded. The lexer must reject malformed escapes.
-- H0 escape forms are `\\\\`, `\"`, `\\n`, `\\r`, `\\t`, and `\\xHH` for byte literals. Text literals additionally support Unicode scalar escapes only if the exact scalar syntax and invalid-scalar rejection are specified by the lexer. Until that syntax is frozen, byte escapes in text literals are rejected.
+- Text literals accept exactly `\\`, `\"`, `\n`, `\r`, `\t`, and `\u{H...}` where braces contain 1–6 hexadecimal digits denoting a Unicode scalar value. Surrogates and values above U+10FFFF are rejected. Text literals reject `\xHH`.
+- Byte literals accept the same simple escapes plus `\xHH`, where exactly two hexadecimal digits encode one byte. Unicode escapes are not accepted in byte literals. Unescaped source characters in byte literals are UTF-8 encoded. A trailing backslash, unknown escape, incomplete hex escape, malformed Unicode escape, or invalid scalar is a lexical diagnostic; no replacement-character recovery is permitted.
 - Integer literals are decimal in H0; hexadecimal/binary/octal prefixes and numeric separators are deferred unless explicitly added to the lexical contract.
 - Float64 literals use decimal significand and optional exponent notation. The lexer/parser must distinguish integer literals from Float64 literals without target-dependent parsing.
 - The identifier recommendation is ASCII letters/underscore followed by ASCII letters/digits/underscore, case-sensitive. Non-ASCII identifiers are deferred to avoid normalization and confusable-character ambiguity in H0.
@@ -964,7 +971,7 @@ Assignment is a statement, not an expression. Range `..` is permitted only in th
 - A non-unit function must return a value on every reachable normal path. A loop proven non-terminating may be treated as not reaching the function end; the compiler is not required to prove arbitrary loop termination.
 - Control-flow analysis must reject unreachable statements only where unreachability is statically certain; it must not reject code based on heuristic termination guesses.
 
-### 25.5 Grammar validation still required
+### 25.7 Grammar validation still required
 
 Before Gate 1 approval, the technical review must validate that:
 - The grammar is unambiguous and admits no conflicting parse for generic argument lists versus comparison operators.
@@ -974,7 +981,35 @@ Before Gate 1 approval, the technical review must validate that:
 - `Result`/`Option` variant construction and pattern syntax are consistent.
 - Trait and implementation grammar supports the static dispatch rules without implicit method injection.
 - Source profile declarations are recognized before profile-specific syntax and conflict with CLI selection deterministically.
-- Reserved reference syntax is rejected until Gate 2 approves it.
+- Reference types are absent from the H0 grammar and must be rejected; any future syntax requires Gate 2 approval.
 - Lexical, nesting, and source-size limits are enforceable and conformance-tested.
 
 This grammar is a review candidate, not a frozen parser contract. A reviewer may identify ambiguity or inconsistency; such findings must be resolved before Gate 1 is presented for final approval.
+
+
+## 26. H0 standard-library signature baseline
+
+This section supplies the missing type-level API baseline. Names are module-qualified for clarity; exact module spelling remains subject to Gate 3. These are proposed public signatures, not implemented functions. Gate 2 owns value passing, ownership, borrowing, aliasing, and cleanup; no signature grants an unspecified reference or view.
+
+| Area | Proposed H0 signature | Contract |
+|---|---|---|
+| Sequence | `Seq.new<T>() -> Result<Seq<T>, AllocError>` | Creates an empty sequence; allocation failure is explicit. |
+| Sequence | `Seq.len<T>(value: Seq<T>) -> Int` | Returns element count; non-negative. |
+| Sequence | `Seq.is_empty<T>(value: Seq<T>) -> Bool` | True exactly when length is zero. |
+| Sequence | `Seq.get<T>(value: Seq<T>, index: Int) -> Option<T>` | Returns an element value, not a reference. Gate 2 must specify copy/move restrictions and cost for T. |
+| Sequence | `Seq.set<T>(value: var Seq<T>, index: Int, element: T) -> Result<Unit, BoundsError>` | Replaces one existing element or leaves the sequence unchanged. |
+| Sequence | `Seq.push<T>(value: var Seq<T>, element: T) -> Result<Unit, AllocError>` | Appends one element or leaves the sequence unchanged. |
+| String | `String.byte_len(value: String) -> Int` | UTF-8 byte count. |
+| String | `String.scalar_count(value: String) -> Int` | Unicode scalar count. |
+| String | `String.equals(left: String, right: String) -> Bool` | Exact UTF-8 content equality; no normalization. |
+| String | `String.slice_scalars(value: String, start: Int, end: Int) -> Result<String, BoundsError>` | Half-open scalar-index slice; result is valid UTF-8. |
+| String/Bytes | `String.to_bytes(value: String) -> Bytes` | Explicit UTF-8 encoding. |
+| Bytes | `Bytes.len(value: Bytes) -> Int` | Byte count. |
+| Bytes | `Bytes.get(value: Bytes, index: Int) -> Option<UInt8>` | Checked byte read; this proposal adds UInt8 to H0 and requires its arithmetic/conversion semantics to be specified. |
+| Bytes | `Bytes.set(value: var Bytes, index: Int, byte: UInt8) -> Result<Unit, BoundsError>` | Checked in-place byte update. |
+| Bytes | `Bytes.to_string(value: Bytes) -> Result<String, Utf8Error>` | Validates UTF-8; failure identifies the first invalid byte offset. |
+| I/O | `IO.write_stdout(cap: StdoutCapability, bytes: Bytes) -> Result<Unit, IoError>` | Writes bytes or reports failure; partial-write behavior belongs to Gate 6. |
+| I/O | `IO.write_stderr(cap: StderrCapability, bytes: Bytes) -> Result<Unit, IoError>` | Same contract for stderr. |
+| I/O | `IO.read_file(cap: ReadCapability, path: String, limit: Int) -> Result<Bytes, IoError>` | Bounded read; path authority and containment belong to Gate 4. |
+
+**Unresolved Gate 1 decisions exposed by these signatures:** whether H0 adds `UInt8` as a primitive integer type or represents bytes through a separately specified range; exact `var` parameter and mutation rules; and whether value-returning `Seq.get` is viable for non-Copy element types. These cannot be marked closed by listing signatures. They require a technical recommendation and remain Gate 1 decisions under the standing authorization. The signatures do not define ownership or copying; Gate 2 must settle those semantics before Gate 1 is frozen.
