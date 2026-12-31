@@ -883,7 +883,7 @@ option_result_construct
                   | "Ok", "(", expression, ")"
                   | "Err", "(", expression, ")" ;
 argument_list     = expression, (",", expression)* ;
-record_construct  = "new", qualified_name, "{", named_value_list?, "}" ; (* "new" is reserved *)
+record_construct  = "new", qualified_name, generic_args?, "{", named_value_list?, "}" ; (* "new" is reserved *)
 union_construct   = qualified_name, "::", identifier,
                     ("{", named_value_list?, "}")? ;
 named_value_list  = identifier, ":", expression, (",", identifier, ":", expression)* ;
@@ -900,7 +900,8 @@ pattern           = "_"
                   | "Err", "(", identifier, ")"
                   | qualified_name, ("{", pattern_fields?, "}")?
                   | integer_literal | string_literal | bytes_literal ;
-pattern_fields    = identifier, (",", identifier)* ;
+pattern_fields    = pattern_field, (",", pattern_field)* ;
+pattern_field     = identifier, (":", identifier)? | "_" ;
 ```
 
 This grammar deliberately leaves exact qualified-name resolution, import paths and module identity to Gate 3. Reference types are not part of H0 and are not admitted by this grammar; any future reference syntax requires Gate 2 approval. Generic arguments in a call are recognized only when a balanced closing ">" is immediately followed by "(", so ordinary comparisons remain unambiguous. Record construction requires the reserved "new" keyword and cannot consume an "if"/loop block. A match is one expression form; when its value is discarded, it is used as an expression statement with a trailing semicolon. Match arms always produce an expression; block-valued arms are not part of H0.
@@ -951,6 +952,9 @@ Assignment is a statement, not an expression. Range `..` is permitted only in th
 - Float64 literals use decimal significand and optional exponent notation. The lexer/parser must distinguish integer literals from Float64 literals without target-dependent parsing.
 - The identifier recommendation is ASCII letters/underscore followed by ASCII letters/digits/underscore, case-sensitive. Non-ASCII identifiers are deferred to avoid normalization and confusable-character ambiguity in H0.
 - The source profile identifier token is a dedicated token allowing the hyphen in `RCHP-1`; it is not a general identifier.
+- Integer tokens are one or more ASCII decimal digits. Float64 tokens are either a decimal significand containing a decimal point and at least one digit after it, optionally followed by an exponent, or an integer significand followed by an exponent. An exponent is `e` or `E`, an optional sign, and one or more decimal digits. Thus `7` is Int, `7.0` and `7e0` are Float64, and `7.` is not a valid Float64 literal.
+- A leading sign is always a unary operator, not part of a numeric token. Integer range checking occurs after parsing the magnitude so the minimum signed value can be represented without an intermediate positive-Int overflow.
+- String and byte token boundaries are delimited by unescaped double quotes; the escape rules above determine which quote/backslash sequences are valid. Newlines are not permitted literally inside either token in H0.
 
 
 
