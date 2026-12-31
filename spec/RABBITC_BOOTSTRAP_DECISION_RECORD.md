@@ -1,6 +1,6 @@
 # RABBITC Bootstrap Decision Record
 
-**Status:** Partially approved by project owner; D1–D9 approved. The nine prerequisite technical gates remain individually unapproved until their specifications are reviewed and explicitly accepted; no implementation authorized.. No implementation authorized.  
+**Status:** Governance decisions D1–D9 are approved. The nine prerequisite technical gates remain individually unapproved until their specifications are reviewed and explicitly accepted. No implementation is authorized.  
 **Record:** RBDR-0001  
 **Date:** 2026-12-31  
 **Depends on:** RABBITC Architecture and Language Requirements.
