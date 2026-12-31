@@ -794,7 +794,10 @@ The following grammar is the recommended H0 surface syntax under the standing au
 ```ebnf
 source_file       = profile_decl?, module_decl?, import_decl*, declaration* ;
 profile_decl      = "profile", profile_id, ";" ;
-profile_id        = identifier, ("-", identifier_or_digits)? ;
+profile_id        = identifier, "-", digit+ ;
+identifier        = (letter | "_"), (letter | digit | "_")* ;
+letter            = "A"…"Z" | "a"…"z" ;
+digit             = "0"…"9" ;
 module_decl       = "module", qualified_name, ";" ;
 import_decl       = "use", qualified_name, ("as", identifier)?, ";" ;
 
