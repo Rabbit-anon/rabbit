@@ -1,6 +1,6 @@
 # RABBITC Compiler-Host Language Profile — Gate 1 Proposal
 
-**Status:** technical-gate proposal for review; minimum generics and exhaustive sum-type matching have explicit owner approval as H0 requirements; the complete Gate 1 profile remains unapproved and not implemented.  
+**Status:** technical-gate proposal for review; minimum generics, exhaustive sum-type matching, and named-functions-only H0 scope have explicit owner approval; function values are deferred to H1 and closures to H2; the complete Gate 1 profile remains unapproved and not implemented.  
 **Gate:** D9 prerequisite 1 of 9 — Compiler-host language profile.  
 **Working profile label:** RCHP-1 (provisional; not a language-version or Genesis designation).  
 **Design baseline:** RABBIT Genesis 1 accepted by the project owner on 2026-12-31; RABBITC bootstrap decisions D1–D9 approved as governance decisions.  
@@ -50,11 +50,13 @@ Priority meanings:
 - **H1 — maintainable first compiler:** needed for a maintainable multi-module compiler and its self-tests, but can be staged after a minimal H0 implementation if the profile explicitly permits that staging.
 - **H2 — later quality:** useful but not necessary for the first compiler.
 
-The priorities below are proposals except where explicitly marked owner-approved. On 2026-12-31, the project owner explicitly approved promoting minimum generics and exhaustive pattern matching to H0. This approval is limited to those two H0 priority decisions; it does not approve the complete Gate 1 profile or any implementation.
+The priorities below are proposals except where explicitly marked owner-approved. On 2026-12-31, the project owner explicitly approved promoting minimum generics and exhaustive pattern matching to H0. These approvals are limited to the stated capability-priority decisions; they do not approve the complete Gate 1 profile or any implementation.
 
 | Capability | Proposed priority | Minimum profile requirement | Contract owner / dependency |
 |---|---:|---|---|
-| Multiple functions | H0 | Named functions, typed parameters, typed return values, calls, explicit return, defined evaluation order and recursion/stack policy. | Gate 1; stack/resource details cross-reference Gate 2. |
+| Multiple functions | H0 | Named functions, typed parameters, typed return values, direct calls, explicit return, defined evaluation order and recursion/stack policy. Function values are excluded from H0. | Gate 1; stack/resource details cross-reference Gate 2. |
+| Function values | H1 — owner-approved deferral | Functions may be represented as values, stored, passed as arguments and returned; exact function type, call, equality (if any), and lifetime rules require specification. | Gate 1; representation/lifetime cross-reference Gate 2 and ABI details cross-reference Gate 5. |
+| Closures | H2 — owner-approved deferral | Capturing lexical environments is deferred; capture-by-value/reference, mutation, escape and lifetime rules require a separate future design. | Future language decision; depends on Gate 2 memory/resource semantics. |
 | Primitive types | H0 | Preserve `Int` and `Bool`; add explicit-width integer types and a target-independent size/index type with specified conversions and checked arithmetic. | Gate 1; data layout details cross-reference Gate 5. |
 | Records and tagged unions | H0 | Named records and tagged sum types sufficient for tokens, AST nodes, diagnostics, types and IR instructions. | Gate 1; storage, aliasing and recursive layout cross-reference Gate 2. |
 | Strings and bytes | H0 | Valid UTF-8 text distinct from arbitrary bytes; explicit byte access and conversion; deterministic equality, length and slicing rules. | Gate 1; allocation/aliasing cross-reference Gate 2. |
@@ -85,7 +87,10 @@ The existing RABBITC architecture table places generic functions/types and patte
 The normative profile must settle at least:
 
 - Function declaration, parameter and return syntax.
-- Whether functions are first-class values or named functions only in H0.
+- H0 is named functions only; function values are deferred to H1 and closures to H2 by owner decision on 2026-12-31.
+- Named-function overload policy, declaration visibility, direct-call resolution and recursion behavior.
+- When H1 function values are designed, specify function types, passing/returning, indirect calls, equality (if supported), and lifetime/resource semantics.
+- When H2 closures are designed, specify lexical capture, mutation, escape and lifetime semantics.
 - Argument evaluation order and call evaluation order.
 - Return from nested control flow.
 - Recursion support, stack exhaustion and deterministic failure behavior.
@@ -200,7 +205,7 @@ No implementation may begin until all nine technical gates are separately approv
 The following choices need explicit resolution before Gate 1 can be approved:
 
 1. Review the remaining H0 capability set and the detailed generic constraint/coherence and exhaustive matching semantics; the priority of minimum generics and exhaustive matching as H0 is already owner-approved.
-2. Decide whether named functions only are sufficient for H0, or whether function values/closures are required.
+2. The owner has approved named functions only for H0, function values at H1 and closures at H2. Remaining work is to specify named-function declaration/call rules for H0; H1/H2 semantics remain deferred.
 3. Approve the proposed String/Bytes distinction and byte-oriented lexer access.
 4. Decide whether deterministic maps are H0 or H1; the recommendation is H1 if a sorted-sequence implementation is sufficient initially.
 5. Approve the provisional named-profile approach and choose the final profile identifier/selection mechanism.
@@ -210,7 +215,7 @@ These are proposals, not assumed decisions.
 
 ## 12. Status and non-authorization
 
-- Gate 1: proposed and not approved as a whole. The project owner has approved only the H0 priority of minimum generics and exhaustive pattern matching.
+- Gate 1: proposed and not approved as a whole. The project owner has approved minimum generics and exhaustive pattern matching as H0, named functions only for H0, function values deferred to H1, and closures deferred to H2.
 - Gates 2–9: not yet individually specified/approved.
 - RABBITC implementation and seed expansion: not authorized.
 - Runtime/standard-library implementation: not authorized.
