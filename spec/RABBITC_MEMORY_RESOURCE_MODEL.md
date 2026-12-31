@@ -432,7 +432,7 @@ The compiler MUST solve a finite set of region inclusion constraints. It MUST re
 
 To keep the first model finite and auditable:
 - References are not stored in heap-allocated aggregates or sequences.
-- H0 aggregate fields cannot have reference types.
+- H0 user-defined record and enum fields cannot have reference types. The compiler-provided Option<&T> result of Seq.get is a transient wrapper: it MAY be held in a local binding and pattern-matched, but MUST NOT be stored in a user-defined aggregate, global, sequence or other heap-allocated value.
 - H0 does not support lifetime variance or subtyping.
 - H0 generic types cannot capture a lifetime parameter in stored fields.
 - A returned reference is tied to exactly one declared input reference lifetime.
@@ -1151,11 +1151,12 @@ Expected: ACCEPT if construction succeeds and all other fields remain initialize
         right: String;
     }
 
-    sprout main() -> Unit {
-        var pair = make_pair();
+    sprout main() -> Result<Unit, Error> {
+        var pair = make_pair()?;
         let old_left = pair.left;
         pair.left = make_string()?;
         consume(pair);
+        return Ok(unit);
     }
 
 After successful replacement, both fields are initialized and the record can be consumed.
@@ -1184,12 +1185,11 @@ Expected: REJECT.
 
     profile RCHP-1;
 
-    sprout main() -> Unit {
-        var values = Seq.new<Int>()?;
-        values.push(10)?;
+    sprout attempt_growth(values: &mut Seq<Int>) -> Option<Unit> {
         let item = values.get(0)?;
-        values.push(20)?;
+        let growth_result = values.push(20);
         show(*item);
+        return Some(unit);
     }
 
 The shared element loan is collection-wide and prevents structural mutation.
@@ -1200,14 +1200,16 @@ Expected: ACCEPT with deterministic injected allocation failure; operation retur
 
     profile RCHP-1;
 
-    sprout main() -> Unit {
-        var values = Seq.new<Int>()?;
-        values.push(10)?;
+    sprout verify_growth_failure(values: &mut Seq<Int>) -> Result<Unit, Error> {
         let before = values.len();
         let result = values.push_with_injected_failure(20);
         assert(result.is_allocation_error());
         assert(values.len() == before);
-        assert(values.get(0)? == 10);
+        match values.get(0) {
+            Some(value) => assert(*value == 10),
+            None => return Err(Error::FixtureFailure)
+        }
+        return Ok(unit);
     }
 
 The injected-failure helper is a conformance-runner facility, not a required ordinary-user standard-library API. Gate 9 must define its fixture representation.
@@ -1218,11 +1220,11 @@ Expected: ACCEPT with deterministic injected allocation failure; current remains
 
     profile RCHP-1;
 
-    sprout main() -> Unit {
-        var current = create_resource()?;
-        let result = replace_with_injected_allocation_failure(&mut current);
+    sprout verify_replacement_failure(current: &mut Resource) -> Result<Unit, Error> {
+        let result = replace_with_injected_allocation_failure(current);
         assert(result.is_allocation_error());
         assert(current.is_original_resource());
+        return Ok(unit);
     }
 
 The helper is a conformance fixture facility. The test asserts transactional replacement and exactly-once ownership.
