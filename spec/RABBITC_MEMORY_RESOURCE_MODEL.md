@@ -248,7 +248,24 @@ Tests are not a formal proof. Any soundness claim needs a separate proof or a cl
 | G2-11 | Stack exhaustion | No promise of recovery from arbitrary native stack overflow | Proposed |
 | G2-12 | Shared ownership/cycles | No shared ownership or cycle collection in H0 | Proposed |
 
-## 16. Independent review questions
+## 16. Author pre-review gaps — intentionally unresolved
+
+An author-side review identifies the following areas as insufficiently specified for Gate 2 approval. They are recorded explicitly so reviewers do not mistake the recommendations above for a complete borrow-checking or runtime contract.
+
+1. **Borrow-checking algorithm and control flow:** the proposal does not yet define the exact dataflow model for borrows across branches, loops, early returns, break, continue, and ?. It must define when a borrow begins and ends, including non-lexical last-use behavior if adopted, and how branch joins merge loan states.
+2. **Reborrowing:** nested shared and mutable reborrows are not specified. The contract must state when a mutable borrow may be temporarily reborrowed, whether the original borrow is suspended, and when it becomes usable again.
+3. **Projection and alias analysis:** overlapping fields, nested fields, dynamic indices, slices, unions/variant payloads and unknown projections need a conservative, deterministic rule. The current phrase “where non-overlap is proven” is not itself an algorithm.
+4. **Lifetime constraints:** inference, outlives relations, variance, generic lifetime parameters, lifetime elision and diagnostics need a finite, implementable model. The proposal must not assume a Rust-compatible model without independently specifying it.
+5. **Interior mutability:** the proposal does not yet define whether any safe interior-mutability primitive exists. Recommendation for the first profile: none; mutation must require an exclusive mutable borrow.
+6. **Partial initialization and destruction:** field initialization state, partially moved aggregates, arrays/sequences with initialized prefixes, and cleanup after a failed element construction need explicit state and ordering rules.
+7. **Failure/unwind boundary:** distinguish language-level recoverable errors propagated by Result/?, runtime traps, explicit process termination, fatal OOM, and native faults. State which paths guarantee cleanup and which terminate without unwinding.
+8. **External resources:** file/process handles are owned resources but their close semantics and failure behavior are delegated to Gates 4 and 6. Those gates must inherit a single ownership/cleanup contract rather than inventing incompatible rules.
+9. **Stack and tail calls:** the language must specify whether stack exhaustion is a catchable runtime error, fatal termination, or platform-defined. Tail-call optimization must not be a correctness requirement unless explicitly guaranteed.
+10. **Concurrency and future profiles:** H0 excludes concurrency, but the ownership model should avoid making future thread-safety claims accidentally. No Send/Sync-like property is implied by ownership alone.
+
+These are known completeness gaps, not review findings and not decisions. The proposal must be revised after technical review to close them or explicitly defer them with a safe, testable rule. Gate 2 cannot be approved while a gap leaves safe-program behavior ambiguous or permits unsound references.
+
+## 17. Independent review questions
 
 Reviewers must provide severity, exact section, minimal counterexample, violated requirement and proposed correction.
 
@@ -263,7 +280,7 @@ Reviewers must provide severity, exact section, minimal counterexample, violated
 9. Are resource limits portable across the approved target matrix?
 10. Which claims require formal proof, and what is the smallest defensible soundness argument?
 
-## 17. Acceptance criteria
+## 18. Acceptance criteria
 
 Gate 2 is ready for owner approval only when:
 - Every decision in Section 15 is resolved or explicitly deferred with a safe fallback.
@@ -278,6 +295,6 @@ Gate 2 is ready for owner approval only when:
 
 Until then, Gate 2 remains unapproved and RABBITC implementation remains blocked by D9.
 
-## 18. Current status
+## 19. Current status
 
 This is a review proposal, not a frozen specification. No RABBITC compiler, Rust seed expansion, runtime, allocator, standard-library implementation or Genesis 2 work is included or authorized. No merge, release or deployment is authorized.
