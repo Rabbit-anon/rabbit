@@ -1,6 +1,6 @@
 # RABBITC Compiler-Host Language Profile — Gate 1 Proposal
 
-**Status:** technical-gate proposal for review; not normative, not approved, and not implemented.  
+**Status:** technical-gate proposal for review; minimum generics and exhaustive sum-type matching have explicit owner approval as H0 requirements; the complete Gate 1 profile remains unapproved and not implemented.  
 **Gate:** D9 prerequisite 1 of 9 — Compiler-host language profile.  
 **Working profile label:** RCHP-1 (provisional; not a language-version or Genesis designation).  
 **Design baseline:** RABBIT Genesis 1 accepted by the project owner on 2026-12-31; RABBITC bootstrap decisions D1–D9 approved as governance decisions.  
@@ -50,7 +50,7 @@ Priority meanings:
 - **H1 — maintainable first compiler:** needed for a maintainable multi-module compiler and its self-tests, but can be staged after a minimal H0 implementation if the profile explicitly permits that staging.
 - **H2 — later quality:** useful but not necessary for the first compiler.
 
-The priorities below are proposals. The project owner must approve or amend them.
+The priorities below are proposals except where explicitly marked owner-approved. On 2026-12-31, the project owner explicitly approved promoting minimum generics and exhaustive pattern matching to H0. This approval is limited to those two H0 priority decisions; it does not approve the complete Gate 1 profile or any implementation.
 
 | Capability | Proposed priority | Minimum profile requirement | Contract owner / dependency |
 |---|---:|---|---|
@@ -60,9 +60,9 @@ The priorities below are proposals. The project owner must approve or amend them
 | Strings and bytes | H0 | Valid UTF-8 text distinct from arbitrary bytes; explicit byte access and conversion; deterministic equality, length and slicing rules. | Gate 1; allocation/aliasing cross-reference Gate 2. |
 | Dynamic sequence | H0 | A growable sequence with length, capacity, checked indexing, append and iteration primitives sufficient for compiler data structures. | Gate 1; allocation and mutation/aliasing cross-reference Gate 2. |
 | Maps/sets | H1 | Deterministic map/set API with specified key equality and iteration ordering where observable. | Gate 1; hashing and resource costs need explicit limits. |
-| Generic functions/types | H0 proposal | Parametric functions and types sufficient to define reusable containers and result types; coherent deterministic constraint rules. | Gate 1; generic representation is target-independent; ABI details cross-reference Gate 5. |
+| Generic functions/types | H0 — owner-approved minimum | Parametric functions and types sufficient to define reusable containers and result types; coherent deterministic constraint rules. | Gate 1; generic representation is target-independent; ABI details cross-reference Gate 5. |
 | Error values | H0 | `Result<T, E>` and `Option<T>`-equivalent typed sum values, explicit propagation and construction; no implicit exception control flow for routine failures. | Gate 1; memory and cleanup on propagation cross-reference Gate 2. |
-| Pattern matching | H0 proposal | Exhaustive matching over tagged unions and Result/Option; explicit behavior for partial matching if allowed. | Gate 1. Required to consume typed error values safely. |
+| Pattern matching | H0 — owner-approved exhaustive subset | Exhaustive matching over tagged unions and Result/Option; explicit behavior for partial matching if allowed. | Gate 1. Required to consume typed error values safely. |
 | Modules/imports | H0 | Module declarations, imports, visibility and separate compilation boundaries. | Surface requirement in Gate 1; identity, path resolution, cycles and diagnostics are decided in Gate 3. |
 | Standard output/error | H0 | Explicit output and diagnostic interfaces usable by a CLI compiler and tests. | Gate 1 API shape; runtime behavior and OS boundary cross-reference Gate 6. |
 | File input/output | H0 | Bounded source reading and safe artifact writing through explicit capabilities. | API shape in Gate 1; path authority and filesystem safety cross-reference Gate 4; runtime interface cross-reference Gate 6. |
@@ -71,14 +71,14 @@ The priorities below are proposals. The project owner must approve or amend them
 | Iterators | H1 | Defined iteration protocol and mutation restrictions; index-based iteration may be used in the H0 subset. | Gate 1; borrow/alias rules cross-reference Gate 2. |
 | Concurrency, networking, reflection, macros, FFI | H2 / excluded from H0 | Not required to implement the first compiler. No ambient network, process, model or reflection authority. | Separate future decisions; not a Gate 1 prerequisite. |
 
-### 4.1 Priority consistency issues to resolve
+### 4.1 Priority consistency resolution
 
 The existing RABBITC architecture table places generic functions/types and pattern matching at P1, while it places dynamic collections and Result/Option-style errors at P0. That creates two potential expressiveness gaps:
 
 - A reusable `Vec<T>` or `Map<K,V>` API needs a defined generic mechanism, or else the language must deliberately provide a smaller set of concrete built-in collection types. A compiler-only generic shortcut is not acceptable.
 - A typed `Result<T,E>` / `Option<T>` model needs a safe way to inspect its variants. Exhaustive pattern matching should be H0, or the profile must define an equally expressive, type-safe alternative.
 
-**Recommendation:** promote the minimum coherent generic and exhaustive-sum-matching capabilities to H0. Defer advanced generic features (higher-kinded types, specialization, dependent types and unrestricted metaprogramming).
+**Resolved owner decision (2026-12-31):** minimum generics and exhaustive pattern matching are H0 requirements. This does not approve higher-kinded types, specialization, dependent types, unrestricted metaprogramming, or any particular generic constraint/coherence design. Those details still require technical specification and review. Advanced generic features remain deferred.
 
 ## 5. Function and type-system contract to specify
 
@@ -199,7 +199,7 @@ No implementation may begin until all nine technical gates are separately approv
 
 The following choices need explicit resolution before Gate 1 can be approved:
 
-1. Accept or amend the proposed H0 capability set, especially promoting minimum generics and exhaustive sum matching to H0.
+1. Review the remaining H0 capability set and the detailed generic constraint/coherence and exhaustive matching semantics; the priority of minimum generics and exhaustive matching as H0 is already owner-approved.
 2. Decide whether named functions only are sufficient for H0, or whether function values/closures are required.
 3. Approve the proposed String/Bytes distinction and byte-oriented lexer access.
 4. Decide whether deterministic maps are H0 or H1; the recommendation is H1 if a sorted-sequence implementation is sufficient initially.
@@ -210,7 +210,7 @@ These are proposals, not assumed decisions.
 
 ## 12. Status and non-authorization
 
-- Gate 1: proposed; not technically approved and not accepted by the project owner.
+- Gate 1: proposed and not approved as a whole. The project owner has approved only the H0 priority of minimum generics and exhaustive pattern matching.
 - Gates 2–9: not yet individually specified/approved.
 - RABBITC implementation and seed expansion: not authorized.
 - Runtime/standard-library implementation: not authorized.
