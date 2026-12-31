@@ -57,7 +57,7 @@ The priorities below are proposals except where explicitly marked owner-approved
 | Multiple functions | H0 | Named functions, typed parameters, typed return values, direct calls, explicit return, defined evaluation order and recursion/stack policy. Function values are excluded from H0. | Gate 1; stack/resource details cross-reference Gate 2. |
 | Function values | H1 — owner-approved deferral | Functions may be represented as values, stored, passed as arguments and returned; exact function type, call, equality (if any), and lifetime rules require specification. | Gate 1; representation/lifetime cross-reference Gate 2 and ABI details cross-reference Gate 5. |
 | Closures | H2 — owner-approved deferral | Capturing lexical environments is deferred; capture-by-value/reference, mutation, escape and lifetime rules require a separate future design. | Future language decision; depends on Gate 2 memory/resource semantics. |
-| Primitive types | H0 | Preserve `Int` and `Bool`; add explicit-width integer types and a target-independent size/index type with specified conversions and checked arithmetic. | Gate 1; data layout details cross-reference Gate 5. |
+| Primitive types | H0 | Preserve `Int` (signed 64-bit) and `Bool`; add `Float64` with explicitly specified IEEE 754 binary64 semantics. `Float32` and other numeric types are deferred. Size/index types and any additional integer widths require separate explicit specification; no implicit numeric conversions. | Gate 1; data layout details cross-reference Gate 5. |
 | Records and tagged unions | H0 | Named records and tagged sum types sufficient for tokens, AST nodes, diagnostics, types and IR instructions. | Gate 1; storage, aliasing and recursive layout cross-reference Gate 2. |
 | Strings and bytes | H0 — owner-approved capability decision | `String` is valid UTF-8 text; `Bytes` is an arbitrary byte sequence. Conversion is explicit, with byte-level access for lexer/source processing. Deterministic equality, length and slicing rules still require normative specification. | Gate 1; allocation/aliasing cross-reference Gate 2. |
 | Dynamic sequence | H0 | A growable sequence with length, capacity, checked indexing, append and iteration primitives sufficient for compiler data structures. | Gate 1; allocation and mutation/aliasing cross-reference Gate 2. |
@@ -70,7 +70,7 @@ The priorities below are proposals except where explicitly marked owner-approved
 | File input/output | H0 | Bounded source reading and safe artifact writing through explicit capabilities. | API shape in Gate 1; path authority and filesystem safety cross-reference Gate 4; runtime interface cross-reference Gate 6. |
 | Process arguments/exit status | H1 | Explicit argument access and exit status; no implicit shell or process creation. | Gate 1 API shape; process authority and invocation cross-reference Gate 4/6. |
 | Package manager and dependency registry | Deferred beyond H0 — priority to be decided | H0 supports local project compilation from source files and deterministic module imports. Package resolution, registries, dependency versioning, lockfiles and package integrity are not H0 requirements; they need a separate reviewed design before introduction. | Gate 1 surface and future tooling decision; module identity/resolution cross-reference Gate 3; filesystem/process safety cross-reference Gate 4. |
-| Deterministic test support | H0 | A language-level or profile-standard test harness capable of asserting values, errors and diagnostics without permanent foreign-language test logic. | Gate 1; exact harness format may be a repository/tooling decision. |
+| Deterministic test support | H0 | An external deterministic conformance runner initially asserts values, runtime errors and diagnostics. A RABBIT-owned source-level test harness may be introduced later; it is not an H0 compiler dependency. | Gate 1; exact runner/fixture format is specified with the conformance plan. |
 | Iterators | H1 | Defined iteration protocol and mutation restrictions; index-based iteration may be used in the H0 subset. | Gate 1; borrow/alias rules cross-reference Gate 2. |
 | Concurrency, networking, reflection, macros, FFI | H2 / excluded from H0 | Not required to implement the first compiler. No ambient network, process, model or reflection authority. | Separate future decisions; not a Gate 1 prerequisite. |
 
@@ -100,6 +100,7 @@ The normative profile must settle at least:
 - Exhaustiveness and unreachable-arm diagnostics.
 - Generic parameter, constraint and coherence rules for the supported subset.
 - Integer widths, signedness, checked operations, conversions and size/index semantics.
+- `Float64` IEEE 754 binary64 operations, NaN/signed-zero/infinity behavior, rounding and explicit conversion semantics.
 - Whether any implicit conversions exist (recommendation: none for numeric types).
 
 These rules must not be inferred from Rust enums, structs, generics, integer casts or stack behavior.
@@ -150,7 +151,7 @@ Proposed minimum standard-library modules (names are illustrative, not approved 
 | Result/Option | Construction, inspection, propagation and exhaustive handling. |
 | Diagnostics | Structured phase/code, source span, message and related locations. |
 | I/O | Capability-checked bounded read, write, stdout and stderr operations. |
-| Test | Assertions for values, errors, diagnostics and deterministic fixture execution. |
+| Test | External conformance runner initially; later RABBIT-owned test tooling is a documented evolution path, not an H0 compiler dependency. |
 
 This table defines a proposed surface, not a frozen API or a claim that these modules exist today. The standard library must be implemented in RABBIT wherever practical. Any runtime intrinsic must be documented, minimal, testable, and available to ordinary programs using the same profile.
 
@@ -231,31 +232,35 @@ This proposal must not settle or bypass:
 
 No implementation may begin until all nine technical gates are separately approved under D9.
 
-## 11. Open owner decisions for Gate 1
+## 11. Remaining Gate 1 specification work
 
-The following choices need explicit resolution before Gate 1 can be approved:
+The following work remains before Gate 1 can be approved as a whole. Capability-priority and policy choices already approved are recorded in Sections 13 and 15; this list concerns detailed normative specification and technical validation, not a request to repeat those decisions.
 
-1. Review the remaining H0 capability set and the detailed generic constraint/coherence and exhaustive matching semantics; the priority of minimum generics and exhaustive matching as H0 is already owner-approved.
-2. The owner has approved named functions only for H0, function values at H1 and closures at H2. Remaining work is to specify named-function declaration/call rules for H0; H1/H2 semantics remain deferred.
-3. The owner has approved separate H0 `String` and `Bytes` types, explicit conversions, and byte-level access. Remaining work is to specify conversion failures, text/byte length and indexing/slicing semantics, Unicode scalar operations, and normalization policy.
-4. The owner has approved maps and sets for H1, with deterministic iteration requirements. Remaining work is to specify key equality, ordering guarantees, hashing/collision behavior if hashing is used, key constraints, and resource limits.
-5. The owner has approved a named, versioned, ordinary-user-accessible profile, rejected a privileged compiler mode, and approved both source declaration and CLI selection. The provisional source syntax is `profile RCHP-1;`; the CLI option spelling is `--profile` (for example, `rabbitc --profile RCHP-1 main.rt`). Conflicting selections must fail; absent selection preserves the existing default; unknown profiles must be rejected without fallback. `RCHP-1` remains a provisional working identifier, not a final language-version designation. Exact CLI parsing, diagnostic identifiers, and conformance-fixture behavior remain unresolved.
-6. Decide whether H0 requires a source-level test harness or whether an external conformance runner is sufficient temporarily. Any permanent required developer tooling must ultimately be RABBIT-owned per the self-hosting policy.
-7. Specify the local-project/dependency workflow for H0 without a built-in package manager; later decide package-manager priority and its registry, versioning, lockfile, integrity and resolution contracts.
+1. Complete the grammar and typing rules for H0 functions, records, tagged unions, constructors, traits, generic constraints, and exhaustive matching.
+2. Define trait identity, implementation coherence across modules, permitted implementation locations, and deterministic generic constraint resolution.
+3. Specify exact `Float64` operations, NaN and signed-zero comparisons, rounding, conversions, formatting, and conformance vectors.
+4. Specify all checked integer operations and named wrapping operation names, including the `Int64.MIN / -1` remainder edge case.
+5. Freeze the `String`/`Bytes` standard API names and error types, including byte length, scalar operations, UTF-8 slicing, conversion, and allocation/view behavior delegated to Gate 2.
+6. Specify mutability syntax for parameters and aggregate fields without pre-empting Gate 2 ownership, aliasing, or lifetime rules.
+7. Specify constructor grammar and the enforceable boundary for type invariants; do not imply that arbitrary runtime invariants can always be proven statically.
+8. Define exact `Result` propagation syntax, standard error taxonomy, panic boundary, and interaction with runtime failures in Gate 6.
+9. Define H0 standard-library module names and signatures for text, bytes, sequences, diagnostics, I/O, and process-independent test fixtures. File/process authority remains Gate 4; runtime behavior remains Gate 6.
+10. Define profile versioning, CLI parsing, diagnostic phase/code identifiers, source/CLI conflict fixtures, unknown-profile fixtures, and backward-compatibility fixtures.
+11. Specify the H0 local-project manifest/build layout needed for deterministic imports without a package manager; module identity and resolution remain Gate 3.
+12. Complete negative, boundary, compatibility, and end-to-end conformance fixtures. The external runner is the initial test mechanism; a RABBIT-owned harness is a later evolution path.
 
-These are proposals, not assumed decisions.
-
+Gate 1 may be presented for final technical review only after these items have normative answers or explicit, precise cross-gate ownership. Any unresolved blocker must remain visible; standing authorization does not permit silently guessing underspecified semantics.
+ 
 ## 12. Status and non-authorization
 
-- Gate 1: proposed and not approved as a whole. The project owner has approved minimum generics and exhaustive pattern matching as H0; named functions only for H0, function values deferred to H1, and closures deferred to H2; separate H0 `String`/`Bytes` types with explicit conversions and byte-level access; maps/sets deferred to H1 with deterministic iteration requirements; and a named, versioned, ordinary-user-accessible profile rather than a privileged compiler mode; a built-in package manager is deferred beyond H0, with H0 limited to local project compilation and deterministic imports; both source declaration and CLI selection are supported (`profile RCHP-1;` and `--profile RCHP-1` are approved as provisional syntax/spelling), conflicts fail, absent selection preserves the existing default, and unknown profiles are rejected; `RCHP-1` remains a provisional identifier.
-- Gates 2–9: not yet individually specified/approved.
+- Gate 1: proposal; not approved as a whole.
+- Individual capability and policy decisions approved by the project owner, including decisions made under the limited standing authorization, are enumerated in Sections 13 and 15.
+- Detailed normative grammar, semantic edge cases, standard-library signatures, diagnostic identifiers, conformance fixtures, and technical review remain outstanding as described in Section 11.
+- Gates 2–9: independently unapproved.
 - RABBITC implementation and seed expansion: not authorized.
 - Runtime/standard-library implementation: not authorized.
 - Genesis 2 implementation: not authorized.
-- Merge, release and deployment: not authorized.
-
-This document is intended for technical review and project-owner decisions only.
-
+- Merge, release, and deployment: not authorized.
 
 ## 13. Additional Gate 1 decisions and standing authorization (2026-12-31)
 
