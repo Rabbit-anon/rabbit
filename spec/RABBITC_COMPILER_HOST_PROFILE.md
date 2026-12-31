@@ -830,7 +830,8 @@ impl_decl         = "impl", qualified_name, "for", type,
                     ("where", constraints)?, "{", function_decl*, "}" ;
 
 generic_params    = "<", generic_param, (",", generic_param)*, ">" ;
-generic_param     = identifier, (":", qualified_name, ("+", qualified_name)*)? ;
+generic_param     = lifetime
+                  | identifier, (":", qualified_name, ("+", qualified_name)*)? ;
 constraints       = constraint, (",", constraint)* ;
 constraint        = identifier, ":", qualified_name, ("+", qualified_name)* ;
 ```
@@ -839,7 +840,10 @@ constraint        = identifier, ":", qualified_name, ("+", qualified_name)* ;
 
 ```ebnf
 type              = primitive_type
+                  | "&", lifetime?, type
+                  | "&", lifetime?, "mut", type
                   | qualified_name, generic_args? ;
+lifetime          = "'", identifier ;
 generic_args      = "<", type, (",", type)*, ">" ;
 primitive_type    = "Int" | "Bool" | "Float64" | "String" | "Bytes" | "Unit" ;
 
@@ -904,7 +908,7 @@ pattern_fields    = pattern_field, (",", pattern_field)* ;
 pattern_field     = identifier, (":", identifier)? | "_" ;
 ```
 
-This grammar deliberately leaves exact qualified-name resolution, import paths and module identity to Gate 3. Reference types are not part of H0 and are not admitted by this grammar; any future reference syntax requires Gate 2 approval. Generic arguments in a call are recognized only when a balanced closing ">" is immediately followed by "(", so ordinary comparisons remain unambiguous. Record construction requires the reserved "new" keyword and cannot consume an "if"/loop block. A match is one expression form; when its value is discarded, it is used as an expression statement with a trailing semicolon. Match arms always produce an expression; block-valued arms are not part of H0.
+This grammar deliberately leaves exact qualified-name resolution, import paths and module identity to Gate 3. H0 admits shared and mutable reference types using the forms defined above; their ownership, borrowing, lifetime and escape semantics are governed by Gate 2. A lifetime parameter is declared in the generic parameter list using an apostrophe followed by an identifier. The apostrophe-plus-identifier sequence is one lifetime token; a standalone apostrophe is a lexical error in H0 because character literals are not supported. Generic arguments in a call are recognized only when a balanced closing ">" is immediately followed by "(", so ordinary comparisons remain unambiguous. Record construction requires the reserved "new" keyword and cannot consume an "if"/loop block. A match is one expression form; when its value is discarded, it is used as an expression statement with a trailing semicolon. Match arms always produce an expression; block-valued arms are not part of H0.
 
 ### 25.3 Standard type and value names
 
@@ -1056,7 +1060,7 @@ sprout revoke<'a>(authority: &'a mut RevocationHandle) -> Result<Unit, RevokeErr
 }
 ```
 
-The grammar must reject duplicate lifetime parameter names, undeclared lifetime references, and lifetime parameters in positions that do not support them. H0 does not add lifetime inference for returned references: a returned reference must be tied to exactly one declared input lifetime under Gate 2 Section 10.
+The lexer MUST tokenize apostrophe followed immediately by an H0 identifier as one lifetime token; a standalone apostrophe is a lexical error. The parser MUST reject duplicate lifetime parameter names, undeclared lifetime references, and lifetime parameters in positions that do not support them. H0 does not add lifetime inference for returned references: a returned reference must be tied to exactly one declared input lifetime under Gate 2 Section 10.
 
 Capability standard-library signatures are revised as follows:
 
