@@ -794,6 +794,7 @@ The following grammar is the recommended H0 surface syntax under the standing au
 ```ebnf
 source_file       = profile_decl?, module_decl?, import_decl*, declaration* ;
 profile_decl      = "profile", profile_id, ";" ;
+profile_id        = identifier, ("-", identifier_or_digits)? ;
 module_decl       = "module", qualified_name, ";" ;
 import_decl       = "use", qualified_name, ("as", identifier)?, ";" ;
 
@@ -904,6 +905,7 @@ This grammar is deliberately incomplete in areas that require exact Gate 2 or Ga
 
 - The no-value result type is `Unit`, with the single value `unit`. A function with no meaningful result declares `-> Unit`; falling off the end is permitted only for such a function.
 - H0 excludes tuple types and tuple expressions. Multiple values are represented by named records or tagged unions.
+- H0 excludes type aliases; new nominal types use record or tagged-union declarations.
 - H0 excludes type aliases. A new nominal type is declared as a record or tagged union; no alias can create an alternate path around nominal type identity.
 - `Option<T>` and `Result<T,E>` are standard tagged unions with the exact variants `Some(value)`, `None`, `Ok(value)`, and `Err(error)`. Their payloads may use named-field syntax in the frozen grammar; the API must not allow alternate variant spellings.
 - `Seq<T>` is the standard growable sequence. Its exact reference-returning access signature is pending Gate 2.
@@ -944,6 +946,20 @@ Assignment is a statement, not an expression. Range `..` is permitted only in th
 - Float64 literals use decimal significand and optional exponent notation. The lexer/parser must distinguish integer literals from Float64 literals without target-dependent parsing.
 - The identifier recommendation is ASCII letters/underscore followed by ASCII letters/digits/underscore, case-sensitive. Non-ASCII identifiers are deferred to avoid normalization and confusable-character ambiguity in H0.
 - The source profile identifier token is a dedicated token allowing the hyphen in `RCHP-1`; it is not a general identifier.
+
+
+
+### 25.6 Control-flow semantics
+
+- `if` and `while` conditions must have type `Bool`; no truthiness conversion is allowed.
+- A `while` condition is evaluated before each iteration. If false, the body is not entered.
+- `loop` repeats until a reachable `break` exits the innermost enclosing loop. `continue` proceeds to the next condition/iteration of the innermost enclosing loop.
+- `break` and `continue` outside a loop are compile-time errors.
+- H0 range loops use half-open ascending ranges: the start is included and the end is excluded. Start and end expressions are evaluated exactly once, left-to-right, before iteration. If start is greater than or equal to end, the body executes zero times. The loop variable is immutable within the body.
+- Range-loop increment must not overflow. The implementation must terminate after the last representable value without computing an overflowing successor.
+- H0 does not support user-defined range operators, custom iterators, or mutation of the active range bounds.
+- A non-unit function must return a value on every reachable normal path. A loop proven non-terminating may be treated as not reaching the function end; the compiler is not required to prove arbitrary loop termination.
+- Control-flow analysis must reject unreachable statements only where unreachability is statically certain; it must not reject code based on heuristic termination guesses.
 
 ### 25.5 Grammar validation still required
 
