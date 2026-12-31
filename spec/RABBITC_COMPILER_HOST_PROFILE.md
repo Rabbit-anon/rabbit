@@ -871,19 +871,19 @@ unary             = ("-" | "!"), unary | postfix ;
 postfix           = primary, postfix_suffix* ;
 postfix_suffix    = ".", identifier
                   | "[", expression, "]"
-                  | call_suffix
                   | "?" ;
-call_suffix       = generic_args?, "(", argument_list?, ")" ;
-primary           = literal | qualified_name | match_expr
+primary           = literal | call | qualified_name | match_expr
                   | record_construct | union_construct | option_result_construct
                   | "(", expression, ")" ;
-(* generic_args in call_suffix is recognized only when the closing ">" is
-   immediately followed by "(". Otherwise "<" and ">" are comparison tokens. *)
+call              = qualified_name, generic_args?, "(", argument_list?, ")" ;
+(* A call is permitted only when the callee is a qualified name. Generic
+   arguments are recognized only when a balanced closing ">" is immediately
+   followed by "(". Otherwise "<" and ">" are comparison tokens. *)
 option_result_construct
-                  = "some", "(", expression, ")"
-                  | "none"
-                  | "ok", "(", expression, ")"
-                  | "err", "(", expression, ")" ;
+                  = "Some", "(", expression, ")"
+                  | "None"
+                  | "Ok", "(", expression, ")"
+                  | "Err", "(", expression, ")" ;
 argument_list     =
 argument_list     = expression, (",", expression)* ;
 record_construct  = qualified_name, "{", named_value_list?, "}" ;
@@ -897,10 +897,10 @@ literal           = integer_literal | float_literal | string_literal
 match_expr        = "match", expression, "{", match_arm, (",", match_arm)*, ","? "}" ;
 match_arm         = pattern, ("if", expression)?, "=>", expression ;
 pattern           = "_"
-                  | "true" | "false" | "none"
-                  | "some", "(", identifier, ")"
-                  | "ok", "(", identifier, ")"
-                  | "err", "(", identifier, ")"
+                  | "true" | "false" | "None"
+                  | "Some", "(", identifier, ")"
+                  | "Ok", "(", identifier, ")"
+                  | "Err", "(", identifier, ")"
                   | qualified_name, ("{", pattern_fields?, "}")?
                   | integer_literal | string_literal | bytes_literal ;
 pattern_fields    =
@@ -916,7 +916,7 @@ This grammar deliberately leaves exact qualified-name resolution, import paths, 
 - H0 excludes tuple types and tuple expressions. Multiple values are represented by named records or tagged unions.
 - H0 excludes type aliases. A new nominal type is declared only by a record or tagged union.
 - H0 excludes type aliases. A new nominal type is declared as a record or tagged union; no alias can create an alternate path around nominal type identity.
-- `Option<T>` and `Result<T,E>` are standard tagged unions with the exact variants `Some(value)`, `None`, `Ok(value)`, and `Err(error)`. H0 surface construction and patterns use the reserved lowercase forms `some(value)`, `none`, `ok(value)`, and `err(error)`; these are keywords, not ordinary function names. Their payloads are positional for these four standard variants only. User-defined tagged-union variants use named payload fields.
+- `Option<T>` and `Result<T,E>` are standard tagged unions with the exact variants `Some(value)`, `None`, `Ok(value)`, and `Err(error)`. H0 surface construction and patterns use the reserved forms `Some(value)`, `None`, `Ok(value)`, and `Err(error)`; these tokens are reserved keywords, not ordinary function names. Their payloads are positional for these four standard variants only. User-defined tagged-union variants use named payload fields.
 - `Seq<T>` is the standard growable sequence. Its exact reference-returning access signature is pending Gate 2.
 - The standard integer boundary constants are `Int64.MIN` and `Int64.MAX`; they do not introduce a separate `Int64` value type.
 - `Float64` literals use a deterministic decimal grammar and IEEE binary64 conversion as specified in Section 17. Byte literals must be lexically distinct from text literals; the exact spelling is to be frozen with lexer tests.
@@ -1005,11 +1005,11 @@ This section supplies the missing type-level API baseline. Names are module-qual
 | String | `String.slice_scalars(value: String, start: Int, end: Int) -> Result<String, BoundsError>` | Half-open scalar-index slice; result is valid UTF-8. |
 | String/Bytes | `String.to_bytes(value: String) -> Bytes` | Explicit UTF-8 encoding. |
 | Bytes | `Bytes.len(value: Bytes) -> Int` | Byte count. |
-| Bytes | `Bytes.get(value: Bytes, index: Int) -> Option<UInt8>` | Checked byte read; this proposal adds UInt8 to H0 and requires its arithmetic/conversion semantics to be specified. |
-| Bytes | `Bytes.set(value: var Bytes, index: Int, byte: UInt8) -> Result<Unit, BoundsError>` | Checked in-place byte update. |
+| Bytes | `Bytes.get(value: Bytes, index: Int) -> Option<Int>` | Checked byte read; a present value is guaranteed to be in the inclusive range 0–255. |
+| Bytes | `Bytes.set(value: var Bytes, index: Int, byte: Int) -> Result<Unit, ByteRangeOrBoundsError>` | Checked update; rejects values outside 0–255 and out-of-range indexes without mutation. |
 | Bytes | `Bytes.to_string(value: Bytes) -> Result<String, Utf8Error>` | Validates UTF-8; failure identifies the first invalid byte offset. |
 | I/O | `IO.write_stdout(cap: StdoutCapability, bytes: Bytes) -> Result<Unit, IoError>` | Writes bytes or reports failure; partial-write behavior belongs to Gate 6. |
 | I/O | `IO.write_stderr(cap: StderrCapability, bytes: Bytes) -> Result<Unit, IoError>` | Same contract for stderr. |
 | I/O | `IO.read_file(cap: ReadCapability, path: String, limit: Int) -> Result<Bytes, IoError>` | Bounded read; path authority and containment belong to Gate 4. |
 
-**Unresolved Gate 1 decisions exposed by these signatures:** whether H0 adds `UInt8` as a primitive integer type or represents bytes through a separately specified range; exact `var` parameter and mutation rules; and whether value-returning `Seq.get` is viable for non-Copy element types. These cannot be marked closed by listing signatures. They require a technical recommendation and remain Gate 1 decisions under the standing authorization. The signatures do not define ownership or copying; Gate 2 must settle those semantics before Gate 1 is frozen.
+**Unresolved Gate 1 decisions exposed by these signatures:** the precise mutation receiver/parameter form and whether value-returning `Seq.get` is viable for non-Copy element types. These cannot be marked closed by listing signatures. They require technical review and remain Gate 1 decisions under the standing authorization. The signatures do not define ownership or copying; Gate 2 must settle those semantics before Gate 1 is frozen.
