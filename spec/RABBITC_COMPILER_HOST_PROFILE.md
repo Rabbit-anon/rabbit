@@ -1028,3 +1028,45 @@ Reviewers should return findings with severity, exact section/line, a minimal co
 8. Whether all H0 requirements have positive, negative, boundary, and Genesis 0/1 regression conformance cases, and whether unresolved dependencies are accurately isolated to Gates 2–9.
 
 No reviewer should infer implementation authorization from this proposal or review request. Gate 1 approval requires the project owner's explicit acceptance after findings are resolved. D9 still blocks RABBITC implementation until all nine technical gates are approved.
+
+## 28. Gate 2 capability-reference syntax reconciliation
+
+**Status:** proposed Gate 1 grammar/API amendment; not approved as a whole.
+
+Gate 1 adopts the following provisional reference type forms to express the parameter modes already defined by Gate 2 Section 3.2:
+
+```ebnf
+type              = primitive_type
+                  | "&", lifetime?, type
+                  | "&", lifetime?, "mut", type
+                  | qualified_name, generic_args? ;
+lifetime          = "'", identifier ;
+generic_param     = lifetime | identifier, (":", qualified_name, ("+", qualified_name)*)? ;
+```
+
+A lifetime parameter is declared in the existing generic parameter list. Examples:
+
+```rabbit
+sprout write_stdout<'a>(cap: &'a StdoutCapability, bytes: Bytes) -> Result<Unit, IoError> {
+    ...
+}
+
+sprout revoke<'a>(authority: &'a mut RevocationHandle) -> Result<Unit, RevokeError> {
+    ...
+}
+```
+
+The grammar must reject duplicate lifetime parameter names, undeclared lifetime references, and lifetime parameters in positions that do not support them. H0 does not add lifetime inference for returned references: a returned reference must be tied to exactly one declared input lifetime under Gate 2 Section 10.
+
+Capability standard-library signatures are revised as follows:
+
+| Area | Proposed H0 signature | Contract |
+|---|---|---|
+| I/O | `IO.write_stdout<'a>(cap: &'a StdoutCapability, bytes: Bytes) -> Result<Unit, IoError>` | Borrows access authority; does not consume the capability handle. |
+| I/O | `IO.write_stderr<'a>(cap: &'a StderrCapability, bytes: Bytes) -> Result<Unit, IoError>` | Borrows access authority; does not consume the capability handle. |
+| I/O | `IO.read_file<'a>(cap: &'a ReadCapability, path: String, limit: Int) -> Result<Bytes, IoError>` | Borrows read authority; path containment and operation enforcement belong to Gate 4/6. |
+| Authority | `Authority.revoke<'a>(authority: &'a mut RevocationHandle) -> Result<Unit, RevokeError>` | Requires exclusive access; idempotent after successful revocation. |
+
+The previous value-taking capability signatures in Section 26 are superseded by this table. Gate 2 owns the semantic meaning of shared/exclusive borrowing; Gate 6 owns runtime authority identity and revocation behavior.
+
+The grammar and examples are provisional until the Gate 1 grammar review confirms tokenization of apostrophe-prefixed lifetime identifiers, parsing of nested reference types, generic lifetime parameters and unambiguous interaction with existing generic arguments. This amendment does not approve Gate 1 or authorize implementation.
