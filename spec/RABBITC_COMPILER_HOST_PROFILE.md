@@ -842,21 +842,30 @@ primitive_type    = "Int" | "Bool" | "Float64" | "String" | "Bytes" | "Unit" ;
 
 block             = "{", statement*, expression? , "}" ;
 statement         = binding_stmt | assignment_stmt | return_stmt
-                  | while_stmt | loop_stmt | break_stmt | continue_stmt
-                  | expression_stmt | match_stmt ;
+                  | if_stmt | while_stmt | for_range_stmt | loop_stmt
+                  | break_stmt | continue_stmt | expression_stmt | match_stmt ;
 binding_stmt      = ("let" | "var"), identifier, (":", type)?, "=", expression, ";" ;
 assignment_stmt   = place, "=", expression, ";" ;
 return_stmt       = "return", expression?, ";" ;
+if_stmt           = "if", expression, block, ("else", block | "else", if_stmt)? ;
 while_stmt        = "while", expression, block ;
+for_range_stmt    = "for", identifier, "in", expression, "..", expression, block ;
 loop_stmt         = "loop", block ;
 break_stmt        = "break", ";" ;
 continue_stmt     = "continue", ";" ;
 expression_stmt   = expression, ";" ;
 
 expression        = literal | name | call | field_access | index_access
-                  | unary_expr | binary_expr | match_expr
-                  | record_construct | union_construct | "(", expression, ")" ;
-call              = qualified_name, "(", argument_list?, ")" ;
+                  | unary_expr | binary_expr | propagate_expr | match_expr
+                  | record_construct | union_construct | option_result_construct
+                  | "(", expression, ")" ;
+call              = qualified_name, generic_args?, "(", argument_list?, ")" ;
+propagate_expr    = expression, "?" ;
+option_result_construct
+                  = "Some", "(", expression, ")"
+                  | "None"
+                  | "Ok", "(", expression, ")"
+                  | "Err", "(", expression, ")" ;
 argument_list     = expression, (",", expression)* ;
 field_access      = expression, ".", identifier ;
 index_access      = expression, "[", expression, "]" ;
@@ -868,9 +877,12 @@ match_expr        = "match", expression, "{", match_arm, (",", match_arm)*, ","?
 match_stmt        = "match", expression, "{", match_arm, (",", match_arm)*, ","? "}" ;
 match_arm         = pattern, ("if", expression)?, "=>", expression ;
 pattern           = "_"
-                  | "true" | "false"
+                  | "true" | "false" | "None"
+                  | "Some", "(", identifier, ")"
+                  | "Ok", "(", identifier, ")"
+                  | "Err", "(", identifier, ")"
                   | qualified_name, ("{", pattern_fields?, "}")?
-                  | literal ;
+                  | integer_literal | string_literal | bytes_literal ;
 pattern_fields    = identifier, (",", identifier)* ;
 ```
 
@@ -895,6 +907,31 @@ This grammar is deliberately incomplete in areas that require exact Gate 2 or Ga
 - Numeric literals cannot contain separators or suffixes unless the lexer specification explicitly adds them. Overflowing integer literals are compile-time errors.
 - The grammar does not admit lambdas, function references, dynamic dispatch, overloaded functions/operators, macros, reflection, arbitrary compile-time evaluation, tuple syntax, type aliases, implicit constructors, or user-defined destructors.
 - All declaration and expression grammar must have bounded nesting and token/source-size limits. The limits must be explicit profile constants and tested at boundary values; the compiler must reject excessive input with a diagnostic rather than stack overflow.
+
+### 25.5 Operator precedence and lexical details
+
+The H0 precedence table is fixed from highest to lowest. Operators at a level are left-associative except comparisons/equality, which are non-associative and cannot be chained without parentheses.
+
+| Precedence | Operators / forms | Associativity |
+|---:|---|---|
+| 90 | call, field access, indexing, postfix `?` | left-to-right postfix |
+| 80 | unary `-`, `!` | right-to-left |
+| 70 | `*`, `/`, `%` | left |
+| 60 | `+`, `-` | left |
+| 50 | `<`, `<=`, `>`, `>=` | non-associative |
+| 40 | `==`, `!=` | non-associative |
+| 30 | `&&` | left, short-circuit |
+| 20 | `||` | left, short-circuit |
+
+Assignment is a statement, not an expression. Range `..` is permitted only in the H0 range-loop header and is not a general arithmetic operator. Parentheses explicitly override precedence. The lexer/parser must reject chained comparisons such as `a < b < c` unless parenthesized into separately typed Boolean expressions.
+
+- Text literals use double quotes and decode a documented escape set; the decoded sequence must be valid UTF-8.
+- Byte literals use a distinct `b"…"` form. Byte escapes represent exact byte values; unescaped source characters are UTF-8 encoded. The lexer must reject malformed escapes.
+- H0 escape forms are `\\\\`, `\"`, `\\n`, `\\r`, `\\t`, and `\\xHH` for byte literals. Text literals additionally support Unicode scalar escapes only if the exact scalar syntax and invalid-scalar rejection are specified by the lexer. Until that syntax is frozen, byte escapes in text literals are rejected.
+- Integer literals are decimal in H0; hexadecimal/binary/octal prefixes and numeric separators are deferred unless explicitly added to the lexical contract.
+- Float64 literals use decimal significand and optional exponent notation. The lexer/parser must distinguish integer literals from Float64 literals without target-dependent parsing.
+- The identifier recommendation is ASCII letters/underscore followed by ASCII letters/digits/underscore, case-sensitive. Non-ASCII identifiers are deferred to avoid normalization and confusable-character ambiguity in H0.
+- The source profile identifier token is a dedicated token allowing the hyphen in `RCHP-1`; it is not a general identifier.
 
 ### 25.5 Grammar validation still required
 
