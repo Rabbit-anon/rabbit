@@ -1,13 +1,13 @@
 # RABBITC Bootstrap Decision Record
 
-**Status:** Partially approved by project owner; D1–D7 approved, D8–D9 pending or unresolved. No implementation authorized.  
+**Status:** Partially approved by project owner; D1–D8 approved, D9 pending or unresolved. No implementation authorized.  
 **Record:** RBDR-0001  
 **Date:** 2026-12-31  
 **Depends on:** RABBITC Architecture and Language Requirements.
 
 ## 1. Decision summary
 
-The project owner formally approved **D1 — native-first compilation**, **D2 — first native target**, **D3 — assembly-first backend**, **D4 — ELF64 artifact format**, **D5 — System V AMD64 ABI**, **D6 — temporary Rust seed compiler**, and **D7 — RABBIT-owned runtime boundary** on 2026-12-31. RABBITC will prioritize native executable generation and will not require a permanent RABBIT-specific bytecode VM as part of its compiler/runtime architecture. Temporary target-independent compiler IR remains permitted. An optional VM may be developed later only if it provides independent value; it must not become a required execution dependency. These approvals cover D1–D7 only. Exact assembler/linker toolchain and reproducibility proposals below remain subject to their own decisions.
+The project owner formally approved **D1 — native-first compilation**, **D2 — first native target**, **D3 — assembly-first backend**, **D4 — ELF64 artifact format**, **D5 — System V AMD64 ABI**, **D6 — temporary Rust seed compiler**, and **D7 — RABBIT-owned runtime boundary** on 2026-12-31. RABBITC will prioritize native executable generation and will not require a permanent RABBIT-specific bytecode VM as part of its compiler/runtime architecture. Temporary target-independent compiler IR remains permitted. An optional VM may be developed later only if it provides independent value; it must not become a required execution dependency. These approvals cover D1–D8 only. Exact assembler/linker toolchain and other technical subdecisions below remain subject to their own decisions.
 
 Approved first target; remaining artifact-chain details are proposals:
 
@@ -168,6 +168,8 @@ The assembly-to-object-to-executable pipeline limits the initial object-writer b
 
 ## 9. Reproducibility, provenance and trust
 
+**D8 — Manifested reproducible bootstrap and provenance: APPROVED on 2026-12-31.** All B0–B5 stages must be explicitly manifested. Bootstrap builds must use pinned toolchains and declared dependencies, support clean offline execution from the declared inputs, record source and tool provenance, and hash produced artifacts. Reproducibility checks must compare outputs under a documented policy and identify or normalize nondeterministic metadata. Reproducibility and provenance improve auditability but do not, by themselves, prove the initial seed compiler trustworthy or establish formal correctness.
+
 Each bootstrap build must record:
 
 - Repository, source commit, dirty-tree status and source hashes.
@@ -242,7 +244,7 @@ Approve, reject or amend each item separately:
 | D5 | System V AMD64 ABI as the initial Linux x86-64 calling convention | **Approved by project owner 2026-12-31** |
 | D6 | Disposable Rust seed solely for bootstrapping RABBITC, limited to the approved compiler-host profile, with no undocumented compiler-only features and an explicit retirement plan | **Approved by project owner 2026-12-31** |
 | D7 | RABBIT-owned, separately versioned runtime with a narrow documented Linux/platform boundary; small assembly shims only where unavoidable | **Approved by project owner 2026-12-31; libc versus direct syscalls remains open** |
-| D8 | Manifested, clean, offline and reproducible B0–B5 stages | Recommended; pending approval |
+| D8 | Manifested B0–B5 stages; pinned toolchains and dependencies; clean offline builds; artifact hashes; source provenance; reproducibility checks | **Approved by project owner 2026-12-31** |
 | D9 | No implementation until prerequisite gates are approved | Required sequencing recommendation |
 
 The target triple does not settle minimum kernel/glibc versions, assembly dialect, linker implementation, static/dynamic linking or libc/syscall policy. These require evidence, not assumptions.
@@ -259,7 +261,7 @@ This record supplements:
 Genesis 1 remains accepted by the project owner. The multi-platform policy remains approved. Genesis 2 remains outside this record. No merge, release or deployment is authorized.
 
 Current status:
-- Bootstrap route: partially approved (D1–D7); D8–D9 and listed technical subdecisions remain pending.
+- Bootstrap route: partially approved (D1–D8); D9 and listed technical subdecisions remain pending.
 - Native backend and Rust seed expansion: not implemented.
 - RABBIT-owned native runtime: not implemented.
 - RABBITC source, self-rebuild and Rust retirement: not achieved.
