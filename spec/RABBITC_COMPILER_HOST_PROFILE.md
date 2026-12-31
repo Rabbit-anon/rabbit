@@ -436,12 +436,12 @@ The following recommendations are approved under the limited standing authorizat
 - Guarded arms do not contribute to proving exhaustiveness because their predicates may fail.
 - Duplicate or statically unreachable arms produce compile-time diagnostics.
 - Matching has no implicit fallthrough; exactly one matching arm is selected.
-- NaN behavior in floating-point patterns/comparisons must follow the approved IEEE 754 contract and be covered by tests.
+- Float64 literal patterns are excluded from H0. Float64 comparisons in guards follow the approved IEEE 754 contract and must be covered by tests.
 
 ### 15.4 String and Bytes operations
 
 - `String` stores valid UTF-8. Its equality is exact Unicode-scalar UTF-8 content equality; no implicit Unicode normalization is performed.
-- H0 exposes clearly distinguished byte length and Unicode-scalar iteration/count operations; an ambiguous generic `len` or index operation must not conflate bytes, scalars, or grapheme clusters.
+- H0 exposes clearly distinguished byte length and Unicode-scalar iteration/count operations; an ambiguous generic `len` or index operation must not conflate bytes, scalars, or grapheme clusters. Whether text slices and byte views copy or borrow is governed by Gate 2.
 - Byte-oriented source processing uses explicit `Bytes` access. Arbitrary byte indexing/slicing is bounds-checked.
 - Text slicing must preserve UTF-8 validity; a slice boundary inside a UTF-8 encoding is rejected through a defined error result rather than producing an invalid `String`.
 - `Bytes` to `String` conversion validates UTF-8 and returns a recoverable result on invalid input. `String` to `Bytes` conversion is explicit.
@@ -613,7 +613,7 @@ The following names and signatures are proposed as the minimal public H0 API. Th
 - `Option<T>`, `Result<T,E>`, and `Seq<T>` are standard generic types.
 - `Seq<T>` provides `new`, `len`, `is_empty`, checked `get`, checked `set`, `push`, and iteration in ascending index order.
 - Indexes and lengths use `Int` in H0; negative indexes are invalid. A future dedicated index type requires a separate language decision.
-- `get(i)` returns `Option<T>`; `set(i,value)` returns `Result<Unit, BoundsError>`; `push(value)` returns `Result<Unit, CapacityError>` because capacity growth can fail.
+- `get(i)` returns an optional read-only access to the element; the concrete reference/view type and lifetime are Gate 2 dependencies and must not be specified as a by-value copy unless H0 defines a corresponding copy constraint. `set(i,value)` returns `Result<Unit, BoundsError>`; `push(value)` and sequence construction return `Result` values that distinguish capacity/allocation failure.
 - Sequence iteration observes elements in increasing index order. Mutation during active iteration is prohibited unless Gate 2 defines a safe, deterministic rule.
 - No map or set is part of H0.
 
@@ -709,3 +709,77 @@ The following items are now specified at the policy/contract level in this propo
 **Gate 1 remains not approved as a whole.** This proposal is now detailed enough for focused technical review, but the following cross-gate specifications must be completed and reconciled before final Gate 1 acceptance: memory/resource and ownership rules (Gate 2), module/package identity and resolution (Gate 3), filesystem capability/path rules (Gate 4), target data layout and ABI mapping (Gate 5), runtime error/startup/I/O behavior (Gate 6), seed scope/provenance (Gate 7/8), and native conformance acceptance (Gate 9). A cross-reference is not a substitute for those gates.
 
 No RABBITC implementation, seed expansion, runtime/standard-library implementation, Genesis 2 work, merge, release, or deployment is authorized.
+
+
+## 23. Final Gate 1 specification review notes
+
+A consistency pass over the H0 proposal identifies the following precise constraints. These are approved under the limited Gate 1 standing authorization; cross-gate implementation details remain gated.
+
+### 23.1 Canonical integer names and wrapping API
+
+- The source type remains named `Int`, representing signed 64-bit two's-complement values.
+- The standard library exposes constants `Int64.MIN` and `Int64.MAX` as canonical boundary names for the `Int` range. These are constants, not a second integer type.
+- Ordinary `+`, `-`, `*`, unary `-`, `/`, and `%` on `Int` are checked as specified above.
+- Wrapping operations are explicit named functions, not overloaded operators: `Int.wrapping_add(a,b)`, `Int.wrapping_sub(a,b)`, `Int.wrapping_mul(a,b)`, and `Int.wrapping_neg(a)`. Each returns an `Int` using modulo-(2^{64}) two's-complement interpretation.
+- No wrapping division or remainder is provided in H0. Division/remainder by zero remain defined runtime errors, and `Int64.MIN / -1` remains checked overflow.
+- The exact namespace/qualification grammar is provisional, but the operation names and semantics above are the H0 API recommendation.
+
+### 23.2 Assignment order
+
+- For a simple local assignment, the right-hand expression is evaluated once, then the binding is updated.
+- For a field or indexed-place assignment, the destination base and each index expression are evaluated once from left to right, then the right-hand expression is evaluated once, then the store occurs.
+- If evaluation of the destination or right-hand expression fails, no store occurs.
+- The compiler must not reorder these evaluations. Any reference/alias safety rule for the destination is Gate 2.
+
+### 23.3 Sequence API and Gate 2 ownership boundary
+
+- `Seq<T>` is the sole required growable collection in H0. H0 does not require maps, sets, hash tables, or implicit iterators.
+- Construction and capacity growth are fallible and return a typed `Result`; allocation failure is never reported as an empty sequence or silent truncation.
+- `get` is bounds-checked and returns an optional read-only access. The concrete reference/view type, borrow lifetime, and whether any API copies or moves an element cannot be frozen until Gate 2 specifies ownership and aliasing.
+- `set` is bounds-checked and cannot mutate through an immutable access path. `push` preserves sequence order and either appends exactly one element or returns a failure without partially changing the observable sequence.
+- Indexes are non-negative `Int` values. Negative indexes are bounds errors; no Python-style negative indexing or implicit clamping exists.
+- Mutation during iteration is rejected in H0 unless Gate 2 later specifies a safe, deterministic rule.
+
+### 23.4 Trait and generic compilation boundary
+
+- H0 type checking resolves all generic constraints and trait implementations statically before lowering.
+- Trait implementation coherence is checked over the complete project module graph; no plugin, registry, runtime loading, or dependency discovery participates.
+- H0 excludes specialization, default methods, blanket implementations, overlapping implementations, dynamic dispatch, and implicit trait derivation.
+- Generic type/function declarations must be finite and non-recursive in their constraint expansion. Cyclic or recursively expanding constraints are compile-time errors.
+- The implementation strategy (monomorphization, dictionary passing, or another deterministic lowering) is not a Gate 1 language guarantee; it belongs to Gate 5/implementation design and must preserve the same observable semantics.
+- Public API compatibility does not promise a stable generic ABI in H0. Native ABI details belong to Gate 5.
+
+### 23.5 Constructor and initialization boundary
+
+- H0 guarantees that no observable record or tagged-union value contains an uninitialized required field.
+- H0 does not guarantee compile-time proof of arbitrary user-defined predicates. Constructors may return `Result<T,E>` when invariant validation can fail.
+- Constructor bodies follow ordinary function evaluation, visibility, and error rules; no special implicit constructor execution occurs.
+- A type without a public constructor cannot be externally instantiated by bypassing its visibility or required-field checks.
+
+### 23.6 Remaining Gate 2/3/4/5/6/9 blockers
+
+These are not unresolved Gate 1 owner preferences. They are explicit technical dependencies that must be resolved by their own gates before Gate 1 can be frozen for implementation:
+
+- **Gate 2:** value/reference model for sequence and text access; copy/move/borrow rules; aliasing; parameter and field mutation; cleanup on `return`, `?`, runtime failure and panic; allocation and stack exhaustion.
+- **Gate 3:** exact module syntax, project/package identity, source-file-to-module identity, import grammar, cycle policy integration, visibility/re-export rules, deterministic graph ordering, and how orphan/coherence checks span modules.
+- **Gate 4:** project-root capabilities, manifest path containment, symlink/reparse behavior, source reads, output writes, atomic replacement, and external tool invocation.
+- **Gate 5:** primitive and aggregate data layout, Float64 representation, generic lowering, calling convention, target ABI, startup and assembly constraints.
+- **Gate 6:** runtime startup, stdout/stderr behavior, typed runtime failure translation, allocation/OOM interface, panic termination, and OS-service boundary.
+- **Gate 9:** executable conformance corpus and acceptance thresholds, including negative tests, edge cases, cross-profile regression, and native end-to-end tests.
+
+No Gate 1 rule may be treated as implemented merely because its syntax or behavior is specified here. Each cross-gate contract must be reviewed and approved through its own gate.
+
+## 24. Gate 1 proposal readiness assessment
+
+**Assessment: ready for independent technical review as a proposal; not ready for implementation and not approved as a complete technical gate.**
+
+The document now records:
+- The H0/H1/H2 capability boundary and all owner-approved priority decisions.
+- Core H0 type, function, numeric, mutability, visibility, aggregate, generic/trait, matching, error, text/bytes, and collection semantics.
+- Provisional syntax/selection and local-project workflow.
+- Standard-library surface, diagnostics, and conformance requirements.
+- Explicit ownership of all remaining cross-gate contracts.
+
+Before the project owner can approve Gate 1 as a whole, independent reviewers must assess implementability, internal consistency, compatibility with Genesis 0/1, and the completeness of the cross-gate interfaces. Any review finding that changes a language guarantee must be returned for an explicit decision or handled under the limited Gate 1 standing authorization if it is a remaining Gate 1 recommendation.
+
+**Non-authorization remains unchanged:** no RABBITC implementation, seed expansion, runtime/standard-library implementation, Genesis 2 work, merge, release, or deployment is authorized.
