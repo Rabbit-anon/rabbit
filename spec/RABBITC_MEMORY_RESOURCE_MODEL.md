@@ -534,6 +534,71 @@ At return, break, continue and propagation, the checker follows the explicit CFG
 
 A block proven unreachable by the language's specified compile-time control-flow rules does not contribute to liveness joins. The compiler MAY still parse and type-check unreachable source according to Gate 1 rules. It MUST NOT use a runtime condition as proof of unreachability.
 
+### 11.10 Normative transfer procedure
+
+The following procedure fixes the event ordering and the reference-to-loan mapping used by Sections 11.3–11.7.
+
+Each reference variable has a finite provenance set. A direct borrow defines one fresh loan identity. Copying a shared reference copies its provenance set. Moving a mutable reference transfers its provenance set and makes the source reference unavailable. A reborrow defines a fresh child loan whose parent is the source reference's active loan. A permitted returned reference receives the provenance of the single input lifetime named by the function signature.
+
+For every basic block b, the checker computes reference liveness as follows:
+
+    for every block b:
+        LIVE_IN[b]  = {}
+        LIVE_OUT[b] = {}
+
+    repeat:
+        changed = false
+
+        for b in reverse_postorder(CFG):
+            out = union(LIVE_IN[s] for each reachable successor s of b)
+            live = copy(out)
+
+            for event e in reverse(events[b]):
+                if e defines reference r:
+                    remove r from live
+                if e uses reference r:
+                    add r to live
+
+            if out != LIVE_OUT[b] or live != LIVE_IN[b]:
+                LIVE_OUT[b] = out
+                LIVE_IN[b] = live
+                changed = true
+    until not changed
+
+The finite reference-variable set and monotone union at successors guarantee termination.
+
+For each event position p, LIVE_AT[p] is the set of references live immediately before or after p, plus references explicitly used by p. The active loan set is:
+
+    ACTIVE_LOANS[p] =
+        union(PROVENANCE[r] for each r in LIVE_AT[p])
+        union all ancestors of those loans
+
+A parent loan included only because a child is active is marked SUSPENDED for conflicting access through the parent. It remains part of the active ancestry and cannot be discarded while the child is live.
+
+At a reference-definition event, the right-hand-side expression is evaluated first. The old destination reference remains live during that evaluation. The assignment then ends the old destination association and installs the new provenance. A move of a mutable reference transfers provenance; it does not duplicate it.
+
+At a borrow event:
+1. Evaluate the borrowed place once.
+2. Compute its canonical place and projection path.
+3. Check the new borrow against all loans active immediately before the event.
+4. Create a fresh loan identity with its parent, if any.
+5. Associate the result reference with that loan.
+6. Keep the loan active after the event only if the result reference is live after the event or a permitted child/result retains it.
+
+At every access event, determine the access origin:
+- Direct owner access.
+- Access through a shared reference.
+- Access through a mutable reference.
+- Access through a child reborrow.
+
+An access through a reference is authorized only by the provenance of that reference. For every other active loan, apply the overlap and conflict rules in Sections 7–9. An access through a suspended parent is rejected if it conflicts with a live child.
+
+At a call event, all actual reference arguments are live for the call. Validate pairwise overlap using parameter access modes before entering the callee. A returned reference may inherit provenance from exactly one declared input lifetime. The caller associates that provenance with the result reference before continuing liveness analysis.
+
+At a return, break, continue or propagation event, use the CFG edge to determine which reference variables remain live. Loans not carried by a live reference or child are ended on that edge. A returned reference is the only permitted way for a loan to cross a function boundary, and it must satisfy Section 10.
+
+The checker MUST use this transfer procedure, or a formally equivalent procedure with identical results on all normative fixtures. It MUST NOT replace the may-live union at branch joins with an intersection.
+
 ### 11.9 Algorithmic acceptance criteria
 
 Two conforming compilers given the same source, profile and semantic inputs MUST agree on accept/reject results for the normative fixtures.
@@ -909,6 +974,27 @@ Expected: REJECT.
     }
 
 The later use after the conditional keeps the shared loan live across the join. The mutable borrow conflicts.
+
+### Additional fixture B2 — conditional-only last use
+
+Expected: ACCEPT.
+
+    profile RCHP-1;
+
+    sprout main() -> Unit {
+        var value: Int = 10;
+        let shared = &value;
+
+        if condition() {
+            show(*shared);
+        }
+
+        let exclusive = &mut value;
+        *exclusive = 20;
+        show(value);
+    }
+
+The reference may be used in the conditional branch, but it has no use after the join. Its loan ends after its last possible use in the branch. The mutable borrow after the join is therefore accepted. The condition is not a compile-time constant.
 
 ### 20.4 Fixture C — two shared loans
 
