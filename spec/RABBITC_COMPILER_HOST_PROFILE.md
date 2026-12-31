@@ -489,3 +489,223 @@ The following detailed H0 rules are approved under the standing authorization an
 
 - `Int64.MIN % -1` evaluates to zero. The remainder is mathematically representable even though the corresponding quotient `Int64.MIN / -1` overflows.
 - The conformance suite must test this separately from the division overflow case.
+
+
+## 18. Normative H0 type-system and declaration rules
+
+This section converts the approved H0 capability decisions into a conservative proposed semantic contract. Where it names provisional syntax, the syntax remains subject to grammar validation and Gate 3 integration; it is not permission to implement.
+
+### 18.1 Type identity and compatibility
+
+- H0 uses nominal identity for user-declared records, tagged unions, and traits. Two declarations with identical fields are still distinct types unless one is an explicit type alias under a separately specified alias rule.
+- Primitive types are `Int` (signed 64-bit), `Bool`, and `Float64`; `String` and `Bytes` are distinct standard types.
+- `Option<T>`, `Result<T,E>`, and the growable sequence type are ordinary generic types supplied by the H0 standard library, not compiler-only privileged types.
+- No implicit subtyping, structural record conversion, numeric conversion, text/bytes conversion, or truthiness conversion exists.
+- Assignment and argument passing require identical types, except where an explicitly specified generic substitution or named conversion applies.
+- Type aliases, if admitted, introduce an alternate name only; they do not create a new nominal type. Newtypes require a distinct record or tagged-union declaration.
+- H0 has no null type, bottom type exposed to users, union coercion, or implicit optional injection.
+
+### 18.2 Type inference and literal typing
+
+- A local `let` or `var` binding may infer its type from an initializer only when that initializer has one fully determined type.
+- A binding without an initializer requires an explicit type annotation and must be definitely initialized before every read.
+- Function parameter and return types are explicit in H0. A function returning no value has the unit result; unit syntax and spelling must be standardized in the grammar.
+- Generic type arguments may be inferred from explicit argument and expected-result types only when exactly one substitution satisfies all declared constraints. Otherwise the call is ambiguous and requires explicit type arguments.
+- H0 does not perform implicit generalization of local bindings into polymorphic values. Genericity is declared on function/type declarations.
+- Integer literals have type `Int` and must fit the signed 64-bit range; out-of-range literals are compile-time errors. There is no silent wrap or implicit promotion.
+- Floating literals with a fractional or exponent form have type `Float64`; conversion to `Int` is explicit.
+- Boolean literals have type `Bool`. String and byte literals, once their exact lexical forms are frozen, have types `String` and `Bytes` respectively; there is no implicit conversion between them.
+- Inference is local and syntax-directed; it must not depend on optimization, target architecture, declaration order, or runtime values.
+
+### 18.3 Functions and calls
+
+- H0 functions are named declarations with explicit parameter types and an explicit return type or explicit unit result.
+- Function declarations are not first-class values in H0. There are no function pointers, indirect calls, lambdas, or closures.
+- A module cannot declare two functions with the same name. There is no overloading by parameter list, return type, generic constraints, or visibility.
+- Every call resolves statically to exactly one visible function declaration. Dynamic dispatch is not part of H0.
+- Arguments are evaluated left-to-right, exactly once. The callee begins only after all argument expressions have completed successfully.
+- A return expression must match the declared return type. A non-unit function must return on every reachable normal control-flow path; failure to do so is a compile-time error.
+- A unit-returning function may use a bare return or reach the end of its body. Returning a value from a unit function is an error.
+- Direct recursion is permitted. Stack exhaustion is a defined resource failure owned by Gate 2/6; it must not produce memory unsafety or silent success. Tail-call elimination is an optimization only and cannot change observable behavior.
+- Function parameter bindings are immutable by default. A parameter may be explicitly declared mutable using the same `var` mutability marker as local bindings; this changes only rebinding of that local parameter, not caller storage. Aliasing and mutation through references remain Gate 2.
+- Calls with a failed argument expression do not enter the callee. Error propagation follows Section 18.8.
+
+### 18.4 Records, tagged unions, fields and constructors
+
+- Record and tagged-union declarations are nominal and module-scoped.
+- Record construction supplies each required field exactly once by name. Field order is irrelevant. Missing, duplicate, or unknown fields are compile-time errors.
+- Record fields are immutable by default. A field may be declared mutable explicitly using `var`; assignment to it requires a mutable access path under Gate 2's aliasing rules.
+- Tagged-union variants are named and may carry zero or more named payload fields. H0 does not support positional tuple payloads or positional record construction.
+- Variant construction names the variant and every required payload field. Duplicate, missing, and unknown payload fields are compile-time errors.
+- A named constructor is an ordinary statically resolved function associated with a type by a declared naming convention or namespace rule. It has no hidden allocation, I/O, or side effects beyond its body.
+- Every record value must have all fields initialized before it becomes observable. Partially initialized values cannot escape a constructor.
+- The language does not claim to prove arbitrary semantic invariants. Statically checkable structural constraints are compile-time errors; dynamic invariants must be checked by constructor code and reported through `Result` or another explicit return type.
+- User-defined destructors and implicit finalizers are absent from H0. Resource acquisition/release constructs may be added only after Gate 2 specifies deterministic cleanup on normal return, early return, error propagation, and panic.
+
+### 18.5 Mutability and assignment
+
+- `let` bindings cannot be rebound after initialization; `var` bindings can be rebound.
+- Parameters and record fields are immutable by default; an explicit `var` marker is required to permit rebinding or field assignment.
+- Mutability is not transitive: a mutable binding to an immutable record does not make its fields mutable, and an immutable binding does not by itself determine whether referenced storage may be mutated. The precise distinction between binding mutability and reachable-object mutation is governed by Gate 2.
+- Assignment evaluates the destination place and right-hand expression exactly once in the specified order; the normative evaluator order must be consistent across local and field assignment.
+- Assignment type must exactly match the destination type; no implicit conversion occurs.
+- A variable must be definitely initialized before read. Control-flow joins require initialization on every reachable incoming path.
+- Shadowing remains prohibited in the same scope in accordance with the existing RABBIT language rule. A nested-scope declaration with an existing outer name is also rejected unless a future language decision explicitly changes that rule; diagnostics must identify both declarations.
+- These rules do not define pointer/reference/borrow syntax, aliasing, interior mutability, or lifetime inference.
+
+### 18.6 Traits, constraints and coherence
+
+- Traits declare a finite set of required named functions with explicit parameter and return types. H0 traits have no fields, associated types, default method bodies, dynamic dispatch, or runtime reflection.
+- Implementations explicitly bind one type to one trait and provide every required method exactly once. Missing, duplicate, or signature-incompatible methods are compile-time errors.
+- Trait implementation lookup is compile-time only. A generic constraint is satisfied only by an explicit implementation visible in the complete compilation unit.
+- The orphan rule: an implementation may be declared only in the defining package of the trait or in the defining package of the implementing type. Gate 3 must define package identity before this rule can be enforced across modules.
+- For a given trait and concrete type, at most one implementation may exist in the program's complete module graph. Two generic implementation heads that could unify for any permitted type substitution are overlapping and rejected, even if their constraints appear mutually exclusive.
+- H0 does not support blanket implementations over unconstrained type parameters. A generic implementation is permitted only when its implementing type has a declared nominal outer constructor and the implementation head is non-overlapping under unification.
+- Constraints are explicit and conjunctive. There is no implicit constraint inference from method use and no automatic trait implementation.
+- Method selection is static and unambiguous. Trait methods are called through a statically known trait constraint or a statically known concrete implementation; no runtime vtables or dynamic dispatch are implied.
+- Trait method names do not inject arbitrary methods into scope. A call must resolve through an explicit trait qualification/import or an unambiguous statically known constraint; the exact qualification grammar is frozen with the module grammar.
+- Coherence is checked over the entire reachable program module graph before code generation; separate compilation must not permit a later module to invalidate an already accepted implementation set.
+- These conservative restrictions are H0 profile rules, not assumptions inherited from Rust.
+
+### 18.7 Exhaustive pattern matching
+
+- H0 matching is an expression or statement over a value with a statically known scrutinee type. Every arm has the same result type when the match is an expression.
+- Finite domains requiring exhaustive coverage are `Bool`, every declared tagged union, `Option<T>`, and `Result<T,E>`.
+- Variant patterns name the exact variant and bind payload fields by name. Field omissions are permitted only with an explicit wildcard for ignored payload fields.
+- A wildcard arm covers all remaining values and may appear at most once, as the final unguarded arm.
+- Guard expressions must have type `Bool`. Guarded arms do not contribute to exhaustiveness because a guard may evaluate false.
+- Duplicate variants, duplicate wildcard arms, and arms proven unreachable by prior unguarded coverage are compile-time errors.
+- Integer, Float64, String and Bytes domains are open for exhaustiveness purposes and require a final wildcard arm. No range analysis is used to claim total coverage in H0.
+- NaN does not match an equality-based literal pattern. If a Float64 pattern form is retained, its matching semantics must explicitly distinguish NaN and signed zero; otherwise Float64 literal patterns are excluded from H0 and callers use guards/comparisons.
+- Exactly one arm executes. There is no fallthrough. Arm evaluation order is source order.
+- A match with a non-exhaustive finite-domain pattern is a compile-time error, not a runtime trap.
+
+### 18.8 Option, Result and error propagation
+
+- `Option<T>` has exactly two variants: `Some(T)` and `None`.
+- `Result<T,E>` has exactly two variants: `Ok(T)` and `Err(E)`.
+- These are ordinary tagged unions with standard names and no privileged control-flow behavior.
+- H0 adopts postfix `?` as the provisional propagation operator. On `Result<T,E>`, it yields the `T` from `Ok(T)`; on `Err(E)`, it returns that error from the enclosing function, whose return type must be `Result<U,E>` with a compatible error type. On `Option<T>`, it yields the `T` from `Some(T)`; on `None`, it returns `None` from an enclosing function returning `Option<U>`.
+- The propagation operator is not a panic, exception, or implicit conversion. It is syntactic control flow with a statically checked enclosing return type.
+- Error-type conversion is not implicit. If the enclosing error type differs, the program must explicitly map/construct the enclosing error before returning.
+- The operand of `?` is evaluated exactly once. Its error/absence branch returns immediately from the current function; cleanup behavior is governed by Gate 2.
+- A function may return `Result` or `Option` without using `?`; explicit pattern matching remains available.
+- Unrecoverable panic/fatal termination is distinct from `Err`. The runtime contract must identify which failures are catchable (none in H0 absent an explicit future construct) and which terminate the current process with a structured failure status.
+- Allocation failure, stack exhaustion, and runtime I/O failures must have defined behavior and must not be silently converted to `None` or `Err` unless the relevant API explicitly returns that type.
+
+### 18.9 Core expression evaluation
+
+- Expression operands are evaluated left-to-right, exactly once, unless a specified short-circuit operator says otherwise.
+- Boolean `&&` and `||` short-circuit: the right operand is evaluated only when required by the left operand.
+- Arithmetic operands are evaluated before the operation's checked/IEEE behavior is applied.
+- Comparison operators return `Bool`. Equality is defined only for types that explicitly support it; H0 standard primitive equality is defined for Int, Bool, Float64, String and Bytes. User-defined equality is not customizable in H0.
+- Float64 equality follows IEEE 754: NaN is unequal to all values, and positive and negative zero compare equal.
+- String and Bytes equality compares exact contents. String equality performs no normalization or locale processing.
+- Assignment is not an expression in H0 and cannot be nested inside another expression.
+- No implicit operator overload, user-defined conversion, or evaluation-order variation is permitted.
+
+## 19. H0 standard-library surface contract
+
+The following names and signatures are proposed as the minimal public H0 API. They are language-library contracts, not claims that implementations exist. The final grammar may adjust namespace punctuation, but not the types, failure behavior, or explicitness requirements without a reviewed specification change.
+
+### 19.1 Core and collections
+
+- `Option<T>`, `Result<T,E>`, and `Seq<T>` are standard generic types.
+- `Seq<T>` provides `new`, `len`, `is_empty`, checked `get`, checked `set`, `push`, and iteration in ascending index order.
+- Indexes and lengths use `Int` in H0; negative indexes are invalid. A future dedicated index type requires a separate language decision.
+- `get(i)` returns `Option<T>`; `set(i,value)` returns `Result<Unit, BoundsError>`; `push(value)` returns `Result<Unit, CapacityError>` because capacity growth can fail.
+- Sequence iteration observes elements in increasing index order. Mutation during active iteration is prohibited unless Gate 2 defines a safe, deterministic rule.
+- No map or set is part of H0.
+
+### 19.2 Text and bytes
+
+- `String` operations include byte length, Unicode scalar count/iteration, exact equality, UTF-8-valid slicing, and explicit conversion to `Bytes`.
+- `Bytes` operations include byte length, checked byte read/write, checked slicing, append, and UTF-8 validation/conversion to `String`.
+- Byte access returns a value or a bounds error; it never reads outside the sequence.
+- UTF-8 conversion failure returns a structured recoverable error containing the invalid byte offset where safely available.
+- The standard library does not promise grapheme segmentation, locale-aware collation, normalization, case folding, or terminal-width measurement in H0.
+
+### 19.3 Diagnostics and I/O
+
+- Diagnostics are structured values containing phase, stable code, severity, primary source span, message, and zero or more related spans/notes. Human-readable wording may improve; phase/code and span meaning are the compatibility contract.
+- Standard output and standard error are separate explicit APIs. Output ordering is the order of successful writes in the single-threaded execution model.
+- Source and artifact file operations require explicit capability values; there is no ambient current-directory authority and no implicit shell execution.
+- File APIs use bounded reads/writes and return `Result` values. Exact capability constructors, path containment, symlink policy, atomic replacement, and process invocation are Gate 4 contracts; OS-specific runtime implementation is Gate 6.
+- H0 excludes process spawning and environment mutation. Process arguments and exit-status APIs remain H1 and require Gate 4/6 review.
+- Any operation whose failure is expected must return a typed `Result`; it must not panic for ordinary I/O, UTF-8, bounds, or capacity failures.
+
+### 19.4 Unit and standard error types
+
+- H0 defines a single unit value/type for functions with no meaningful result. Its spelling is provisional and must be standardized before the profile is frozen.
+- Standard errors must be typed and distinguish at least bounds failure, capacity/allocation failure, invalid UTF-8, conversion failure, and I/O failure.
+- Error values must be inspectable by exhaustive pattern matching. Human-readable messages are not a stable machine interface; stable error variant identity and fields are.
+
+## 20. H0 local project and deterministic module workflow
+
+The absence of a package manager does not remove the need for a deterministic local project boundary. The following is the H0 proposal; Gate 3 owns module identity/resolution, and Gate 4 owns filesystem containment.
+
+- A project has one explicit root directory and one project manifest named `rabbit.project`.
+- The manifest is UTF-8 text with a deliberately small, versioned, non-executable format. It declares the project profile, one entry source, and an ordered list of local source roots. It cannot declare remote dependencies, scripts, plugins, environment interpolation, or arbitrary commands.
+- All manifest paths are relative to the project root, normalized before use, and must remain within authorized roots after symlink/reparse evaluation. Gate 4 defines the exact enforcement.
+- No glob expansion, directory-order dependence, implicit source discovery, or ambient current-working-directory imports are permitted.
+- Every imported module must resolve to exactly one source file within the declared roots. Missing or multiply resolved modules are deterministic diagnostics.
+- The import graph is built before declaration/type analysis. Cycles are rejected in H0 with a diagnostic that identifies the cycle path; mutually recursive declarations across modules are deferred until a later reviewed rule.
+- Source roots and manifest entries are processed in manifest order; within a module, declaration order does not affect name resolution.
+- The compiler records the normalized manifest and source-file set in its build provenance. A source file outside the project roots is rejected even if reachable through a symlink.
+- The manifest does not pin external dependencies because H0 has no package resolution, registry, lockfile, or package integrity workflow.
+- The exact grammar and fields of `rabbit.project` must be versioned and validated by Gate 3/4 before implementation.
+
+## 21. Diagnostics, profile selection and conformance contracts
+
+### 21.1 Diagnostic identity
+
+- Every diagnostic has a stable phase identifier and stable code identifier. Human-readable messages may change without changing the code's meaning.
+- Required phases are: command-line/configuration, project/module discovery, lexical analysis, parsing, name resolution, type/trait checking, control-flow/definite initialization, lowering/IR validation, code generation, toolchain invocation, and runtime.
+- A diagnostic includes a primary source span when one exists; command-line and project errors may instead identify the manifest field or argument index.
+- Source spans use byte offsets into the original UTF-8 source, with line/column derived deterministically. The column unit (byte or Unicode scalar) must be fixed in the source-map contract; the recommendation is one-based Unicode-scalar columns while retaining byte offsets for slicing.
+- Diagnostics are emitted in deterministic order: phase order first, then normalized source path, byte offset, and stable code. Where a diagnostic depends on graph order, Gate 3 defines the canonical module ordering.
+- The compiler must not emit duplicate diagnostics for the same primary failure merely because multiple later phases observe its invalid state.
+- No panic or process crash is an acceptable diagnostic for malformed user source.
+
+### 21.2 Profile selection
+
+- Source declaration `profile RCHP-1;` and CLI `--profile RCHP-1` select the same ordinary-user-accessible profile.
+- If both are present, they must match exactly. A mismatch is a command-line/configuration diagnostic and compilation does not proceed.
+- If neither is present, the existing Genesis 0 default remains unchanged. A Genesis 1 source declaration continues to select Genesis 1 under its existing rules.
+- Unknown profile identifiers are rejected before parsing profile-specific syntax; there is no fallback.
+- A source declaration must occur before all other tokens except permitted whitespace/comments. Duplicate declarations are errors.
+- The working identifier remains provisional; final identifier/versioning requires a separately reviewed compatibility policy.
+
+### 21.3 Conformance fixture format
+
+- The external conformance runner is the initial normative test harness. Each fixture declares an exact profile, source files, expected compile/run status, expected diagnostic phase/code sequence, and expected stdout/stderr/exit status as applicable.
+- Fixtures must be hermetic: no network, ambient environment dependence, host-path assumptions, or undeclared external tools.
+- Positive fixtures cover parse, type-check, execution, output and native artifact behavior. Negative fixtures cover malformed syntax, invalid types, ambiguous generics, incoherent traits, non-exhaustive matching, invalid conversions, bounds, overflow, invalid UTF-8, and module resolution.
+- Runtime fixtures distinguish a normal return, a recoverable `Err`, a defined runtime failure, and an unrecoverable process termination. They must assert exact exit/status categories without depending on unstable message wording.
+- Boundary fixtures cover Int64 min/max, wrapping boundaries, Float64 signed zero/NaN/infinity/subnormals, UTF-8 multi-byte boundaries, empty sequences, capacity exhaustion, recursion/resource limits, and maximum configured input sizes.
+- Cross-profile regression fixtures must prove Genesis 0 and accepted Genesis 1 behavior is unchanged.
+- Each fixture has a stable identifier and an expected-result file format version. The runner rejects unknown fixture versions rather than guessing.
+- The runner itself must not become a compiler dependency; it can initially be implemented in existing tooling, while the long-term path remains a RABBIT-owned test harness.
+
+## 22. Gate 1 completeness checklist and remaining cross-gate ownership
+
+The following items are now specified at the policy/contract level in this proposal. They still require technical review and conformance fixture implementation before Gate 1 can be approved.
+
+| Area | Proposed Gate 1 contract | Cross-gate dependency still required |
+|---|---|---|
+| Type system | Nominal types, syntax-directed inference, explicit function signatures, no implicit conversions | Gate 5 data layout |
+| Functions | Named direct calls, no overloads, left-to-right argument evaluation, definite return | Gate 2 stack/resource limits |
+| Generics/traits | Explicit constraints, conservative orphan/coherence rule, no overlap/blanket impls | Gate 3 package/module identity |
+| Pattern matching | Exhaustive finite-domain matching, guard/wildcard rules, no fallthrough | Gate 1 conformance |
+| Numeric | Checked Int, named wrapping ops, binary64 IEEE contract and explicit conversions | Gate 5 representation; Gate 6 runtime failure |
+| Text/bytes | Valid UTF-8 String, arbitrary Bytes, explicit conversions, no normalization | Gate 2 ownership/borrowing |
+| Mutability | let/var binding and field rules, definite initialization | Gate 2 aliasing/lifetimes |
+| Errors | Option/Result and explicit `?` propagation | Gate 2 cleanup; Gate 6 runtime translation |
+| Standard library | Seq, text, bytes, diagnostics and capability-based I/O surface | Gates 2, 4 and 6 |
+| Local project | Manifested source roots and deterministic imports | Gate 3 resolution; Gate 4 path safety |
+| Diagnostics | Stable phases/codes, deterministic order and spans | Gate 3 graph order |
+| Conformance | Versioned hermetic external fixtures | Gate 9 native conformance plan |
+
+**Gate 1 remains not approved as a whole.** This proposal is now detailed enough for focused technical review, but the following cross-gate specifications must be completed and reconciled before final Gate 1 acceptance: memory/resource and ownership rules (Gate 2), module/package identity and resolution (Gate 3), filesystem capability/path rules (Gate 4), target data layout and ABI mapping (Gate 5), runtime error/startup/I/O behavior (Gate 6), seed scope/provenance (Gate 7/8), and native conformance acceptance (Gate 9). A cross-reference is not a substitute for those gates.
+
+No RABBITC implementation, seed expansion, runtime/standard-library implementation, Genesis 2 work, merge, release, or deployment is authorized.
