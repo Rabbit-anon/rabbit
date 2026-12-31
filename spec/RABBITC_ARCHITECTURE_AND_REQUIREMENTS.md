@@ -9,7 +9,7 @@
 
 RABBITC is the proposed official compiler implementation for the RABBIT language. Its compiler implementation must ultimately be written in RABBIT itself. Rust is permitted only as temporary bootstrap infrastructure and must not become a permanent compiler, runtime, standard-library, package-manager, or end-user build dependency.
 
-This document is subordinate to the versioned normative RABBIT language specification and the [Independence Charter](INDEPENDENCE_CHARTER.md). It does not change Genesis 1 semantics, accept Genesis 1, authorize Genesis 2, or authorize implementation work.
+This document is subordinate to the versioned normative RABBIT language specification and the [Independence Charter](INDEPENDENCE_CHARTER.md). The project owner accepted Genesis 1 on 2026-12-31. This document does not change Genesis 1 semantics, authorize Genesis 2, or authorize compiler implementation beyond the separately approved architecture and sequencing decisions.
 
 ### 1.1 Binding project constraints
 
@@ -20,14 +20,14 @@ This document is subordinate to the versioned normative RABBIT language specific
 - The compiler must be CPU-first and support documented resource limits.
 - Compiler semantics must be defined by RABBIT specifications and conformance tests, never by host-language behavior.
 - The compiler must preserve deterministic language behavior, checked arithmetic, source locations, and existing Genesis 0/1 compatibility.
-- No compiler implementation begins until Genesis 1 has passed all existing acceptance gates and the project owner has explicitly accepted it.
+- Compiler implementation may be planned only after Genesis 1 acceptance and the required compiler-host/bootstrap specifications and decision records are complete. Genesis 1 was explicitly accepted by the project owner on 2026-12-31.
 - No merge, release, or deployment is authorized by this architecture document.
 
 ### 1.2 What “RABBIT-only compiler” means
 
 The term applies to the source implementation of permanent compiler logic: lexer, parser, module resolver, semantic analysis, typed IR, validation, optimization, lowering, code generation, diagnostics, and compiler-owned tooling.
 
-It does not mean that a compiler can avoid all machine-specific interfaces. A native backend may emit machine code or object files and may invoke a documented assembler/linker or operating-system interface. Those tools are external build boundaries, not alternate implementations of RABBITC source modules. The exact backend and toolchain remain an open decision in this document.
+It does not mean that a compiler can avoid all machine-specific interfaces. A native backend may emit machine code or object files and may invoke a documented assembler/linker or operating-system interface. Those tools are external build boundaries, not alternate implementations of RABBITC source modules. The project owner has approved a staged multi-platform target policy (Section 13). The first backend preference is native executable generation, but the final bootstrap/backend decision record must still specify the seed, artifact, runtime, object format, ABI, linker boundary, and Rust-retirement path.
 
 The RABBIT-written compiler must not merely be interpreted by a Rust program forever. The self-hosting goal requires a RABBIT compiler executable/artifact that can compile RABBIT source, including its own source, under a documented bootstrap chain.
 
@@ -275,7 +275,7 @@ Backend choices are intentionally unresolved:
 
 Before choosing a backend, conduct a documented comparison using correctness, portability, implementation complexity, artifact size, compile time, runtime performance, offline availability, licensing, and long-term maintenance. Do not select LLVM, a custom native backend, or a VM by assumption in this document.
 
-The first supported target and host platform must be explicitly named in a later backend decision record.
+The first supported implementation target is Linux x86-64. The staged target policy and target-specific acceptance requirements are recorded in Section 13.
 
 ### 4.10 Diagnostics and build manifest
 
@@ -571,25 +571,35 @@ Architecture approval is not language-feature approval. The P0 compiler-host pro
 
 1. **Bootstrap backend:** what exact temporary seed compiler changes are required to support the selected compiler-host profile and produce the first runnable artifact?
 2. **First execution target:** RABBIT-owned bytecode/VM first, or native executable generation first? The decision must also state which runtime executes compiler artifacts before and after Rust retirement.
-3. **Initial host target:** which operating system and architecture are supported first?
+3. **Initial host target — RESOLVED:** Linux x86-64 is the first implementation target.
 4. **Module system:** what is the normative module identity, import syntax, visibility and cycle policy?
 5. **Memory model:** compare arena allocation with checked handles, ownership-based references, reference counting and tracing collection. Select a model by specifying aliasing/mutation, lifetime validity, recursive structures, allocation failure, cleanup and resource behavior; add positive, negative, boundary and adversarial conformance tests before the compiler-host profile is approved.
 6. **Standard library and filesystem boundary:** which file, process, collection, text and error APIs are core, which require explicit capabilities, and what exact path-containment and artifact-replacement guarantees does each supported host provide?
 7. **Compiler-host profile:** should the compiler be allowed a narrowly defined bootstrap profile, or must it use only the same general-purpose language profile available to ordinary users?
-8. **Artifact format:** what is the initial executable/bytecode/object format, and how is it versioned and validated?
+8. **Artifact format:** what is the initial executable/object format, and how is it versioned and validated?
 
-No answer is silently assumed by this document. Each decision needs a rationale, alternatives, compatibility impact and acceptance tests.
+
+
+9. **Multi-platform target policy — APPROVED 2026-12-31:** The project owner approved multi-target architecture from day one, with staged backend delivery:
+   - **P0:** Linux x86-64 — first implementation target.
+   - **P1:** Windows x86-64, Linux ARM64, and macOS ARM64.
+   - **P2:** macOS x86-64 and Windows ARM64.
+   - **P3:** additional operating systems and architectures as separately prioritized.
+   
+   The compiler frontend, language semantics, and target-independent IR must not assume a single operating system, architecture, pointer width, object format, or ABI. Target-specific behavior belongs behind explicit target/backend contracts. Each declared target requires documented ABI and data-layout rules, object/executable format support, linker/toolchain integration, runtime/OS boundary behavior, and target-specific conformance plus end-to-end tests. A target is not supported merely because the frontend can parse its source.
+
+No answer is silently assumed by this document. Each unresolved decision needs a rationale, alternatives, compatibility impact and acceptance tests.
 
 ## 14. Current status
 
-- Architecture: proposed in this document; awaiting review.
+- Architecture: proposed in this document; staged multi-platform target policy approved by the project owner on 2026-12-31; remaining bootstrap/backend decisions are open.
 - Compiler-host language profile: requirements identified; normative syntax and semantics not yet specified.
 - RABBITC source implementation: not started.
 - Native backend: not implemented.
 - RABBIT-owned production runtime and standard library: not implemented.
 - Self-hosting: not achieved.
 - Rust retirement: not achieved.
-- Genesis 1: not accepted until its independent review and explicit owner-acceptance gates pass.
+- Genesis 1: accepted by explicit project-owner decision on 2026-12-31; outstanding assurance items remain recorded separately and do not reverse that owner decision.
 - Genesis 2 implementation: blocked.
 - Merge/deployment: not authorized.
 
