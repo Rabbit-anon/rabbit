@@ -1,13 +1,13 @@
 # RABBITC Bootstrap Decision Record
 
-**Status:** Proposed for project-owner review; not approved or implemented.  
+**Status:** Partially approved by project owner; D1 approved, D2–D9 pending or unresolved. No implementation authorized.  
 **Record:** RBDR-0001  
 **Date:** 2026-12-31  
 **Depends on:** RABBITC Architecture and Language Requirements.
 
 ## 1. Decision summary
 
-This record recommends a **native-code bootstrap path**, rather than a permanent bytecode VM path. The recommendation is not yet an adopted project-owner decision.
+The project owner formally approved **D1 — native-first compilation** on 2026-12-31. RABBITC will prioritize native executable generation and will not require a permanent RABBIT-specific bytecode VM as part of its compiler/runtime architecture. Temporary target-independent compiler IR remains permitted. An optional VM may be developed later only if it provides independent value; it must not become a required execution dependency. This approval covers D1 only. The remaining target, artifact, ABI, linker, runtime and reproducibility proposals below remain subject to their own decisions.
 
 Proposed first target and artifact chain:
 
@@ -236,7 +236,7 @@ Approve, reject or amend each item separately:
 
 | ID | Proposed decision | Status |
 |---|---|---|
-| D1 | Native-first bootstrap; no permanent bytecode VM dependency | Recommended; pending approval |
+| D1 | Native-first bootstrap; no permanent bytecode VM dependency | **Approved by project owner 2026-12-31** |
 | D2 | First target x86_64-unknown-linux-gnu | Recommended; consistent with approved Linux x86-64 priority |
 | D3 | Emit documented assembly, then use pinned assembler/linker; consider direct ELF writer later | Recommended; pending approval |
 | D4 | ELF64 relocatable objects and ELF64 executable | Recommended; pending approval |
