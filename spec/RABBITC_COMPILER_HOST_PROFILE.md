@@ -883,7 +883,7 @@ option_result_construct
                   | "Ok", "(", expression, ")"
                   | "Err", "(", expression, ")" ;
 argument_list     = expression, (",", expression)* ;
-record_construct  = qualified_name, "{", named_value_list?, "}" ;
+record_construct  = "new", qualified_name, "{", named_value_list?, "}" ; (* "new" is reserved *)
 union_construct   = qualified_name, "::", identifier,
                     ("{", named_value_list?, "}")? ;
 named_value_list  = identifier, ":", expression, (",", identifier, ":", expression)* ;
@@ -903,15 +903,16 @@ pattern           = "_"
 pattern_fields    = identifier, (",", identifier)* ;
 ```
 
-This grammar deliberately leaves exact qualified-name resolution, import paths, module identity and constructor qualification to Gate 3. Reference types are not part of H0 and are not admitted by this grammar; any future reference syntax requires Gate 2 approval. Generic arguments in a call are recognized only when a balanced closing ">" is immediately followed by "(", so ordinary comparisons remain unambiguous. A match is one expression form; when its value is discarded, it is used as an expression statement with a trailing semicolon. Match arms therefore always produce an expression; block-valued arms are not part of H0.
+This grammar deliberately leaves exact qualified-name resolution, import paths and module identity to Gate 3. Reference types are not part of H0 and are not admitted by this grammar; any future reference syntax requires Gate 2 approval. Generic arguments in a call are recognized only when a balanced closing ">" is immediately followed by "(", so ordinary comparisons remain unambiguous. Record construction requires the reserved "new" keyword and cannot consume an "if"/loop block. A match is one expression form; when its value is discarded, it is used as an expression statement with a trailing semicolon. Match arms always produce an expression; block-valued arms are not part of H0.
 
 ### 25.3 Standard type and value names
 
 - The no-value result type is `Unit`, with the single value `unit`. A function with no meaningful result declares `-> Unit`; falling off the end is permitted only for such a function.
 - H0 excludes tuple types and tuple expressions. Multiple values are represented by named records or tagged unions.
+- Record construction uses the reserved `new Type { field: value }` form so it cannot be confused with a control-flow block; `new` is not a general allocation operator.
 - H0 excludes type aliases. A new nominal type is declared only by a record or tagged union.
 - `Option<T>` and `Result<T,E>` are standard tagged unions with the exact variants `Some(value)`, `None`, `Ok(value)`, and `Err(error)`. These four constructor/pattern spellings are reserved keywords, not ordinary function names. Their payloads are positional for these standard variants only; user-defined tagged-union variants use named payload fields.
-- `Seq<T>` is the standard growable sequence. Its exact reference-returning access signature is pending Gate 2.
+- `Seq<T>` is the standard growable sequence. The `get` access signature and element ownership behavior remain pending Gate 2; no reference/view behavior is implied in H0 before that gate is approved.
 - The standard integer boundary constants are `Int64.MIN` and `Int64.MAX`; they do not introduce a separate `Int64` value type.
 - `Float64` literals use a deterministic decimal grammar and IEEE binary64 conversion as specified in Section 17. Byte literals must be lexically distinct from text literals; the exact spelling is to be frozen with lexer tests.
 
@@ -990,9 +991,9 @@ This section supplies the missing type-level API baseline. Names are module-qual
 | Sequence | `Seq.new<T>() -> Result<Seq<T>, AllocError>` | Creates an empty sequence; allocation failure is explicit. |
 | Sequence | `Seq.len<T>(value: Seq<T>) -> Int` | Returns element count; non-negative. |
 | Sequence | `Seq.is_empty<T>(value: Seq<T>) -> Bool` | True exactly when length is zero. |
-| Sequence | `Seq.get<T>(value: Seq<T>, index: Int) -> Option<T>` | Returns an element value, not a reference. Gate 2 must specify copy/move restrictions and cost for T. |
-| Sequence | `Seq.set<T>(value: var Seq<T>, index: Int, element: T) -> Result<Unit, BoundsError>` | Replaces one existing element or leaves the sequence unchanged. |
-| Sequence | `Seq.push<T>(value: var Seq<T>, element: T) -> Result<Unit, AllocError>` | Appends one element or leaves the sequence unchanged. |
+| Sequence | `Seq.get` | Intentionally not frozen: Gate 2 must select a safe value/borrow/move contract for arbitrary T before a public signature is committed. |
+| Sequence | `Seq.set<T>(var value: Seq<T>, index: Int, element: T) -> Result<Unit, BoundsError>` | Replaces one existing element or leaves the sequence unchanged. |
+| Sequence | `Seq.push<T>(var value: Seq<T>, element: T) -> Result<Unit, AllocError>` | Appends one element or leaves the sequence unchanged. |
 | String | `String.byte_len(value: String) -> Int` | UTF-8 byte count. |
 | String | `String.scalar_count(value: String) -> Int` | Unicode scalar count. |
 | String | `String.equals(left: String, right: String) -> Bool` | Exact UTF-8 content equality; no normalization. |
@@ -1000,10 +1001,26 @@ This section supplies the missing type-level API baseline. Names are module-qual
 | String/Bytes | `String.to_bytes(value: String) -> Bytes` | Explicit UTF-8 encoding. |
 | Bytes | `Bytes.len(value: Bytes) -> Int` | Byte count. |
 | Bytes | `Bytes.get(value: Bytes, index: Int) -> Option<Int>` | Checked byte read; a present value is guaranteed to be in the inclusive range 0–255. |
-| Bytes | `Bytes.set(value: var Bytes, index: Int, byte: Int) -> Result<Unit, BytesSetError>` | Checked update; `BytesSetError` distinguishes out-of-range index from byte values outside 0–255; failure leaves the buffer unchanged. |
+| Bytes | `Bytes.set(var value: Bytes, index: Int, byte: Int) -> Result<Unit, BytesSetError>` | Checked update; `BytesSetError` distinguishes out-of-range index from byte values outside 0–255; failure leaves the buffer unchanged. |
 | Bytes | `Bytes.to_string(value: Bytes) -> Result<String, Utf8Error>` | Validates UTF-8; failure identifies the first invalid byte offset. |
 | I/O | `IO.write_stdout(cap: StdoutCapability, bytes: Bytes) -> Result<Unit, IoError>` | Writes bytes or reports failure; partial-write behavior belongs to Gate 6. |
 | I/O | `IO.write_stderr(cap: StderrCapability, bytes: Bytes) -> Result<Unit, IoError>` | Same contract for stderr. |
 | I/O | `IO.read_file(cap: ReadCapability, path: String, limit: Int) -> Result<Bytes, IoError>` | Bounded read; path authority and containment belong to Gate 4. |
 
-**Unresolved Gate 1 decisions exposed by these signatures:** the precise mutation receiver/parameter form and whether value-returning `Seq.get` is viable for non-Copy element types. The proposed `BytesSetError` must be defined as a public tagged union with `OutOfBounds` and `ValueOutOfRange` variants. These cannot be marked closed by listing signatures. They require technical review and remain Gate 1 decisions under the standing authorization. The signatures do not define ownership or copying; Gate 2 must settle those semantics before Gate 1 is frozen.
+**Unresolved Gate 1 decisions exposed by these signatures:** the precise mutation receiver/parameter form and whether value-returning `Seq.get` is viable for non-Copy element types. `BytesSetError` is a public tagged union with exactly `OutOfBounds` and `ValueOutOfRange` variants. These cannot be marked closed by listing signatures. They require technical review and remain Gate 1 decisions under the standing authorization. The signatures do not define ownership or copying; Gate 2 must settle those semantics before Gate 1 is frozen.
+## 27. Independent technical review brief
+
+**Review status:** internal consistency corrections have been applied; independent external technical review remains outstanding. This section is a review brief, not evidence that a human reviewer has approved the proposal.
+
+Reviewers should return findings with severity, exact section/line, a minimal counterexample, the violated contract, and a proposed correction. At minimum, assess:
+
+1. Whether the EBNF is unambiguous, implementable with bounded lookahead, and consistent with lexical rules; specifically generic-call parsing, record construction, match, if blocks, and pattern parsing.
+2. Whether H0 types, inference, generic constraints, trait coherence, orphan rules, and exhaustive matching form a sound and implementable static type system.
+3. Whether checked Int and IEEE Float64 behavior is portable and fully testable across the approved targets.
+4. Whether String/Bytes semantics and the proposed public API are implementable without hidden compiler-only privileges.
+5. Whether var parameters, mutation, Seq.get, recursive types, and error propagation can be reconciled cleanly with Gate 2 without weakening safety.
+6. Whether module visibility, trait coherence, deterministic diagnostics, and project compilation are consistent with Gate 3.
+7. Whether capability-based I/O signatures can be implemented without violating Gate 4/6 authority boundaries.
+8. Whether all H0 requirements have positive, negative, boundary, and Genesis 0/1 regression conformance cases, and whether unresolved dependencies are accurately isolated to Gates 2–9.
+
+No reviewer should infer implementation authorization from this proposal or review request. Gate 1 approval requires the project owner's explicit acceptance after findings are resolved. D9 still blocks RABBITC implementation until all nine technical gates are approved.
