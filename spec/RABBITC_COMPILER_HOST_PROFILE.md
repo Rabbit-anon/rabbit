@@ -173,7 +173,17 @@ The Gate 1 decision must select:
 - Unknown profile identifiers must be rejected explicitly; tools must not silently fall back to another profile.
 - `RCHP-1` remains a provisional working identifier pending final naming and versioning rules. Do not label it Genesis 2.
 
-**Remaining specification:** define the final stable profile identifier and versioning policy, exact source-declaration syntax, CLI option spelling and parsing, diagnostic phase/code for conflicts and unknown profiles, and how conformance fixtures declare and validate the selected profile.
+**Owner decision (2026-12-31):** approve `profile RCHP-1;` as the provisional source-declaration syntax. Example (illustrative only; it does not imply that the surrounding function syntax is already fully specified):
+
+```rabbit
+profile RCHP-1;
+
+sprout main() {
+    show("Hello, RABBIT!");
+}
+```
+
+The declaration is a provisional Gate 1 proposal, not a frozen grammar or final language-version designation. The working identifier `RCHP-1` remains provisional. The CLI option spelling and parsing, diagnostic phase/code for conflicts and unknown profiles, and how conformance fixtures declare and validate the selected profile still require specification and technical review.
 
 ## 9. Conformance and acceptance requirements
 
@@ -220,14 +230,14 @@ The following choices need explicit resolution before Gate 1 can be approved:
 2. The owner has approved named functions only for H0, function values at H1 and closures at H2. Remaining work is to specify named-function declaration/call rules for H0; H1/H2 semantics remain deferred.
 3. The owner has approved separate H0 `String` and `Bytes` types, explicit conversions, and byte-level access. Remaining work is to specify conversion failures, text/byte length and indexing/slicing semantics, Unicode scalar operations, and normalization policy.
 4. The owner has approved maps and sets for H1, with deterministic iteration requirements. Remaining work is to specify key equality, ordering guarantees, hashing/collision behavior if hashing is used, key constraints, and resource limits.
-5. The owner has approved a named, versioned, ordinary-user-accessible profile, rejected a privileged compiler mode, and approved both source declaration and CLI selection. Conflicting selections must fail; absent selection preserves the existing default; unknown profiles must be rejected without fallback. `RCHP-1` remains provisional. Final identifier/versioning, exact syntax and CLI spelling, diagnostic identifiers, and conformance-fixture behavior remain unresolved.
+5. The owner has approved a named, versioned, ordinary-user-accessible profile, rejected a privileged compiler mode, and approved both source declaration and CLI selection. Conflicting selections must fail; absent selection preserves the existing default; unknown profiles must be rejected without fallback. The owner approved `profile RCHP-1;` as provisional source-declaration syntax. `RCHP-1` remains a provisional working identifier, not a final language-version designation. CLI spelling/parsing, diagnostic identifiers, and conformance-fixture behavior remain unresolved.
 6. Decide whether H0 requires a source-level test harness or whether an external conformance runner is sufficient temporarily. Any permanent required developer tooling must ultimately be RABBIT-owned per the self-hosting policy.
 
 These are proposals, not assumed decisions.
 
 ## 12. Status and non-authorization
 
-- Gate 1: proposed and not approved as a whole. The project owner has approved minimum generics and exhaustive pattern matching as H0; named functions only for H0, function values deferred to H1, and closures deferred to H2; separate H0 `String`/`Bytes` types with explicit conversions and byte-level access; maps/sets deferred to H1 with deterministic iteration requirements; and a named, versioned, ordinary-user-accessible profile rather than a privileged compiler mode; both source declaration and CLI selection are supported, conflicts fail, absent selection preserves the existing default, and unknown profiles are rejected (`RCHP-1` remains provisional).
+- Gate 1: proposed and not approved as a whole. The project owner has approved minimum generics and exhaustive pattern matching as H0; named functions only for H0, function values deferred to H1, and closures deferred to H2; separate H0 `String`/`Bytes` types with explicit conversions and byte-level access; maps/sets deferred to H1 with deterministic iteration requirements; and a named, versioned, ordinary-user-accessible profile rather than a privileged compiler mode; both source declaration and CLI selection are supported, conflicts fail, absent selection preserves the existing default, and unknown profiles are rejected; `profile RCHP-1;` is approved only as provisional source syntax and `RCHP-1` remains a provisional identifier.
 - Gates 2–9: not yet individually specified/approved.
 - RABBITC implementation and seed expansion: not authorized.
 - Runtime/standard-library implementation: not authorized.
