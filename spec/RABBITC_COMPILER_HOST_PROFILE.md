@@ -855,24 +855,36 @@ break_stmt        = "break", ";" ;
 continue_stmt     = "continue", ";" ;
 expression_stmt   = expression, ";" ;
 
-expression        = literal | name | call | field_access | index_access
-                  | unary_expr | binary_expr | propagate_expr | match_expr
+expression        = logical_or ;
+logical_or        = logical_and, ("||", logical_and)* ;
+logical_and       = equality, ("&&", equality)* ;
+equality          = comparison, (("==" | "!="), comparison)? ;
+comparison        = additive, (("<" | "<=" | ">" | ">="), additive)? ;
+additive          = multiplicative, (("+" | "-"), multiplicative)* ;
+multiplicative    = unary, (("*" | "/" | "%"), unary)* ;
+unary             = ("-" | "!"), unary | postfix ;
+postfix           = primary, postfix_suffix* ;
+postfix_suffix    = ".", identifier
+                  | "[", expression, "]"
+                  | "?" ;
+primary           = literal | qualified_name | call | match_expr
                   | record_construct | union_construct | option_result_construct
                   | "(", expression, ")" ;
 call              = qualified_name, generic_args?, "(", argument_list?, ")" ;
-propagate_expr    = expression, "?" ;
 option_result_construct
                   = "Some", "(", expression, ")"
                   | "None"
                   | "Ok", "(", expression, ")"
                   | "Err", "(", expression, ")" ;
 argument_list     = expression, (",", expression)* ;
-field_access      = expression, ".", identifier ;
-index_access      = expression, "[", expression, "]" ;
 record_construct  = qualified_name, "{", named_value_list?, "}" ;
 union_construct   = qualified_name, "::", identifier,
                     ("{", named_value_list?, "}")? ;
 named_value_list  = identifier, ":", expression, (",", identifier, ":", expression)* ;
+place             = identifier, ("." , identifier | "[", expression, "]")* ;
+qualified_name    = identifier, ("::", identifier)* ;
+literal           = integer_literal | float_literal | string_literal
+                  | bytes_literal | "true" | "false" | "unit" ;
 match_expr        = "match", expression, "{", match_arm, (",", match_arm)*, ","? "}" ;
 match_stmt        = "match", expression, "{", match_arm, (",", match_arm)*, ","? "}" ;
 match_arm         = pattern, ("if", expression)?, "=>", expression ;
