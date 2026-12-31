@@ -1073,4 +1073,15 @@ Capability standard-library signatures are revised as follows:
 
 The previous value-taking capability signatures in Section 26 are superseded by this table. Gate 2 owns the semantic meaning of shared/exclusive borrowing; Gate 6 owns runtime authority identity and revocation behavior.
 
+The following resource-limit query declarations are also provisional H0 APIs. Each MUST be non-allocating and return the effective process/profile limit used by the runtime:
+
+| Area | Proposed H0 signature | Contract |
+|---|---|---|
+| Runtime limits | `RuntimeLimits.max_owned_depth() -> Int` | Effective maximum owned-graph depth used by Gate 2 construction and cleanup checks. |
+| Runtime limits | `RuntimeLimits.max_authority_depth() -> Int` | Effective maximum root-to-leaf authority lineage depth used by Gate 6. |
+| Runtime limits | `RuntimeLimits.max_authority_records() -> Int` | Maximum simultaneously retained authority records, including records retained for descendants or admitted operations. |
+| Runtime limits | `RuntimeLimits.max_revocation_work_items() -> Int` | Effective bounded work capacity guaranteed for non-allocating subtree revocation. |
+
+These APIs expose configured limits, not instantaneous usage. They MUST return stable values for the process lifetime. Their error categories and units must be defined by Gate 6. This table does not freeze Gate 6 runtime values or approve Gate 1.
+
 The grammar and examples are provisional until the Gate 1 grammar review confirms tokenization of apostrophe-prefixed lifetime identifiers, parsing of nested reference types, generic lifetime parameters and unambiguous interaction with existing generic arguments. This amendment does not approve Gate 1 or authorize implementation.
