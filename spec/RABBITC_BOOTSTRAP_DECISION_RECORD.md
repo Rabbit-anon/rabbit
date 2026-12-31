@@ -1,17 +1,17 @@
 # RABBITC Bootstrap Decision Record
 
-**Status:** Partially approved by project owner; D1 approved, D2–D9 pending or unresolved. No implementation authorized.  
+**Status:** Partially approved by project owner; D1 and D2 approved, D3–D9 pending or unresolved. No implementation authorized.  
 **Record:** RBDR-0001  
 **Date:** 2026-12-31  
 **Depends on:** RABBITC Architecture and Language Requirements.
 
 ## 1. Decision summary
 
-The project owner formally approved **D1 — native-first compilation** on 2026-12-31. RABBITC will prioritize native executable generation and will not require a permanent RABBIT-specific bytecode VM as part of its compiler/runtime architecture. Temporary target-independent compiler IR remains permitted. An optional VM may be developed later only if it provides independent value; it must not become a required execution dependency. This approval covers D1 only. The remaining target, artifact, ABI, linker, runtime and reproducibility proposals below remain subject to their own decisions.
+The project owner formally approved **D1 — native-first compilation** and **D2 — first native target** on 2026-12-31. RABBITC will prioritize native executable generation and will not require a permanent RABBIT-specific bytecode VM as part of its compiler/runtime architecture. Temporary target-independent compiler IR remains permitted. An optional VM may be developed later only if it provides independent value; it must not become a required execution dependency. These approvals cover D1 and D2 only. Artifact format, ABI, linker, runtime and reproducibility proposals below remain subject to their own decisions.
 
-Proposed first target and artifact chain:
+Approved first target; remaining artifact-chain details are proposals:
 
-- Target: x86_64-unknown-linux-gnu (Linux x86-64 GNU userspace).
+- **Approved target (D2):** `x86_64-unknown-linux-gnu` (Linux x86-64 GNU userspace).
 - ABI: System V AMD64.
 - Object format: ELF64 relocatable object.
 - Executable format: ELF64.
@@ -237,7 +237,7 @@ Approve, reject or amend each item separately:
 | ID | Proposed decision | Status |
 |---|---|---|
 | D1 | Native-first bootstrap; no permanent bytecode VM dependency | **Approved by project owner 2026-12-31** |
-| D2 | First target x86_64-unknown-linux-gnu | Recommended; consistent with approved Linux x86-64 priority |
+| D2 | First target x86_64-unknown-linux-gnu | **Approved by project owner 2026-12-31** |
 | D3 | Emit documented assembly, then use pinned assembler/linker; consider direct ELF writer later | Recommended; pending approval |
 | D4 | ELF64 relocatable objects and ELF64 executable | Recommended; pending approval |
 | D5 | System V AMD64 ABI | Required target contract; exact profile pending approval |
