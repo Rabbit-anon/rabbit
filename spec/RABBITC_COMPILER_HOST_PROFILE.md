@@ -255,3 +255,145 @@ These are proposals, not assumed decisions.
 - Merge, release and deployment: not authorized.
 
 This document is intended for technical review and project-owner decisions only.
+
+
+## 13. Additional Gate 1 decisions and standing authorization (2026-12-31)
+
+The project owner granted standing authorization on 2026-12-31 for the assistant to approve and record its technically justified recommendations for all remaining Gate 1 decisions without requesting a separate confirmation each time. This authorization is limited to Gate 1 proposal decisions. It does not approve Gate 1 as a whole, Gates 2–9, implementation, merge, release, deployment, or Genesis 2. Decisions below are recorded under that limited authorization and remain subject to technical review.
+
+### 13.1 H0 type inference
+
+**Approved under standing authorization:**
+
+- Infer local binding types from their initializers when the initializer provides an unambiguous type.
+- Function parameter types and function return types must be explicit in H0.
+- Infer generic type arguments only where inference is unambiguous; otherwise require explicit arguments.
+- No implicit conversions between unrelated types.
+- Ambiguous inference is a compile-time diagnostic, not a fallback to a default type.
+
+### 13.2 Numeric types and floating-point semantics
+
+**Approved under standing authorization:**
+
+- H0 includes `Int` (signed 64-bit), `Bool`, and `Float64`.
+- `Float64` follows explicitly specified IEEE 754 binary64 behavior.
+- The normative specification and conformance suite must cover NaN comparisons, positive and negative zero, positive and negative infinity, rounding, and conversions.
+- `Float32` and other numeric types are deferred.
+- Floating-point behavior must not be conflated with checked integer arithmetic. IEEE 754 floating-point division may produce infinities or NaN according to the specified operation; integer division-by-zero remains a defined runtime error.
+- Conversions between integer and floating-point types are explicit and must specify range, precision-loss, NaN, infinity, and rounding behavior. No implicit numeric conversions are introduced.
+
+### 13.3 Integer arithmetic and division
+
+**Approved under standing authorization:**
+
+- Ordinary integer addition, subtraction, multiplication, negation, division, and remainder use checked semantics. Overflow produces a defined runtime error; ordinary arithmetic never silently wraps.
+- Explicitly named wrapping operations are available for operations where modular arithmetic is intended. Their exact names and widths must be standardized in the normative API.
+- Integer division truncates toward zero.
+- Integer remainder follows the dividend's sign.
+- Division by zero and remainder by zero produce defined runtime errors.
+- `Int64.MIN / -1` produces a checked overflow error; the corresponding remainder edge case must also be specified consistently and tested.
+- The conformance suite must cover minimum/maximum values, every arithmetic operator, zero divisors, and wrapping boundaries.
+
+### 13.4 Boolean conditions
+
+**Approved under standing authorization:**
+
+- Conditions in `if`, `while`, and every other control-flow construct require `Bool`.
+- No implicit truthiness is defined for integers, floats, strings, collections, or other values.
+- Comparisons and Boolean operators produce `Bool`; invalid condition types are compile-time errors.
+
+### 13.5 Binding and field mutability
+
+**Approved under standing authorization:**
+
+- `let` declares an immutable binding.
+- `var` declares a mutable binding.
+- Reassignment to a `let` binding is a compile-time error.
+- Mutability must be represented consistently for local bindings, function parameters, and aggregate fields; the exact parameter/field declaration grammar and mutation/aliasing interaction must be specified without bypassing Gate 2.
+- This decision does not define ownership, borrowing, aliasing, or lifetime semantics; those remain Gate 2.
+
+### 13.6 Visibility
+
+**Approved under standing authorization:**
+
+- Declarations are private by default.
+- `pub` explicitly grants external visibility.
+- Private declarations cannot be accessed outside their permitted visibility scope.
+- Exact module boundaries, re-exports, visibility paths, and import resolution remain Gate 3 responsibilities.
+
+### 13.7 Record and tagged-union construction
+
+**Approved under standing authorization:**
+
+- Record construction uses named fields; field order does not determine meaning.
+- Duplicate, missing, and unknown fields are compile-time errors.
+- Tagged-union variants are constructed and referenced using explicit variant names.
+- Positional record construction is excluded from H0.
+- Constructor/type-invariant behavior must be explicit; no hidden implicit constructor behavior is permitted.
+
+### 13.8 Optional values and recoverable errors
+
+**Approved under standing authorization:**
+
+- No implicit `null` values or nullable references are part of H0.
+- Optional values use `Option<T>`, with `Some(value)` for presence and `None` for absence.
+- Recoverable failures use `Result<T, E>`, with `Ok(value)` for success and `Err(error)` for failure.
+- Exhaustive pattern matching must account for every variant, including `Some`/`None` and `Ok`/`Err`.
+- Recoverable error propagation is explicit and documented. Panics are reserved for unrecoverable programming/runtime failures; ordinary operational failures must not be silently converted into panics.
+- Exact propagation syntax, error taxonomy, and runtime translation remain normative specification work and must align with Gates 2 and 6.
+
+### 13.9 Restricted generics and traits
+
+**Approved under standing authorization:**
+
+- H0 supports generic functions and generic types.
+- Type parameters may have explicit constraints.
+- Generic behavior is statically checked and deterministic.
+- No higher-kinded types, dependent types, specialization, or overlapping implementations in H0.
+- H0 supports explicitly declared traits/interfaces and explicit type implementations.
+- No automatic implementation discovery and no default methods initially.
+- Generic constraints may require explicit trait implementations.
+- Coherence rules must guarantee one unambiguous applicable implementation.
+- The precise constraint grammar, trait identity, orphan/coherence boundaries, and diagnostics must be specified. No implementation may infer these rules from Rust.
+
+### 13.10 Constructors and cleanup
+
+**Approved under standing authorization:**
+
+- H0 supports named constructors.
+- Constructors initialize every required field and preserve declared type invariants.
+- No implicit constructors with hidden behavior.
+- Constructor overloading is deferred.
+- Statically detectable invalid construction produces compile-time diagnostics.
+- User-defined destructors are excluded from H0.
+- Resource cleanup must have explicit semantics; scoped resource-management mechanisms may be included only where safe.
+- Cleanup must be compatible with Gate 2 ownership and lifetime rules. Garbage collection is not a substitute for deterministic resource management.
+
+### 13.11 Concurrency and metaprogramming
+
+**Approved under standing authorization:**
+
+- Concurrency is deferred to H2. H0 has no threads, `async/await`, actors, or parallel execution. H0 execution is sequential, with I/O behavior explicitly specified. The architecture must leave room for future concurrency without changing existing sequential semantics.
+- Macros, user-defined syntax extensions, and arbitrary compile-time code execution are excluded from H0 and deferred beyond H0 for a separately reviewed future profile. Compiler behavior should remain deterministic, bounded, and diagnosable.
+
+### 13.12 H0 test and package workflow
+
+**Approved under standing authorization:**
+
+- H0 initially uses an external conformance runner rather than requiring a built-in source-level test harness.
+- The runner must be deterministic, exercise values/errors/diagnostics, and avoid making the compiler depend on a test framework it cannot yet compile.
+- The project must retain a documented path toward a RABBIT-owned test harness and tooling as the language/toolchain matures; permanent foreign-language test logic is not the end state.
+- A built-in package manager is deferred beyond H0. H0 supports local project compilation and deterministic module imports. Package resolution, registries, dependency versioning, lockfiles, integrity verification, and package-manager priority require a separate reviewed design.
+
+### 13.13 Status effect on earlier sections
+
+This decision log supplements and supersedes any earlier open-decision wording in Sections 4, 5, 6, 7, 8, and 11 where those sections describe the above topics as awaiting owner choice. Those sections still require detailed normative rules and conformance fixtures; recording a capability or policy decision does not imply that every semantic edge case is fully specified.
+
+## 14. Updated status and non-authorization
+
+- Gate 1 remains a proposal and is **not approved as a whole**.
+- The capability priorities and policy decisions explicitly listed in this document have owner approval, including approvals made under the limited standing authorization.
+- Remaining detailed normative semantics, grammar, diagnostic identifiers, standard-library API names, conformance fixtures, and technical review remain outstanding.
+- Gates 2–9 remain independently unapproved.
+- RABBITC implementation, seed expansion, runtime/standard-library implementation, and Genesis 2 implementation remain unauthorized.
+- Merge, release, and deployment remain unauthorized.
