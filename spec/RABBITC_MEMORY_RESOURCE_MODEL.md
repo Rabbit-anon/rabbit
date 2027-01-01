@@ -1,9 +1,9 @@
 # RABBITC Memory and Resource Model — Gate 2 Normative Specification Proposal
 
-**Status:** revised normative proposal; not approved by the project owner.  
+**Status:** revised normative proposal; project-owner approved on 2027-01-01; pending full acceptance-criteria completion (Section 25 checklist items requiring independent technical review remain outstanding).  
 **Gate:** D9 prerequisite 2 of 9 — Memory/resource model.  
 **Supersedes:** the initial 300-line proposal on this branch.  
-**Review basis:** independent specification review supplied on 2026-12-31; findings G2-01 through G2-12 are tracked in Section 23.  
+**Review basis:** independent specification review supplied on 2026-12-31; findings G2-01 through G2-12 are tracked in Section 23; follow-up review of this revision is outstanding.  
 **Dependencies:** Gate 1 remains a separate, unapproved proposal. Gate 3–6 and Gate 9 remain unapproved.
 
 > This document is a proposed language contract, not an implementation, a proof of soundness, or authorization to implement RABBITC. All rules marked normative become binding only if Gate 2 is approved by the project owner and reconciled with the other gates.
@@ -1605,7 +1605,7 @@ Passing this checklist does not authorize compiler implementation until all nine
 
 ## 26. Current status and non-authorization
 
-**Gate 2 status:** revised proposal; not approved.  
+**Gate 2 status:** revised normative proposal; project-owner approved on 2027-01-01; pending full acceptance-criteria completion (Section 25 checklist items requiring independent technical review remain outstanding).  
 **Independent review status:** one review report supplied; follow-up review of this revision is outstanding.  
 **Gate 1 status:** separate proposal; not approved.  
 **Implementation:** not authorized.  
