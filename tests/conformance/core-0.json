@@ -1,0 +1,156 @@
+{
+  "format_version": 1,
+  "language_version": "core-0",
+  "cases": [
+    {
+      "id": "CORE-001",
+      "source": "sprout main() { seed total: Int = 2 + 3 * 4; echo(total); }",
+      "expected": { "status": "success", "stdout": ["14"] }
+    },
+    {
+      "id": "CORE-002",
+      "source": "sprout main() { echo((0 - 7) / 2); }",
+      "expected": { "status": "success", "stdout": ["-3"] }
+    },
+    {
+      "id": "CORE-003",
+      "source": "sprout main() { seed first: Int = 8; seed second: Int = first * 3; echo(second); }",
+      "expected": { "status": "success", "stdout": ["24"] }
+    },
+    {
+      "id": "CORE-004",
+      "source": "sprout main() { seed x: Bool = true; if x { echo(1); } else { echo(2); } }",
+      "expected": { "status": "success", "stdout": ["1"] }
+    },
+    {
+      "id": "CORE-005",
+      "source": "sprout main() { seed flag: Bool = false; if flag { echo(1); } else { echo(2); } }",
+      "expected": { "status": "success", "stdout": ["2"] }
+    },
+    {
+      "id": "CORE-006",
+      "source": "sprout main() { let mut total: Int = 0; for i in 0 .. 5 { total = total + i; } echo(total); }",
+      "expected": { "status": "success", "stdout": ["10"] }
+    },
+    {
+      "id": "CORE-007",
+      "source": "sprout main() { seed sum: Int = 0; for i in 0 .. 5 { seed sum: Int = i; } echo(sum); }",
+      "expected": { "status": "success", "stdout": ["0"] }
+    },
+    {
+      "id": "CORE-008",
+      "source": "sprout main() { let mut i: Int = 0; while i < 3 { echo(i); i = i + 1; } }",
+      "expected": { "status": "success", "stdout": ["0", "1", "2"] }
+    },
+    {
+      "id": "CORE-009",
+      "source": "sprout main() { let mut i: Int = 0; loop { i = i + 1; if i == 2 { continue; } echo(i); if i == 5 { break; } } }",
+      "expected": { "status": "success", "stdout": ["1", "3", "4", "5"] }
+    },
+    {
+      "id": "CORE-010",
+      "source": "sprout main() { seed a: Bool = false; seed b: Bool = true; if a && b { echo(1); } else { echo(2); } }",
+      "expected": { "status": "success", "stdout": ["2"] }
+    },
+    {
+      "id": "CORE-011",
+      "source": "sprout main() { seed a: Bool = false; seed b: Bool = true; if a || b { echo(1); } else { echo(2); } }",
+      "expected": { "status": "success", "stdout": ["1"] }
+    },
+    {
+      "id": "CORE-012",
+      "source": "sprout main() { seed ok: Bool = true; echo(ok); seed neg: Bool = !ok; echo(neg); }",
+      "expected": { "status": "success", "stdout": ["true", "false"] }
+    },
+    {
+      "id": "CORE-013",
+      "source": "sprout main() { seed n: Int = 0 - 42; echo(n); }",
+      "expected": { "status": "success", "stdout": ["-42"] }
+    },
+    {
+      "id": "CORE-014",
+      "source": "sprout main() { seed c: Int = (10 - 3) * (2 + 1); echo(c); }",
+      "expected": { "status": "success", "stdout": ["21"] }
+    },
+    {
+      "id": "CORE-015",
+      "source": "sprout main() { seed eq: Bool = (4 == 2 + 2); seed ne: Bool = (3 != 3); echo(eq); echo(ne); }",
+      "expected": { "status": "success", "stdout": ["true", "false"] }
+    },
+    {
+      "id": "PARSE-001",
+      "source": "sprout main() { seed value: Int = 1 }",
+      "expected": { "status": "error", "phase": "parse", "code": "ParseError" }
+    },
+    {
+      "id": "PARSE-002",
+      "source": "sprout main() { echo(; ); }",
+      "expected": { "status": "error", "phase": "parse", "code": "ParseError" }
+    },
+    {
+      "id": "PARSE-003",
+      "source": "sprout main() { echo(9223372036854775808); }",
+      "expected": { "status": "error", "phase": "parse", "code": "ParseError" }
+    },
+    {
+      "id": "TYPE-001",
+      "source": "sprout main() { seed value: Int = 1; seed value: Int = 2; }",
+      "expected": { "status": "error", "phase": "type", "code": "DuplicateBinding" }
+    },
+    {
+      "id": "TYPE-002",
+      "source": "sprout main() { echo(missing); }",
+      "expected": { "status": "error", "phase": "type", "code": "UndefinedName" }
+    },
+    {
+      "id": "TYPE-003",
+      "source": "sprout main() { echo(later); seed later: Int = 1; }",
+      "expected": { "status": "error", "phase": "type", "code": "UndefinedName" }
+    },
+    {
+      "id": "TYPE-004",
+      "source": "sprout main() { seed x: Int = 1; x = true; }",
+      "expected": { "status": "error", "phase": "type", "code": "TypeMismatch" }
+    },
+    {
+      "id": "TYPE-005",
+      "source": "sprout main() { seed x: Int = true; }",
+      "expected": { "status": "error", "phase": "type", "code": "TypeMismatch" }
+    },
+    {
+      "id": "TYPE-006",
+      "source": "sprout main() { seed x: Int = 1; if x { echo(1); } }",
+      "expected": { "status": "error", "phase": "type", "code": "TypeMismatch" }
+    },
+    {
+      "id": "TYPE-007",
+      "source": "sprout main() { seed x: Int = 1; x = 2; }",
+      "expected": { "status": "error", "phase": "type", "code": "AssignmentToImmutable" }
+    },
+    {
+      "id": "TYPE-008",
+      "source": "sprout main() { break; }",
+      "expected": { "status": "error", "phase": "type", "code": "BreakOutsideLoop" }
+    },
+    {
+      "id": "TYPE-009",
+      "source": "sprout main() { continue; }",
+      "expected": { "status": "error", "phase": "type", "code": "ContinueOutsideLoop" }
+    },
+    {
+      "id": "RUNTIME-001",
+      "source": "sprout main() { echo(10 / 0); }",
+      "expected": { "status": "error", "phase": "runtime", "code": "DivisionByZero" }
+    },
+    {
+      "id": "RUNTIME-002",
+      "source": "sprout main() { echo(9223372036854775807 + 1); }",
+      "expected": { "status": "error", "phase": "runtime", "code": "ArithmeticOverflow" }
+    },
+    {
+      "id": "RUNTIME-003",
+      "source": "sprout main() { echo(((0 - 1) - 9223372036854775807) / (0 - 1)); }",
+      "expected": { "status": "error", "phase": "runtime", "code": "ArithmeticOverflow" }
+    }
+  ]
+}
