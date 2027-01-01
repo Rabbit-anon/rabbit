@@ -1,8 +1,9 @@
-//! Minimal RABBIT core language implementation (core-0).
+//! Minimal RABBIT core language implementation (core-0 and genesis-2).
 //!
 //! A dependency-free lexer, recursive-descent parser, AST, diagnostics, and
 //! deterministic tree-walking interpreter. This is the executable reference
-//! for the `core-0` language profile defined in spec/CORE_LANGUAGE_MINIMAL.md.
+//! for the `core-0` language profile (spec/CORE_LANGUAGE_MINIMAL.md) and its
+//! `genesis-2` additive expansion (spec/GENESIS_2.md: functions, strings).
 
 use std::collections::HashMap;
 
@@ -51,22 +52,28 @@ impl Diagnostic {
 ////////////////////////////////////////////////////////////////////////////////
 // Values
 
-/// A runtime value in core-0.
+/// A runtime value in Genesis 2 (extends core-0).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
     Int(i64),
     Bool(bool),
+    String(String),
 }
 
 impl Value {
     pub fn as_int(&self) -> Option<i64> { match self { Value::Int(n) => Some(*n), _ => None } }
     pub fn as_bool(&self) -> Option<bool> { match self { Value::Bool(b) => Some(*b), _ => None } }
-    pub fn type_name(self) -> &'static str { match self { Value::Int(_) => "Int", Value::Bool(_) => "Bool" } }
+    pub fn as_string(&self) -> Option<&String> { match self { Value::String(s) => Some(s), _ => None } }
+    pub fn type_name(&self) -> &'static str { match self { Value::Int(_) => "Int", Value::Bool(_) => "Bool", Value::String(_) => "String" } }
 }
 
 impl std::fmt::Display for Value {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self { Value::Int(n) => write!(f, "{n}"), Value::Bool(b) => write!(f, "{}", if *b { "true" } else { "false" }) }
+        match self {
+            Value::Int(n) => write!(f, "{n}"),
+            Value::Bool(b) => write!(f, "{}", if *b { "true" } else { "false" }),
+            Value::String(s) => write!(f, "{s}"),
+        }
     }
 }
 
@@ -80,11 +87,12 @@ pub struct Program {
     pub main: Block,
 }
 
-/// Top-level declaration: a binding (seed or let mut).
+/// Top-level declaration: a binding (seed or let mut) or a function.
 #[derive(Debug, Clone)]
 pub enum Declaration {
     SeedBinding { name: String, ty: Type, value: Expression, span: SourceSpan },
     MutBinding { name: String, ty: Type, value: Expression, span: SourceSpan },
+    FunctionDeclaration { name: String, params: Vec<(String, Type)>, return_ty: Type, body: Block, span: SourceSpan },
 }
 
 /// A statement within a block.
@@ -100,6 +108,7 @@ pub enum Statement {
     Loop { body: Block, span: SourceSpan },
     Break { span: SourceSpan },
     Continue { span: SourceSpan },
+    Return { expression: Expression, span: SourceSpan },
 }
 
 /// A block of statements enclosed in braces.
@@ -114,10 +123,11 @@ pub struct Block {
 pub enum Type {
     Int,
     Bool,
+    String,
 }
 
 impl Type {
-    pub fn name(self) -> &'static str { match self { Type::Int => "Int", Type::Bool => "Bool" } }
+    pub fn name(self) -> &'static str { match self { Type::Int => "Int", Type::Bool => "Bool", Type::String => "String" } }
 }
 
 /// An expression.
@@ -159,12 +169,13 @@ impl SourceSpan {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum TokenKind {
-    Ident(String), Integer(i64),
+    Ident(String), Integer(i64), StringLit(String),
     Sprout, Seed, Echo, Let, Mut, If, Else, For, In,
-    While, Loop, Break, Continue,
-    IntType, BoolType, True, False,
+    While, Loop, Break, Continue, Return,
+    Genesis, Fn,
+    IntType, BoolType, StringType, True, False,
     LeftParen, RightParen, LeftBrace, RightBrace,
-    Colon, Semicolon, Equal, EqualEqual,
+    Colon, Semicolon, Comma, Equal, EqualEqual,
     Bang, BangEqual, AndAnd, OrOr,
     Less, LessEqual, Greater, GreaterEqual, DotDot,
     Plus, Minus, Star, Slash, Percent,
@@ -230,6 +241,7 @@ impl Lexer {
                 b'}' => { self.advance(); Token { kind: TokenKind::RightBrace, offset } }
                 b';' => { self.advance(); Token { kind: TokenKind::Semicolon, offset } }
                 b':' => { self.advance(); Token { kind: TokenKind::Colon, offset } }
+                b',' => { self.advance(); Token { kind: TokenKind::Comma, offset } }
                 b'=' => {
                     self.advance();
                     if self.peek() == Some(b'=') { self.advance(); Token { kind: TokenKind::EqualEqual, offset } }
@@ -259,6 +271,33 @@ impl Lexer {
                 b'/' => { self.advance(); Token { kind: TokenKind::Slash, offset } }
                 b'%' => { self.advance(); Token { kind: TokenKind::Percent, offset } }
                 b'?' => { self.advance(); Token { kind: TokenKind::Question, offset } }
+                b'"' => {
+                    let start = self.pos;
+                    self.advance(); // opening quote
+                    let mut s = String::new();
+                    loop {
+                        match self.peek() {
+                            Some(b'"') => { self.advance(); break; }
+                            Some(b'\\') => {
+                                self.advance();
+                                match self.peek() {
+                                    Some(b'"') => { s.push('"'); self.advance(); }
+                                    Some(b'\\') => { s.push('\\'); self.advance(); }
+                                    Some(b'n') => { s.push('\n'); self.advance(); }
+                                    Some(b't') => { s.push('\t'); self.advance(); }
+                                    Some(b'r') => { s.push('\r'); self.advance(); }
+                                    _ => return Err(Diagnostic::parse("ParseError", "invalid escape sequence in string literal", self.pos)),
+                                }
+                            }
+                            Some(c) if c == b'\n' || c == b'\r' => {
+                                return Err(Diagnostic::parse("ParseError", "unterminated string literal", start));
+                            }
+                            Some(c) => { s.push(c as char); self.advance(); }
+                            None => return Err(Diagnostic::parse("ParseError", "unterminated string literal", start)),
+                        }
+                    }
+                    Token { kind: TokenKind::StringLit(s), offset: start }
+                }
                 b'0'..=b'9' => {
                     let start = self.pos;
                     while let Some(d) = self.peek() { if d.is_ascii_digit() { self.advance(); } else { break; } }
@@ -277,8 +316,9 @@ impl Lexer {
                         "for" => TokenKind::For, "in" => TokenKind::In,
                         "while" => TokenKind::While, "loop" => TokenKind::Loop,
                         "break" => TokenKind::Break, "continue" => TokenKind::Continue,
-                        "Int" => TokenKind::IntType, "Bool" => TokenKind::BoolType,
+                        "Int" => TokenKind::IntType, "Bool" => TokenKind::BoolType, "String" => TokenKind::StringType,
                         "true" => TokenKind::True, "false" => TokenKind::False,
+                        "genesis" => TokenKind::Genesis, "fn" => TokenKind::Fn, "return" => TokenKind::Return,
                         _ => TokenKind::Ident(text.to_string()),
                     };
                     Token { kind, offset: start }
@@ -317,11 +357,20 @@ impl Parser {
     fn span_of(&self, start: usize, end: usize) -> SourceSpan { SourceSpan::new(start, end) }
 
     pub fn parse(&mut self) -> Result<Program, Diagnostic> {
+        // Optional genesis profile prefix: "genesis 2;"
+        if self.match_token(TokenKind::Genesis) {
+            match &self.peek().kind {
+                TokenKind::Integer(2) => { self.advance(); }
+                _ => return Err(Diagnostic::parse("ParseError", "expected profile version '2' after 'genesis'", self.peek().offset)),
+            }
+            self.expect(TokenKind::Semicolon, "expected ';' after genesis profile declaration")?;
+        }
         let mut declarations = Vec::new();
         loop {
             match &self.peek().kind {
                 TokenKind::Sprout => break,
                 TokenKind::Seed | TokenKind::Let => declarations.push(self.parse_declaration()?),
+                TokenKind::Fn => declarations.push(self.parse_function_declaration()?),
                 TokenKind::Eof => return Err(Diagnostic::parse("ParseError", "expected 'sprout main()', reached end of file", self.peek().offset)),
                 _ => return Err(Diagnostic::parse("ParseError", "expected declaration or 'sprout main()'", self.peek().offset)),
             }
@@ -351,14 +400,39 @@ impl Parser {
             Ok(Declaration::MutBinding { name, ty, value, span: self.span_of(start, self.peek().offset) })
         } else {
             let tok = self.peek();
-            Err(Diagnostic::parse("ParseError", "expected 'seed' or 'let mut'", tok.offset))
+            Err(Diagnostic::parse("ParseError", "expected 'seed', 'let mut', or 'fn'", tok.offset))
         }
+    }
+
+    fn parse_function_declaration(&mut self) -> Result<Declaration, Diagnostic> {
+        let start = self.peek().offset;
+        self.expect(TokenKind::Fn, "expected 'fn'")?;
+        let name = self.expect_identifier()?;
+        self.expect(TokenKind::LeftParen, "expected '(' after function name")?;
+        let mut params = Vec::new();
+        if !self.match_token(TokenKind::RightParen) {
+            loop {
+                let param_name = self.expect_identifier()?;
+                self.expect(TokenKind::Colon, "expected ':' after parameter name")?;
+                let param_ty = self.parse_type()?;
+                params.push((param_name, param_ty));
+                if self.match_token(TokenKind::RightParen) { break; }
+                self.expect(TokenKind::Comma, "expected ',' or ')' after parameter")?;
+            }
+        }
+        self.expect(TokenKind::Colon, "expected ':' before return type")?;
+        let return_ty = self.parse_type()?;
+        let body = self.parse_block()?;
+        Ok(Declaration::FunctionDeclaration { name, params, return_ty, body, span: self.span_of(start, self.peek().offset) })
     }
 
     fn parse_main(&mut self) -> Result<Block, Diagnostic> {
         let _start = self.peek().offset;
         self.expect(TokenKind::Sprout, "expected 'sprout'")?;
-        self.expect_identifier_named("main", "expected 'main' after 'sprout'")?;
+        match &self.peek().kind {
+            TokenKind::Ident(name) if name == "main" => { self.advance(); }
+            _ => return Err(Diagnostic::parse("ParseError", "expected 'main' after 'sprout'", self.peek().offset)),
+        }
         self.expect(TokenKind::LeftParen, "expected '(' after 'main'")?;
         self.expect(TokenKind::RightParen, "expected ')' after 'main'")?;
         self.parse_block()
@@ -436,6 +510,12 @@ impl Parser {
                 self.expect(TokenKind::Semicolon, "expected ';' after 'continue'")?;
                 Ok(Statement::Continue { span: self.span_of(start, self.peek().offset) })
             }
+            TokenKind::Return => {
+                self.advance();
+                let expression = self.parse_expression()?;
+                self.expect(TokenKind::Semicolon, "expected ';' after return expression")?;
+                Ok(Statement::Return { expression, span: self.span_of(start, self.peek().offset) })
+            }
             TokenKind::Echo => {
                 self.advance();
                 self.expect(TokenKind::LeftParen, "expected '(' after 'echo'")?;
@@ -472,18 +552,11 @@ impl Parser {
         }
     }
 
-    fn expect_identifier_named(&mut self, expected: &str, message: &str) -> Result<(), Diagnostic> {
-        match &self.peek().kind {
-            TokenKind::Ident(name) if name == expected => { self.advance(); Ok(()) }
-            TokenKind::Ident(name) => Err(Diagnostic::parse("ParseError", format!("{message}, found '{name}'"), self.peek().offset)),
-            _ => Err(Diagnostic::parse("ParseError", format!("{message}, found {:?}", self.peek().kind), self.peek().offset)),
-        }
-    }
-
     fn parse_type(&mut self) -> Result<Type, Diagnostic> {
         match &self.peek().kind {
             TokenKind::IntType => { self.advance(); Ok(Type::Int) }
             TokenKind::BoolType => { self.advance(); Ok(Type::Bool) }
+            TokenKind::StringType => { self.advance(); Ok(Type::String) }
             _ => {
                 let tok = self.peek();
                 Err(Diagnostic::parse("ParseError", format!("expected type, found {:?}", tok.kind), tok.offset))
@@ -600,6 +673,11 @@ impl Parser {
             }
             TokenKind::True => { self.advance(); Ok(Expression::Literal(Value::Bool(true), SourceSpan::new(start, self.peek().offset))) }
             TokenKind::False => { self.advance(); Ok(Expression::Literal(Value::Bool(false), SourceSpan::new(start, self.peek().offset))) }
+            TokenKind::StringLit(s) => {
+                let value = s.clone();
+                self.advance();
+                Ok(Expression::Literal(Value::String(value), SourceSpan::new(start, self.peek().offset)))
+            }
             TokenKind::LeftParen => {
                 self.advance();
                 let expr = self.parse_expression()?;
@@ -615,7 +693,7 @@ impl Parser {
                         loop {
                             args.push(self.parse_expression()?);
                             if self.match_token(TokenKind::RightParen) { break; }
-                            self.expect(TokenKind::Semicolon, "expected ',' or ')' after argument")?;
+                            self.expect(TokenKind::Comma, "expected ',' or ')' after argument")?;
                         }
                     }
                     Ok(Expression::Call { name, args, span: self.span_of(start, self.peek().offset) })
@@ -664,11 +742,14 @@ struct BindingInfo {
 struct Checker {
     scopes: Vec<Scope>,
     in_loop: usize,
+    current_return_ty: Option<Type>,
     errors: Vec<Diagnostic>,
+    /// Function name -> (params, return type). Stored as Box<[...]> for 'static lifetime.
+    functions: HashMap<String, (Box<[(String, Type)]>, Type)>,
 }
 
 impl Checker {
-    fn new() -> Self { Self { scopes: vec![Scope::default()], in_loop: 0, errors: Vec::new() } }
+    fn new() -> Self { Self { scopes: vec![Scope::default()], in_loop: 0, current_return_ty: None, errors: Vec::new(), functions: HashMap::new() } }
 
     fn push_scope(&mut self) { self.scopes.push(Scope::default()); }
     fn pop_scope(&mut self) { self.scopes.pop(); }
@@ -712,6 +793,7 @@ impl Checker {
         match expr {
             Expression::Literal(Value::Int(_), _) => Ok(Type::Int),
             Expression::Literal(Value::Bool(_), _) => Ok(Type::Bool),
+            Expression::Literal(Value::String(_), _) => Ok(Type::String),
             Expression::Identifier(name, span) => {
                 self.resolve(name, *span).map(|(t, _)| t).ok_or_else(|| Diagnostic::type_error("UndefinedName", format!("name '{name}' is not defined"), Some(span.start_byte)))
             }
@@ -763,6 +845,17 @@ impl Checker {
                 if name == "echo" {
                     for arg in args { self.check_expression(arg)?; }
                     Ok(Type::Int)
+                } else if let Some((params, return_ty)) = self.functions.get(name).cloned() {
+                    if args.len() != params.len() {
+                        return Err(Diagnostic::type_error("TypeMismatch", format!("function '{name}' expects {} arguments, got {}", params.len(), args.len()), Some(span.start_byte)));
+                    }
+                    for (arg, (_, param_ty)) in args.iter().zip(params.iter()) {
+                        let arg_ty = self.check_expression(arg)?;
+                        if arg_ty != *param_ty {
+                            return Err(Diagnostic::type_error("TypeMismatch", format!("argument type mismatch for function '{name}'"), Some(span.start_byte)));
+                        }
+                    }
+                    Ok(return_ty)
                 } else {
                     Err(Diagnostic::type_error("UndefinedName", format!("function '{name}' is not defined"), Some(span.start_byte)))
                 }
@@ -869,10 +962,28 @@ impl Checker {
                 }
                 Ok(())
             }
+            Statement::Return { expression, span } => {
+                let return_ty = self.current_return_ty.ok_or_else(|| Diagnostic::type_error("ParseError", "return outside a function", Some(span.start_byte)))?;
+                let expr_ty = self.check_expression(expression)?;
+                if expr_ty != return_ty {
+                    return Err(Diagnostic::type_error("TypeMismatch", format!("return type mismatch: expected {}, found {}", return_ty.name(), expr_ty.name()), Some(span.start_byte)));
+                }
+                Ok(())
+            }
         }
     }
 
     fn check_program(&mut self, program: &Program) -> Result<(), Diagnostic> {
+        // First pass: register all function signatures (allows mutual recursion)
+        for decl in &program.declarations {
+            if let Declaration::FunctionDeclaration { name, params, return_ty, span, body: _ } = decl {
+                if self.functions.contains_key(name) {
+                    return Err(Diagnostic::type_error("DuplicateBinding", format!("function '{name}' is already declared"), Some(span.start_byte)));
+                }
+                self.functions.insert(name.clone(), (params.iter().map(|(n, t)| (n.clone(), *t)).collect::<Box<[(String, Type)]>>(), *return_ty));
+            }
+        }
+        // Second pass: check binding declarations and function bodies
         for decl in &program.declarations {
             match decl {
                 Declaration::SeedBinding { name, ty, value, span } => {
@@ -888,6 +999,21 @@ impl Checker {
                         return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", ty.name(), value_ty.name()), Some(span.start_byte)));
                     }
                     self.declare(name, *ty, true, *span);
+                }
+                Declaration::FunctionDeclaration { name: _, params, return_ty, body, span } => {
+                    // Push a new scope for the function body
+                    self.push_scope();
+                    self.current_return_ty = Some(*return_ty);
+                    // Declare parameters as immutable bindings
+                    for (param_name, param_ty) in params {
+                        self.declare(param_name, *param_ty, false, *span);
+                    }
+                    // Check function body
+                    for stmt in &body.statements {
+                        self.check_statement(stmt)?;
+                    }
+                    self.current_return_ty = None;
+                    self.pop_scope();
                 }
             }
         }
@@ -945,20 +1071,22 @@ impl Environment {
 }
 
 /// Result of interpreting a block.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum BlockResult {
     Normal,
     Break,
     Continue,
+    Return(Value),
 }
 
 struct Interpreter {
     env: Environment,
     output: Vec<String>,
+    functions: HashMap<String, (Vec<(String, Type)>, Type, Block)>,
 }
 
 impl Interpreter {
-    fn new() -> Self { Self { env: Environment::new(), output: Vec::new() } }
+    fn new() -> Self { Self { env: Environment::new(), output: Vec::new(), functions: HashMap::new() } }
 
     fn run_program(&mut self, program: &Program) -> Result<Vec<String>, Diagnostic> {
         for decl in &program.declarations {
@@ -971,6 +1099,7 @@ impl Interpreter {
             BlockResult::Normal => Ok(std::mem::take(&mut self.output)),
             BlockResult::Break => Err(Diagnostic::runtime_error("BreakOutsideLoop", "break outside any loop", Some(program.main.span.start_byte))),
             BlockResult::Continue => Err(Diagnostic::runtime_error("ContinueOutsideLoop", "continue outside any loop", Some(program.main.span.start_byte))),
+            BlockResult::Return(_) => Err(Diagnostic::runtime_error("ParseError", "return outside a function", Some(program.main.span.start_byte))),
         }
     }
 
@@ -986,6 +1115,10 @@ impl Interpreter {
                 self.env.declare(name, v, true).map_err(|e| Diagnostic::runtime_error("DuplicateBinding", e, Some(span.start_byte)))?;
                 Ok(())
             }
+            Declaration::FunctionDeclaration { name, params, return_ty, body, span: _ } => {
+                self.functions.insert(name.clone(), (params.clone(), *return_ty, body.clone()));
+                Ok(())
+            }
         }
     }
 
@@ -997,6 +1130,7 @@ impl Interpreter {
                 BlockResult::Normal => {}
                 BlockResult::Break => { result = BlockResult::Break; break; }
                 BlockResult::Continue => { result = BlockResult::Continue; break; }
+                BlockResult::Return(v) => { result = BlockResult::Return(v); break; }
             }
         }
         self.env.pop_scope();
@@ -1047,6 +1181,7 @@ impl Interpreter {
                         BlockResult::Normal => {}
                         BlockResult::Break => { self.env.pop_scope(); return Ok(BlockResult::Normal); }
                         BlockResult::Continue => { self.env.pop_scope(); continue; }
+                        BlockResult::Return(v) => { self.env.pop_scope(); return Ok(BlockResult::Return(v)); }
                     }
                     self.env.pop_scope();
                     i += 1;
@@ -1062,6 +1197,7 @@ impl Interpreter {
                         BlockResult::Normal => {}
                         BlockResult::Break => return Ok(BlockResult::Normal),
                         BlockResult::Continue => continue,
+                        BlockResult::Return(v) => return Ok(BlockResult::Return(v)),
                     }
                 }
                 Ok(BlockResult::Normal)
@@ -1072,11 +1208,16 @@ impl Interpreter {
                         BlockResult::Normal => continue,
                         BlockResult::Break => return Ok(BlockResult::Normal),
                         BlockResult::Continue => continue,
+                        BlockResult::Return(v) => return Ok(BlockResult::Return(v)),
                     }
                 }
             }
             Statement::Break { span: _ } => Ok(BlockResult::Break),
             Statement::Continue { span: _ } => Ok(BlockResult::Continue),
+            Statement::Return { expression, span: _ } => {
+                let v = self.eval_expression(expression)?;
+                Ok(BlockResult::Return(v))
+            }
         }
     }
 
@@ -1128,6 +1269,32 @@ impl Interpreter {
                     let v = self.eval_expression(&args[0])?;
                     self.output.push(v.to_string());
                     Ok(Value::Int(0))
+                } else if let Some((params, return_ty, body)) = self.functions.get(name).cloned() {
+                    if args.len() != params.len() {
+                        return Err(Diagnostic::runtime_error("TypeMismatch", format!("function '{name}' expects {} arguments, got {}", params.len(), args.len()), Some(span.start_byte)));
+                    }
+                    // Arguments are evaluated left-to-right before the call.
+                    let mut arg_values = Vec::with_capacity(args.len());
+                    for arg in args { arg_values.push(self.eval_expression(arg)?); }
+                    self.env.push_scope();
+                    for ((param_name, _param_ty), arg_value) in params.iter().zip(arg_values.iter()) {
+                        self.env.declare(param_name, arg_value.clone(), false).map_err(|e| Diagnostic::runtime_error("DuplicateBinding", e, Some(span.start_byte)))?;
+                    }
+                    let result = self.execute_block(&body);
+                    self.env.pop_scope();
+                    match result? {
+                        BlockResult::Normal => {
+                            // Fell off the end of the body without returning: yield the
+                            // default value of the declared return type.
+                            match return_ty {
+                                Type::Int => Ok(Value::Int(0)),
+                                Type::Bool => Ok(Value::Bool(false)),
+                                Type::String => Ok(Value::String(String::new())),
+                            }
+                        }
+                        BlockResult::Break | BlockResult::Continue => unreachable!("break/continue cannot escape a function body"),
+                        BlockResult::Return(v) => Ok(v),
+                    }
                 } else {
                     Err(Diagnostic::runtime_error("UndefinedName", format!("function '{name}' is not defined"), Some(span.start_byte)))
                 }
@@ -1292,5 +1459,89 @@ mod tests {
     fn break_outside_loop() {
         let result = run("sprout main() { break; }");
         assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "BreakOutsideLoop", .. })));
+    }
+
+    #[test]
+    fn genesis_2_function_call() {
+        let result = run("genesis 2;\nfn add(a: Int, b: Int): Int { seed s: Int = a + b; return s; }\nsprout main() { echo(add(2, 3)); }");
+        assert_eq!(result, Ok(vec!["5".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_mutual_recursion() {
+        let result = run("genesis 2;\nfn fact(n: Int): Int { if n <= 0 { return 1; } return n * fact(n - 1); }\nsprout main() { echo(fact(5)); }");
+        assert_eq!(result, Ok(vec!["120".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_string_literal() {
+        let result = run("genesis 2;\nsprout main() { echo(\"hello\"); }");
+        assert_eq!(result, Ok(vec!["hello".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_string_escape() {
+        let result = run("genesis 2;\nsprout main() { echo(\"a\\nb\\tc\"); }");
+        assert_eq!(result, Ok(vec!["a\nb\tc".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_string_equality() {
+        let result = run("genesis 2;\nfn eq(a: String, b: String): Bool { return a == b; }\nsprout main() { echo(eq(\"a\", \"a\")); echo(eq(\"a\", \"b\")); }");
+        assert_eq!(result, Ok(vec!["true".to_string(), "false".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_return_outside_function() {
+        let result = run("genesis 2;\nsprout main() { return 1; }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "ParseError", .. })));
+    }
+
+    #[test]
+    fn genesis_2_undeclared_function() {
+        let result = run("genesis 2;\nsprout main() { echo(missing()); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "UndefinedName", .. })));
+    }
+
+    #[test]
+    fn genesis_2_argument_type_mismatch() {
+        let result = run("genesis 2;\nfn id(x: Int): Int { return x; }\nsprout main() { echo(id(true)); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "TypeMismatch", .. })));
+    }
+
+    #[test]
+    fn genesis_2_return_type_mismatch() {
+        let result = run("genesis 2;\nfn f(): Int { return true; }\nsprout main() { echo(f()); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "TypeMismatch", .. })));
+    }
+
+    #[test]
+    fn genesis_2_duplicate_parameter() {
+        let result = run("genesis 2;\nfn f(x: Int, x: Int): Int { return x; }\nsprout main() { echo(f(1, 2)); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "DuplicateBinding", .. })));
+    }
+
+    #[test]
+    fn genesis_2_unknown_profile_version() {
+        let result = run("genesis 3;\nsprout main() { echo(1); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Parse, code: "ParseError", .. })));
+    }
+
+    #[test]
+    fn genesis_2_missing_semicolon() {
+        let result = run("genesis 2;\nsprout main() { echo(1) }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Parse, code: "ParseError", .. })));
+    }
+
+    #[test]
+    fn genesis_2_unterminated_string() {
+        let result = run("genesis 2;\nsprout main() { echo(\"unterminated); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Parse, code: "ParseError", .. })));
+    }
+
+    #[test]
+    fn genesis_2_core_0_still_works() {
+        let result = run("sprout main() { seed total: Int = 2 + 3 * 4; echo(total); }");
+        assert_eq!(result, Ok(vec!["14".to_string()]));
     }
 }

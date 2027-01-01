@@ -156,15 +156,11 @@ impl<'a> JsonParser<'a> {
     }
 }
 
-fn load_suite() -> Vec<Case> {
-    let path = format!(
-        "{}/../../tests/conformance/core-0.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let text = std::fs::read_to_string(&path)
+fn load_suite(path: &str) -> Vec<Case> {
+    let text = std::fs::read_to_string(path)
         .unwrap_or_else(|_| panic!("{path} must exist"));
-    let json = JsonParser::new(&text).parse().expect("core-0.json must be valid JSON");
-    let Json::Obj(root) = json else { panic!("core-0.json root must be an object") };
+    let json = JsonParser::new(&text).parse().unwrap_or_else(|e| panic!("{path} must be valid JSON: {e}"));
+    let Json::Obj(root) = json else { panic!("{path} root must be an object") };
     let get = |root: &Vec<(String, Json)>, key: &str| -> Json {
         root.iter()
             .find(|(k, _)| k == key)
@@ -216,7 +212,43 @@ enum Expected {
 
 #[test]
 fn conformance_core_0() {
-    let cases = load_suite();
+    let path = format!("{}/../../tests/conformance/core-0.json", env!("CARGO_MANIFEST_DIR"));
+    let cases = load_suite(&path);
+    assert!(!cases.is_empty(), "conformance suite must contain at least one case");
+
+    for case in &cases {
+        let result = run(&case.source);
+        match &case.expected {
+            Expected::Success { .. } => {
+                let actual = result.unwrap_or_else(|err| {
+                    panic!("case '{}' expected success, got error {:?}", case.id, err)
+                });
+                assert_eq!(
+                    actual,
+                    case.expected_stdout(),
+                    "case '{}' stdout mismatch",
+                    case.id
+                );
+            }
+            Expected::Error { phase, code } => {
+                let err = match result {
+                    Err(err) => err,
+                    Ok(lines) => panic!(
+                        "case '{}' expected error {}:{} but got success {:?}",
+                        case.id, phase, code, lines
+                    ),
+                };
+                assert_eq!(err.phase.as_str(), phase.as_str(), "case '{}' phase mismatch", case.id);
+                assert_eq!(err.code, code.as_str(), "case '{}' code mismatch", case.id);
+            }
+        }
+    }
+}
+
+#[test]
+fn conformance_genesis_2() {
+    let path = format!("{}/../../tests/conformance/genesis-2.json", env!("CARGO_MANIFEST_DIR"));
+    let cases = load_suite(&path);
     assert!(!cases.is_empty(), "conformance suite must contain at least one case");
 
     for case in &cases {

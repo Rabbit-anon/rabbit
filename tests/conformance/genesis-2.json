@@ -1,0 +1,116 @@
+{
+  "format_version": 1,
+  "language_version": "genesis-2",
+  "cases": [
+    {
+      "id": "GEN-2-001",
+      "source": "genesis 2;\nfn add(a: Int, b: Int): Int { seed s: Int = a + b; return s; }\nsprout main() { echo(add(2, 3)); }",
+      "expected": { "status": "success", "stdout": ["5"] }
+    },
+    {
+      "id": "GEN-2-002",
+      "source": "genesis 2;\nfn seven(): Int { return 7; }\nsprout main() { echo(seven()); }",
+      "expected": { "status": "success", "stdout": ["7"] }
+    },
+    {
+      "id": "GEN-2-003",
+      "source": "genesis 2;\nsprout main() { echo(\"hello, world\"); }",
+      "expected": { "status": "success", "stdout": ["hello, world"] }
+    },
+    {
+      "id": "GEN-2-004",
+      "source": "genesis 2;\nsprout main() { echo(\"a\\nb\\tc\\\\d\\\"e\"); }",
+      "expected": { "status": "success", "stdout": ["a\nb\tc\\d\"e"] }
+    },
+    {
+      "id": "GEN-2-005",
+      "source": "genesis 2;\nfn eq(a: String, b: String): Bool { return a == b; }\nsprout main() { echo(eq(\"foo\", \"foo\")); echo(eq(\"foo\", \"bar\")); }",
+      "expected": { "status": "success", "stdout": ["true", "false"] }
+    },
+    {
+      "id": "GEN-2-006",
+      "source": "genesis 2;\nfn fact(n: Int): Int { if n <= 0 { return 1; } return n * fact(n - 1); }\nsprout main() { echo(fact(5)); }",
+      "expected": { "status": "success", "stdout": ["120"] }
+    },
+    {
+      "id": "GEN-2-007",
+      "source": "genesis 2;\nfn is_even(n: Int): Bool { return n % 2 == 0; }\nsprout main() { if is_even(4) { echo(1); } else { echo(2); } }",
+      "expected": { "status": "success", "stdout": ["1"] }
+    },
+    {
+      "id": "GEN-2-008",
+      "source": "genesis 2;\nfn abs(n: Int): Int { if n < 0 { return 0 - n; } return n; }\nsprout main() { echo(abs(-3)); echo(abs(3)); }",
+      "expected": { "status": "success", "stdout": ["3", "3"] }
+    },
+    {
+      "id": "GEN-2-009",
+      "source": "genesis 2;\nfn id(s: String): String { return s; }\nsprout main() { echo(id(\"ping\")); }",
+      "expected": { "status": "success", "stdout": ["ping"] }
+    },
+    {
+      "id": "GEN-2-010",
+      "source": "genesis 2;\nsprout main() { seed total: Int = 2 + 3 * 4; echo(total); }",
+      "expected": { "status": "success", "stdout": ["14"] }
+    },
+    {
+      "id": "GEN-2-011",
+      "source": "genesis 2;\nsprout main() { let mut acc: Int = 0; for i in 0 .. 4 { acc = acc + i; } echo(acc); }",
+      "expected": { "status": "success", "stdout": ["6"] }
+    },
+    {
+      "id": "GEN-2-201",
+      "source": "genesis 2;\nsprout main() { return 1; }",
+      "expected": { "status": "error", "phase": "type", "code": "ParseError" }
+    },
+    {
+      "id": "GEN-2-202",
+      "source": "genesis 2;\nsprout main() { echo(nope()); }",
+      "expected": { "status": "error", "phase": "type", "code": "UndefinedName" }
+    },
+    {
+      "id": "GEN-2-203",
+      "source": "genesis 2;\nfn f(x: Int): Int { return x; }\nsprout main() { echo(f(true)); }",
+      "expected": { "status": "error", "phase": "type", "code": "TypeMismatch" }
+    },
+    {
+      "id": "GEN-2-204",
+      "source": "genesis 2;\nfn f(x: Int, y: Int): Int { return x + y; }\nsprout main() { echo(f(1)); }",
+      "expected": { "status": "error", "phase": "type", "code": "TypeMismatch" }
+    },
+    {
+      "id": "GEN-2-205",
+      "source": "genesis 2;\nfn f(): Int { return true; }\nsprout main() { echo(f()); }",
+      "expected": { "status": "error", "phase": "type", "code": "TypeMismatch" }
+    },
+    {
+      "id": "GEN-2-206",
+      "source": "genesis 3;\nsprout main() { echo(1); }",
+      "expected": { "status": "error", "phase": "parse", "code": "ParseError" }
+    },
+    {
+      "id": "GEN-2-207",
+      "source": "genesis 2;\nsprout main() { echo(\"no close); }",
+      "expected": { "status": "error", "phase": "parse", "code": "ParseError" }
+    },
+    {
+      "id": "GEN-2-208",
+      "source": "genesis 2;\nfn f(x: Int, x: Int): Int { return x; }\nsprout main() { echo(f(1, 2)); }",
+      "expected": { "status": "error", "phase": "type", "code": "DuplicateBinding" }
+    },
+    {
+      "id": "GEN-2-209",
+      "source": "genesis 2;\nsprout main() { seed s: String = \"hi\"; echo(s + 1); }",
+      "expected": { "status": "error", "phase": "type", "code": "TypeMismatch" }
+    },
+    {
+      "id": "GEN-2-210",
+      "source": "genesis 2\nsprout main() { echo(1); }",
+      "expected": { "status": "error", "phase": "parse", "code": "ParseError" }
+    },
+    {
+      "id": "GEN-2-211",
+      "source": "genesis 2;\nsprout main() { echo(zzz); }",
+      "expected": { "status": "error", "phase": "type", "code": "UndefinedName" }
+    }
+  ]
+}
