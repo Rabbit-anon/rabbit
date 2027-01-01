@@ -25,17 +25,24 @@ Features are implemented only when source code and tests demonstrate them. A des
 
 The official RABBIT source-file extension is `.rt`, for example `hello.rt`. The earlier `.rabbit` extension remains accepted for compatibility; new examples and projects should use `.rt`. A preview Visual Studio Code language extension is available in [`editors/vscode`](editors/vscode/README.md), with syntax highlighting and basic editor configuration.
 
-## Run the reference evaluator
+## Run the reference implementation
 
 With a stable Rust toolchain installed:
 
 ```sh
-cargo run -p rabbit-eval -- examples/hello.rt
-cargo run -p rabbit-eval -- -
+cargo run -p rabbit-core -- examples/hello.rt
+cargo run -p rabbit-core -- -
 cargo test --workspace
 ```
 
-The hyphen reads source from standard input. The evaluator prints one line per echo statement and reports structured phase/code diagnostics on standard error. Genesis 0 remains the default; a source file beginning with `genesis 1;` selects the implemented Genesis 1 profile. The current grammar and conformance fixtures are documented in [Conformance Format](spec/CONFORMANCE_FORMAT.md) and [Genesis 1 State and Control-Flow Semantics](spec/GENESIS_1_STATE_AND_CONTROL_FLOW.md).
+The hyphen reads source from standard input. The interpreter prints one line per `echo` statement and reports structured phase/code diagnostics on standard error.
+
+`crates/rabbit-core` is the dependency-free executable reference implementation (lexer, recursive-descent parser, typed checker, deterministic tree-walking interpreter) for two language profiles:
+
+- **core-0** (default): the minimal executable subset — Int/Bool, `seed`/`let mut` bindings, `if`/`for`/`while`/`loop`, `break`/`continue`, `echo`, checked arithmetic. Defined in [`spec/CORE_LANGUAGE_MINIMAL.md`](spec/CORE_LANGUAGE_MINIMAL.md); conformance suite [`tests/conformance/core-0.json`](tests/conformance/core-0.json).
+- **genesis-2**: additive expansion selected by a source file beginning with `genesis 2;` — adds `fn` declarations with typed parameters and return values, `return` statements, and the `String` type with string literals (escapes `\"`, `\\`, `\n`, `\t`, `\r`). Defined in [`spec/GENESIS_2.md`](spec/GENESIS_2.md); conformance suite [`tests/conformance/genesis-2.json`](tests/conformance/genesis-2.json).
+
+Each profile's expected behavior is established exclusively by its executable conformance suite; a spec document is not an implementation claim. `cargo test --workspace` runs every conformance case plus unit tests across all workspace crates.
 
 ## Design commitments
 
@@ -57,6 +64,8 @@ The `rabbit-semantics` crate lowers the implemented Genesis source subset into a
 - [Bootstrap and Self-Hosting Roadmap](spec/BOOTSTRAP_AND_SELF_HOSTING.md) — identity, design authority, implementation independence, and quality gates.
 - [Execution Model](spec/EXECUTION_MODEL.md) — proposed language-owned execution pipeline, explicit/intent modes, and safety invariants.
 - [Computational Foundations](spec/COMPUTATIONAL_FOUNDATIONS.md) — proposed value, memory/resource, concurrency, type, and error semantics.
+- [Core Language Minimal](spec/CORE_LANGUAGE_MINIMAL.md) — normative core-0 profile: minimal executable subset with Int/Bool, bindings, control flow, and checked arithmetic.
+- [Genesis 2 — Language Expansion](spec/GENESIS_2.md) — proposed normative draft: additive expansion over core-0 adding `fn`, `return`, and the `String` type, selected by the `genesis 2;` profile prefix.
 - [Core Language Draft](spec/CORE_LANGUAGE.md) — current narrow syntax and semantic experiment.
 - [Conformance Format](spec/CONFORMANCE_FORMAT.md) — machine-readable test format and Genesis 0 profile.
 - [Formal Core Semantics](spec/FORMAL_SEMANTICS.md) — formal rules and resolved Genesis 0 decisions; still non-normative outside the executable subset.
@@ -66,7 +75,7 @@ The `rabbit-semantics` crate lowers the implemented Genesis source subset into a
 
 - `spec/` — normative and proposed language/semantics documents.
 - `research/` — hypotheses, prior-art notes, algorithm proposals, and experiment protocols.
-- `crates/` — temporary Rust bootstrap parser, typed compiler/semantic analysis, and reference evaluator for the executable Genesis 0/1 subset.
+- `crates/` — `rabbit-core` (dependency-free executable reference interpreter for the core-0 and genesis-2 profiles), `rabbit-eval`, `rabbit-semantics`, and `rabbit-syntax` (temporary Rust bootstrap tooling for the Genesis source subset).
 - `tests/` — versioned JSON conformance suites and their schema.
 
 ## Genesis non-goals
