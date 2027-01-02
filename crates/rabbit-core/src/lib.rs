@@ -1176,7 +1176,7 @@ impl Parser {
                     } else {
                         None
                     };
-                    self.expect(TokenKind::Arrow, "expected '=>' after match pattern");
+                    let _ = self.expect(TokenKind::Arrow, "expected '=>' after match pattern");
                     let body = self.parse_expression()?;
                     arms.push((pattern, body));
                     let _ = self.match_token(TokenKind::Comma);
@@ -2147,10 +2147,9 @@ impl Interpreter {
             } else { None }
         }).collect();
         let order = self.module_init_order(&module_decls)?;
-        for (name, items, span) in &module_decls {
-            if order.contains(name) {
-                self.execute_module(name, items, span)?;
-            }
+        for name in &order {
+            let (_, items, span) = module_decls.iter().find(|(n, _, _)| n == name).expect("module in init order must exist in module declarations");
+            self.execute_module(name, items, span)?;
         }
         // Phase 2: the main unit. Imports are resolved first, then declarations.
         self.current_home = Home::Global;
@@ -2327,11 +2326,18 @@ impl Interpreter {
     /// Resolve a value name in the unit currently being executed: local scopes
     /// first, then the home module's tables (its bindings and the bindings it
     /// imported), then the main unit's imported bindings.
+    ///
+    /// During module initialization the module is not yet registered in
+    /// `self.modules`, so `self.import_bindings` (being populated by
+    /// `resolve_module_import`) is used as a fallback.
     fn resolve_value(&self, name: &str) -> Option<Value> {
         if let Some(v) = self.env.get(name) { return Some(v); }
         match &self.current_home {
-            Home::Module(m) => self.modules.get(m).and_then(|rt| rt.bindings.get(name)).cloned()
-                .or_else(|| self.modules.get(m).and_then(|rt| rt.imports.get(name)).cloned()),
+            Home::Module(m) => match self.modules.get(m) {
+                Some(rt) => rt.bindings.get(name).cloned()
+                    .or_else(|| rt.imports.get(name).cloned()),
+                None => self.import_bindings.get(name).cloned(),
+            },
             Home::Global => self.import_bindings.get(name).cloned(),
         }
     }

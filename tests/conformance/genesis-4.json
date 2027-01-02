@@ -96,6 +96,11 @@
       "id": "GEN-4-019",
       "source": "genesis 4;\nmodule m { module n { seed x: Int = 1; } }\nsprout main() { echo(0); }",
       "expected": { "status": "error", "phase": "parse", "code": "ParseError" }
+    },
+    {
+      "id": "GEN-4-020",
+      "source": "genesis 4;\nmodule b { import a; pub seed y: Int = x + 1; }\nmodule a { pub seed x: Int = 5; }\nimport b;\nsprout main() { echo(y); }",
+      "expected": { "status": "success", "stdout": ["6"] }
     }
   ]
 }
