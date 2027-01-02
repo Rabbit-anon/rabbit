@@ -119,15 +119,35 @@ pub struct Block {
 }
 
 /// A type annotation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
     Int,
     Bool,
     String,
+    Unit,
+    Bytes,
+    Record(String),
+    Union(String),
+    Seq(Box<Type>),
+    Option(Box<Type>),
+    Result(Box<Type>, Box<Type>),
 }
 
 impl Type {
-    pub fn name(self) -> &'static str { match self { Type::Int => "Int", Type::Bool => "Bool", Type::String => "String" } }
+    pub fn name(&self) -> String {
+        match self {
+            Type::Int => "Int".to_string(),
+            Type::Bool => "Bool".to_string(),
+            Type::String => "String".to_string(),
+            Type::Unit => "Unit".to_string(),
+            Type::Bytes => "Bytes".to_string(),
+            Type::Record(n) => n.clone(),
+            Type::Union(n) => n.clone(),
+            Type::Seq(_) => "Seq".to_string(),
+            Type::Option(_) => "Option".to_string(),
+            Type::Result(_, _) => "Result".to_string(),
+        }
+    }
 }
 
 /// An expression.
@@ -732,7 +752,7 @@ struct Scope {
 }
 
 /// Information about a resolved binding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct BindingInfo {
     ty: Type,
     mutable: bool,
@@ -771,7 +791,7 @@ impl Checker {
                 if !info.defined {
                     return None;
                 }
-                return Some((info.ty, info.mutable));
+                return Some((info.ty.clone(), info.mutable));
             }
         }
         None
@@ -871,18 +891,18 @@ impl Checker {
         match stmt {
             Statement::SeedBinding { name, ty, value, span } => {
                 let value_ty = self.check_expression(value)?;
-                if value_ty != *ty {
+                if value_ty != ty.clone() {
                     return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", ty.name(), value_ty.name()), Some(span.start_byte)));
                 }
-                self.declare(name, *ty, false, *span);
+                self.declare(name, ty.clone(), false, *span);
                 Ok(())
             }
             Statement::MutBinding { name, ty, value, span } => {
                 let value_ty = self.check_expression(value)?;
-                if value_ty != *ty {
+                if value_ty != ty.clone() {
                     return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", ty.name(), value_ty.name()), Some(span.start_byte)));
                 }
-                self.declare(name, *ty, true, *span);
+                self.declare(name, ty.clone(), true, *span);
                 Ok(())
             }
             Statement::Assignment { name, value, span } => {
@@ -963,7 +983,7 @@ impl Checker {
                 Ok(())
             }
             Statement::Return { expression, span } => {
-                let return_ty = self.current_return_ty.ok_or_else(|| Diagnostic::type_error("ParseError", "return outside a function", Some(span.start_byte)))?;
+                let return_ty = self.current_return_ty.clone().ok_or_else(|| Diagnostic::type_error("ParseError", "return outside a function", Some(span.start_byte)))?;
                 let expr_ty = self.check_expression(expression)?;
                 if expr_ty != return_ty {
                     return Err(Diagnostic::type_error("TypeMismatch", format!("return type mismatch: expected {}, found {}", return_ty.name(), expr_ty.name()), Some(span.start_byte)));
@@ -980,7 +1000,7 @@ impl Checker {
                 if self.functions.contains_key(name) {
                     return Err(Diagnostic::type_error("DuplicateBinding", format!("function '{name}' is already declared"), Some(span.start_byte)));
                 }
-                self.functions.insert(name.clone(), (params.iter().map(|(n, t)| (n.clone(), *t)).collect::<Box<[(String, Type)]>>(), *return_ty));
+                self.functions.insert(name.clone(), (params.iter().map(|(n, t)| (n.clone(), t.clone())).collect::<Box<[(String, Type)]>>(), return_ty.clone()));
             }
         }
         // Second pass: check binding declarations and function bodies
@@ -988,25 +1008,25 @@ impl Checker {
             match decl {
                 Declaration::SeedBinding { name, ty, value, span } => {
                     let value_ty = self.check_expression(value)?;
-                    if value_ty != *ty {
+                    if value_ty != ty.clone() {
                         return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", ty.name(), value_ty.name()), Some(span.start_byte)));
                     }
-                    self.declare(name, *ty, false, *span);
+                    self.declare(name, ty.clone(), false, *span);
                 }
                 Declaration::MutBinding { name, ty, value, span } => {
                     let value_ty = self.check_expression(value)?;
-                    if value_ty != *ty {
+                    if value_ty != ty.clone() {
                         return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", ty.name(), value_ty.name()), Some(span.start_byte)));
                     }
-                    self.declare(name, *ty, true, *span);
+                    self.declare(name, ty.clone(), true, *span);
                 }
                 Declaration::FunctionDeclaration { name: _, params, return_ty, body, span } => {
                     // Push a new scope for the function body
                     self.push_scope();
-                    self.current_return_ty = Some(*return_ty);
+                    self.current_return_ty = Some(return_ty.clone());
                     // Declare parameters as immutable bindings
                     for (param_name, param_ty) in params {
-                        self.declare(param_name, *param_ty, false, *span);
+                        self.declare(param_name, param_ty.clone(), false, *span);
                     }
                     // Check function body
                     for stmt in &body.statements {
@@ -1116,7 +1136,7 @@ impl Interpreter {
                 Ok(())
             }
             Declaration::FunctionDeclaration { name, params, return_ty, body, span: _ } => {
-                self.functions.insert(name.clone(), (params.clone(), *return_ty, body.clone()));
+                self.functions.insert(name.clone(), (params.clone(), return_ty.clone(), body.clone()));
                 Ok(())
             }
         }
@@ -1290,6 +1310,7 @@ impl Interpreter {
                                 Type::Int => Ok(Value::Int(0)),
                                 Type::Bool => Ok(Value::Bool(false)),
                                 Type::String => Ok(Value::String(String::new())),
+                                _ => Ok(Value::String(String::new())),
                             }
                         }
                         BlockResult::Break | BlockResult::Continue => unreachable!("break/continue cannot escape a function body"),
