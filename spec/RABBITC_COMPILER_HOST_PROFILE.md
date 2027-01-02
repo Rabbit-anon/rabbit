@@ -826,7 +826,7 @@ trait_decl        = "trait", identifier, generic_params?,
                     ("where", constraints)?, "{", trait_fn_sig*, "}" ;
 trait_fn_sig      = "sprout", identifier, generic_params?,
                     "(", parameter_list?, ")", "->", type, ";" ;
-impl_decl         = "impl", qualified_name, "for", type,
+impl_decl         = "impl", generic_params?, qualified_name, "for", type,
                     ("where", constraints)?, "{", function_decl*, "}" ;
 
 generic_params    = "<", generic_param, (",", generic_param)*, ">" ;
@@ -905,7 +905,7 @@ pattern           = "_"
                   | qualified_name, ("{", pattern_fields?, "}")?
                   | integer_literal | string_literal | bytes_literal ;
 pattern_fields    = pattern_field, (",", pattern_field)* ;
-pattern_field     = identifier, (":", identifier)? | "_" ;
+pattern_field     = identifier, (":", (identifier | "_"))? ;
 ```
 
 This grammar deliberately leaves exact qualified-name resolution, import paths and module identity to Gate 3. H0 admits shared and mutable reference types using the forms defined above; their ownership, borrowing, lifetime and escape semantics are governed by Gate 2. A lifetime parameter is declared in the generic parameter list using an apostrophe followed by an identifier. The apostrophe-plus-identifier sequence is one lifetime token; a standalone apostrophe is a lexical error in H0 because character literals are not supported. Generic arguments in a call are recognized only when a balanced closing ">" is immediately followed by "(", so ordinary comparisons remain unambiguous. Record construction requires the reserved "new" keyword and cannot consume an "if"/loop block. A match is one expression form; when its value is discarded, it is used as an expression statement with a trailing semicolon. Match arms always produce an expression; block-valued arms are not part of H0.
@@ -984,7 +984,7 @@ Before Gate 1 approval, the technical review must validate that:
 - `Result`/`Option` variant construction and pattern syntax are consistent.
 - Trait and implementation grammar supports the static dispatch rules without implicit method injection.
 - Source profile declarations are recognized before profile-specific syntax and conflict with CLI selection deterministically.
-- Reference types are absent from the H0 grammar and must be rejected; any future syntax requires Gate 2 approval.
+- Reference types are present in the H0 grammar (§25.2, §28) with lifetime parameters; their ownership, borrowing, lifetime and escape semantics are governed by Gate 2. The grammar review must confirm tokenization of apostrophe-prefixed lifetime identifiers and unambiguous interaction with existing generic arguments.
 - Lexical, nesting, and source-size limits are enforceable and conformance-tested.
 
 This grammar is a review candidate, not a frozen parser contract. A reviewer may identify ambiguity or inconsistency; such findings must be resolved before Gate 1 is presented for final approval.
