@@ -184,13 +184,13 @@ Errors are reported in three phases:
 
 Conformance cases follow [conformance format v1](CONFORMANCE_FORMAT.md). The suite declares `language_version: "core-0"`. Each case has a stable id, complete source text, and expected result (success with stdout, or error with phase and code).
 
-## 9. Open design questions (flagged for review)
+## 9. Resolved design questions
 
-1. **Shadowing:** Inner-scope bindings shadow outer bindings of the same name. Is this the desired behavior, or should shadowing be rejected?
-2. **`?` operator:** Included in grammar with no operational effect in core-0. What should its semantics be in a future version (error propagation? effect checking?)
-3. **Capability declarations:** Declared but unused in core-0. What operations should require capabilities in a future version?
-4. **Integer literal range:** Parse-time overflow (e.g., `9223372036854775808`) is a `ParseError`. Should this be a separate code or remain `ParseError`?
-5. **`for` loop variable type:** The loop variable infers `Int` from the range bounds. Should an explicit type annotation be required?
+1. **Shadowing:** Resolved — **permitted**. Inner-scope bindings shadow outer bindings of the same name; shadowing is not a `DuplicateBinding` error. Verified by conformance case `CORE-007` (shadowed `sum` in `for` body does not affect outer binding).
+2. **`?` operator:** Resolved — **reserved**. Included in the grammar with no operational effect in core-0; `expr ?` returns the value unchanged. Semantics (error propagation, effect checking) are left to a future profile.
+3. **Capability declarations:** Resolved — **reserved**. Capabilities may be declared at program level but are unused in core-0; declaring an unused capability produces no observable behavior. Capability-requiring operations are left to a future profile.
+4. **Integer literal range:** Resolved — **`ParseError`**. Parse-time overflow (e.g., `9223372036854775808`) is reported as `ParseError` at parse time, not as a separate code.
+5. **`for` loop variable type:** Resolved — **inferred `Int`**. The loop variable infers `Int` from the range bounds; no explicit type annotation is required. The variable is immutable in the body.
 
 ## 10. Non-assertion
 
