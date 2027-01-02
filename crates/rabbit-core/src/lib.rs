@@ -1,4 +1,4 @@
-//! Minimal RABBIT core language implementation (core-0 and genesis-2).
+//! Minimal RABBIT core language implementation (core-0, genesis-2, genesis-3).
 //!
 //! A dependency-free lexer, recursive-descent parser, AST, diagnostics, and
 //! deterministic tree-walking interpreter. This is the executable reference
@@ -52,7 +52,7 @@ impl Diagnostic {
 ////////////////////////////////////////////////////////////////////////////////
 // Values
 
-/// A runtime value in Genesis 2 (extends core-0).
+/// A runtime value in Genesis 3 (extends genesis-2).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Int(i64),
@@ -63,6 +63,10 @@ pub enum Value {
     Bytes(Vec<u8>),
     Record(String, Vec<(String, Value)>),
     Union(String, Vec<(String, Value)>),
+    /// `Some(v)` or `None` — genesis-3 generic option.
+    Option(Box<Option<Value>>),
+    /// `Ok(v)` or `Err(e)` — genesis-3 generic result.
+    Result(Box<Result<Value, Value>>),
 }
 
 impl Value {
@@ -72,7 +76,20 @@ impl Value {
     pub fn as_string(&self) -> Option<&String> { match self { Value::String(s) => Some(s), _ => None } }
     pub fn as_seq(&self) -> Option<&[Value]> { match self { Value::Seq(v) => Some(v), _ => None } }
     pub fn as_bytes(&self) -> Option<&[u8]> { match self { Value::Bytes(b) => Some(b), _ => None } }
-    pub fn type_name(&self) -> String { match self { Value::Int(_) => "Int".to_string(), Value::Float(_) => "Float".to_string(), Value::Bool(_) => "Bool".to_string(), Value::String(_) => "String".to_string(), Value::Seq(_) => "Seq".to_string(), Value::Bytes(_) => "Bytes".to_string(), Value::Record(name, _) => name.clone(), Value::Union(name, _) => name.clone() } }
+    pub fn as_option(&self) -> Option<&Box<Option<Value>>> { match self { Value::Option(o) => Some(o), _ => None } }
+    pub fn as_result(&self) -> Option<&Box<Result<Value, Value>>> { match self { Value::Result(r) => Some(r), _ => None } }
+    pub fn type_name(&self) -> String { match self {
+        Value::Int(_) => "Int".to_string(),
+        Value::Float(_) => "Float".to_string(),
+        Value::Bool(_) => "Bool".to_string(),
+        Value::String(_) => "String".to_string(),
+        Value::Seq(_) => "Seq".to_string(),
+        Value::Bytes(_) => "Bytes".to_string(),
+        Value::Record(name, _) => name.clone(),
+        Value::Union(name, _) => name.clone(),
+        Value::Option(_) => "Option".to_string(),
+        Value::Result(_) => "Result".to_string(),
+    } }
 }
 
 impl std::fmt::Display for Value {
@@ -118,6 +135,14 @@ impl std::fmt::Display for Value {
                     write!(f, " }}")
                 }
             }
+            Value::Option(opt) => match &**opt {
+                Some(v) => write!(f, "Some({v})"),
+                None => write!(f, "None"),
+            },
+            Value::Result(res) => match &**res {
+                Ok(v) => write!(f, "Ok({v})"),
+                Err(e) => write!(f, "Err({e})"),
+            },
         }
     }
 }
@@ -224,6 +249,14 @@ pub enum Expression {
     SeqLiteral { elements: Vec<Expression>, span: SourceSpan },
     Index { object: Box<Expression>, index: Box<Expression>, span: SourceSpan },
     Match { scrutinee: Box<Expression>, arms: Vec<(Pattern, Expression)>, span: SourceSpan },
+    /// `Some(expr)` — genesis-3 Option construction.
+    Some { inner: Box<Expression>, span: SourceSpan },
+    /// `None` — genesis-3 Option construction (absent value).
+    None { span: SourceSpan },
+    /// `Ok(expr)` — genesis-3 Result construction (success).
+    Ok { inner: Box<Expression>, span: SourceSpan },
+    /// `Err(expr)` — genesis-3 Result construction (error).
+    Err { inner: Box<Expression>, span: SourceSpan },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,6 +293,9 @@ enum TokenKind {
     Genesis, Fn,
     Record, Union, Match, New,
     IntType, FloatType, BoolType, StringType, True, False,
+    // Genesis 3 generics: Option and Result are handled as identifiers
+    // followed by '<' in parse_type (like Seq). Some/None/Ok/Err remain
+    // identifiers; the parser intercepts them contextually in parse_primary.
     LeftParen, RightParen, LeftBrace, RightBrace, LeftBracket, RightBracket,
     Dot, Colon, Semicolon, Comma, Equal, EqualEqual,
     Bang, BangEqual, AndAnd, OrOr,
@@ -424,6 +460,10 @@ impl Lexer {
                         "genesis" => TokenKind::Genesis, "fn" => TokenKind::Fn, "return" => TokenKind::Return,
                         "record" => TokenKind::Record, "union" => TokenKind::Union, "match" => TokenKind::Match,
                         "new" => TokenKind::New,
+                        // Genesis 3: Option/Result are identifiers in type position
+                        // (handled in parse_type when followed by '<').
+                        // Some/None/Ok/Err remain identifiers; parser handles
+                        // them contextually in parse_primary.
                         _ => TokenKind::Ident(text.to_string()),
                     };
                     Token { kind, offset: start }
@@ -465,8 +505,8 @@ impl Parser {
         // Optional genesis profile prefix: "genesis 2;"
         if self.match_token(TokenKind::Genesis) {
             match &self.peek().kind {
-                TokenKind::Integer(2) => { self.advance(); }
-                _ => return Err(Diagnostic::parse("ParseError", "expected profile version '2' after 'genesis'", self.peek().offset)),
+                TokenKind::Integer(2) | TokenKind::Integer(3) => { self.advance(); }
+                _ => return Err(Diagnostic::parse("ParseError", "expected profile version '2' or '3' after 'genesis'", self.peek().offset)),
             }
             self.expect(TokenKind::Semicolon, "expected ';' after genesis profile declaration")?;
         }
@@ -725,6 +765,20 @@ impl Parser {
                         self.expect(TokenKind::Greater, "expected '>' after sequence element type")?;
                         Ok(Type::Seq(Box::new(elem))) // parameterized sequence type
                     }
+                    "Option" if self.peek().kind == TokenKind::Less => {
+                        self.advance(); // consume '<'
+                        let elem = self.parse_type()?;
+                        self.expect(TokenKind::Greater, "expected '>' after Option element type")?;
+                        Ok(Type::Option(Box::new(elem))) // parameterized option type
+                    }
+                    "Result" if self.peek().kind == TokenKind::Less => {
+                        self.advance(); // consume '<'
+                        let ok_ty = self.parse_type()?;
+                        self.expect(TokenKind::Comma, "expected ',' after Result OK type")?;
+                        let err_ty = self.parse_type()?;
+                        self.expect(TokenKind::Greater, "expected '>' after Result error type")?;
+                        Ok(Type::Result(Box::new(ok_ty), Box::new(err_ty))) // parameterized result type
+                    }
                     _ => Ok(Type::Record(name)), // nominal type; checker validates record vs union
                 }
             }
@@ -736,7 +790,7 @@ impl Parser {
     }
 
     fn parse_pattern(&mut self) -> Result<Pattern, Diagnostic> {
-        let start = self.peek().offset;
+        let _start = self.peek().offset;
         match &self.peek().kind {
             TokenKind::Ident(name) if name == "_" => {
                 self.advance();
@@ -964,6 +1018,26 @@ impl Parser {
             TokenKind::Ident(name) => {
                 let name = name.clone();
                 self.advance();
+                // Genesis 3: Some(expr), Ok(expr), Err(expr) — generic constructors.
+                // These must be intercepted before the function-call branch because
+                // `Some`/`Ok`/`Err` are identifiers, not keywords.
+                if (name == "Some" || name == "Ok" || name == "Err") && self.match_token(TokenKind::LeftParen) {
+                    let inner = self.parse_expression()?;
+                    self.expect(TokenKind::RightParen, &format!("expected ')' after '{name}' argument"))?;
+                    let expr = match name.as_str() {
+                        "Some" => Expression::Some { inner: Box::new(inner), span: self.span_of(start, self.peek().offset) },
+                        "Ok" => Expression::Ok { inner: Box::new(inner), span: self.span_of(start, self.peek().offset) },
+                        "Err" => Expression::Err { inner: Box::new(inner), span: self.span_of(start, self.peek().offset) },
+                        _ => unreachable!(),
+                    };
+                    return Ok(expr);
+                }
+                // Genesis 3: None (absent value) — only when NOT followed by '{'.
+                // `None {}` is genesis-2 union unit-variant construction and is
+                // handled by the union-construct branch below.
+                if name == "None" && !matches!(&self.peek().kind, TokenKind::LeftBrace) {
+                    return Ok(Expression::None { span: self.span_of(start, self.peek().offset) });
+                }
                 if self.match_token(TokenKind::LeftParen) {
                     let mut args = Vec::new();
                     if !self.match_token(TokenKind::RightParen) {
@@ -1065,7 +1139,9 @@ impl Expression {
             Expression::Call { span: s, .. } | Expression::PostfixQuestion { span: s, .. } |
             Expression::FieldAccess { span: s, .. } | Expression::RecordConstruct { span: s, .. } |
             Expression::UnionConstruct { span: s, .. } | Expression::SeqLiteral { span: s, .. } |
-            Expression::Index { span: s, .. } | Expression::Match { span: s, .. } => *s,
+            Expression::Index { span: s, .. } | Expression::Match { span: s, .. } |
+            Expression::Some { span: s, .. } | Expression::None { span: s, .. } |
+            Expression::Ok { span: s, .. } | Expression::Err { span: s, .. } => *s,
         }
     }
 }
@@ -1157,7 +1233,7 @@ impl Checker {
                 Value::Float(_) => Ok(Type::Float),
                 Value::Bool(_) => Ok(Type::Bool),
                 Value::String(_) => Ok(Type::String),
-                Value::Seq(_) | Value::Bytes(_) | Value::Record(..) | Value::Union(..) => {
+                Value::Seq(_) | Value::Bytes(_) | Value::Record(..) | Value::Union(..) | Value::Option(_) | Value::Result(_) => {
                     Err(Diagnostic::type_error("TypeMismatch", format!("literal of type '{}' cannot be used in an expression", v.type_name()), Some(span.start_byte)))
                 }
             },
@@ -1246,11 +1322,32 @@ impl Checker {
                     Err(Diagnostic::type_error("UndefinedName", format!("function '{name}' is not defined"), Some(span.start_byte)))
                 }
             }
+            Expression::Some { inner, span: _ } => {
+                let inner_ty = self.check_expression(inner)?;
+                Ok(Type::Option(Box::new(inner_ty)))
+            }
+            Expression::None { span: _ } => {
+                // Type parameter inferred from context at the binding site;
+                // Int is a placeholder default.
+                Ok(Type::Option(Box::new(Type::Int)))
+            }
+            Expression::Ok { inner, span: _ } => {
+                let inner_ty = self.check_expression(inner)?;
+                // Error type parameter inferred from context; Int is a placeholder default.
+                Ok(Type::Result(Box::new(inner_ty), Box::new(Type::Int)))
+            }
+            Expression::Err { inner, span: _ } => {
+                let inner_ty = self.check_expression(inner)?;
+                // OK type parameter inferred from context; Int is a placeholder default.
+                Ok(Type::Result(Box::new(Type::Int), Box::new(inner_ty)))
+            }
             Expression::PostfixQuestion { inner, span } => {
                 let inner_ty = self.check_expression(inner)?;
                 match inner_ty {
-                    Type::Union(_) => Ok(Type::Int), // payload type not statically known; checked at runtime
-                    other => Err(Diagnostic::type_error("TypeMismatch", format!("unwrap expects a union value, found {}", other.name()), Some(span.start_byte))),
+                    Type::Option(elem_ty) => Ok((*elem_ty).clone()),
+                    Type::Result(elem_ty, _) => Ok((*elem_ty).clone()),
+                    Type::Union(_) => Ok(Type::Int), // genesis-2 union-encoded ?: payload type not statically known
+                    other => Err(Diagnostic::type_error("TypeMismatch", format!("unwrap expects Option<T> or Result<T, E>, found {}", other.name()), Some(span.start_byte))),
                 }
             }
             Expression::SeqLiteral { elements, span } => {
@@ -1357,6 +1454,56 @@ impl Checker {
         }
     }
 
+    /// Check an expression against an expected type, using the expected type
+    /// to infer type parameters for `None` (any `Option<T>`) and `Err(e)`
+    /// (any `Result<T, E>` where `e: E`). Falls back to `check_expression`
+    /// for all other expressions.
+    fn check_expression_expected(&mut self, expr: &Expression, expected: &Type) -> Result<Type, Diagnostic> {
+        match expr {
+            Expression::None { span } => {
+                if let Type::Option(_) = expected {
+                    Ok(expected.clone())
+                } else {
+                    Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found None", expected.name()), Some(span.start_byte)))
+                }
+            }
+            Expression::Some { inner, span } => {
+                if let Type::Option(elem_ty) = expected {
+                    let inner_ty = self.check_expression_expected(inner, &elem_ty)?;
+                    if inner_ty != **elem_ty {
+                        return Err(Diagnostic::type_error("TypeMismatch", format!("Some payload expects type {}, found {}", elem_ty.name(), inner_ty.name()), Some(span.start_byte)));
+                    }
+                    Ok(expected.clone())
+                } else {
+                    Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found Some", expected.name()), Some(span.start_byte)))
+                }
+            }
+            Expression::Err { inner, span } => {
+                if let Type::Result(_, err_ty) = expected {
+                    let inner_ty = self.check_expression(inner)?;
+                    if inner_ty != **err_ty {
+                        return Err(Diagnostic::type_error("TypeMismatch", format!("Err payload expects type {}, found {}", err_ty.name(), inner_ty.name()), Some(span.start_byte)));
+                    }
+                    Ok(expected.clone())
+                } else {
+                    Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found Err", expected.name()), Some(span.start_byte)))
+                }
+            }
+            Expression::Ok { inner, span } => {
+                if let Type::Result(ok_ty, _) = expected {
+                    let inner_ty = self.check_expression_expected(inner, &ok_ty)?;
+                    if inner_ty != **ok_ty {
+                        return Err(Diagnostic::type_error("TypeMismatch", format!("Ok payload expects type {}, found {}", ok_ty.name(), inner_ty.name()), Some(span.start_byte)));
+                    }
+                    Ok(expected.clone())
+                } else {
+                    Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found Ok", expected.name()), Some(span.start_byte)))
+                }
+            }
+            _ => self.check_expression(expr),
+        }
+    }
+
     /// Check a pattern against an expected type, declaring any bindings it
     /// introduces into the current scope.
     fn check_pattern(&mut self, pattern: &Pattern, expected: &Type, span: &SourceSpan) -> Result<(), Diagnostic> {
@@ -1442,8 +1589,8 @@ impl Checker {
     fn check_statement(&mut self, stmt: &Statement) -> Result<(), Diagnostic> {
         match stmt {
             Statement::SeedBinding { name, ty, value, span } => {
-                let value_ty = self.check_expression(value)?;
                 let expected = self.nominal_type(ty);
+                let value_ty = self.check_expression_expected(value, &expected)?;
                 if value_ty != expected {
                     return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", expected.name(), value_ty.name()), Some(span.start_byte)));
                 }
@@ -1451,8 +1598,8 @@ impl Checker {
                 Ok(())
             }
             Statement::MutBinding { name, ty, value, span } => {
-                let value_ty = self.check_expression(value)?;
                 let expected = self.nominal_type(ty);
+                let value_ty = self.check_expression_expected(value, &expected)?;
                 if value_ty != expected {
                     return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", expected.name(), value_ty.name()), Some(span.start_byte)));
                 }
@@ -1542,7 +1689,7 @@ impl Checker {
             }
             Statement::Return { expression, span } => {
                 let return_ty = self.current_return_ty.clone().ok_or_else(|| Diagnostic::type_error("ParseError", "return outside a function", Some(span.start_byte)))?;
-                let expr_ty = self.check_expression(expression)?;
+                let expr_ty = self.check_expression_expected(expression, &return_ty)?;
                 if expr_ty != return_ty {
                     return Err(Diagnostic::type_error("TypeMismatch", format!("return type mismatch: expected {}, found {}", return_ty.name(), expr_ty.name()), Some(span.start_byte)));
                 }
@@ -1579,16 +1726,16 @@ impl Checker {
         for decl in &program.declarations {
             match decl {
                 Declaration::SeedBinding { name, ty, value, span } => {
-                    let value_ty = self.check_expression(value)?;
                     let expected = self.nominal_type(ty);
+                    let value_ty = self.check_expression_expected(value, &expected)?;
                     if value_ty != expected {
                         return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", expected.name(), value_ty.name()), Some(span.start_byte)));
                     }
                     self.declare(name, expected.clone(), false, *span);
                 }
                 Declaration::MutBinding { name, ty, value, span } => {
-                    let value_ty = self.check_expression(value)?;
                     let expected = self.nominal_type(ty);
+                    let value_ty = self.check_expression_expected(value, &expected)?;
                     if value_ty != expected {
                         return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", expected.name(), value_ty.name()), Some(span.start_byte)));
                     }
@@ -1916,6 +2063,7 @@ impl Interpreter {
                                 Type::Int => Ok(Value::Int(0)),
                                 Type::Bool => Ok(Value::Bool(false)),
                                 Type::String => Ok(Value::String(String::new())),
+                                Type::Option(_) => Ok(Value::Option(Box::new(None))),
                                 _ => Ok(Value::String(String::new())),
                             }
                         }
@@ -1929,10 +2077,17 @@ impl Interpreter {
             Expression::PostfixQuestion { inner, span } => {
                 let v = self.eval_expression(inner)?;
                 match v {
+                    // Genesis 3: dedicated Option/Result values
+                    Value::Option(opt) => match opt.as_ref() {
+                        Some(v) => Ok(v.clone()),
+                        None => Err(Diagnostic::runtime_error("NoValue", "cannot unwrap an absent value", Some(span.start_byte))),
+                    },
+                    Value::Result(res) => match res.as_ref() {
+                        Ok(v) => Ok(v.clone()),
+                        Err(_e) => Err(Diagnostic::runtime_error("NoValue", "cannot unwrap an error value", Some(span.start_byte))),
+                    },
+                    // Genesis 2: union-encoded Option/Result (backward compatible)
                     Value::Union(name, fields) => match name.as_str() {
-                        // Unwrap single-payload Option/Result encodings:
-                        // `Some { value }` / `Ok { value }` yield the payload;
-                        // `None` / `Err` abort with a runtime error.
                         "Some" | "Ok" => {
                             if fields.len() != 1 {
                                 return Err(Diagnostic::runtime_error("TypeMismatch", format!("unwrap expects a single payload field, found {}", fields.len()), Some(span.start_byte)));
@@ -1996,6 +2151,19 @@ impl Interpreter {
                     }
                 }
                 Err(Diagnostic::runtime_error("NoMatchingArm", "no match arm matched the scrutinee value", Some(span.start_byte)))
+            }
+            Expression::Some { inner, span: _ } => {
+                let v = self.eval_expression(inner)?;
+                Ok(Value::Option(Box::new(Some(v))))
+            }
+            Expression::None { span: _ } => Ok(Value::Option(Box::new(None))),
+            Expression::Ok { inner, span: _ } => {
+                let v = self.eval_expression(inner)?;
+                Ok(Value::Result(Box::new(Ok(v))))
+            }
+            Expression::Err { inner, span: _ } => {
+                let e = self.eval_expression(inner)?;
+                Ok(Value::Result(Box::new(Err(e))))
             }
         }
     }
@@ -2259,7 +2427,7 @@ mod tests {
 
     #[test]
     fn genesis_2_unknown_profile_version() {
-        let result = run("genesis 3;\nsprout main() { echo(1); }");
+        let result = run("genesis 4;\nsprout main() { echo(1); }");
         assert!(matches!(result, Err(Diagnostic { phase: Phase::Parse, code: "ParseError", .. })));
     }
 
@@ -2423,5 +2591,73 @@ mod tests {
     fn genesis_2_question_non_union_errors() {
         let result = run("genesis 2;\nsprout main() { seed x: Int = 5; echo(x?); }");
         assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "TypeMismatch", .. })));
+    }
+
+    // ---- Genesis 3: generics (Option/Result) ----
+
+    #[test]
+    fn genesis_3_option_some() {
+        let result = run("genesis 3;\nsprout main() { seed x: Option<Int> = Some(42); echo(x?); }");
+        assert_eq!(result, Ok(vec!["42".to_string()]));
+    }
+
+    #[test]
+    fn genesis_3_option_none_runtime_error() {
+        let result = run("genesis 3;\nsprout main() { seed x: Option<Int> = None; echo(x?); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Runtime, code: "NoValue", .. })));
+    }
+
+    #[test]
+    fn genesis_3_result_ok() {
+        let result = run("genesis 3;\nsprout main() { seed r: Result<Int, String> = Ok(7); echo(r?); }");
+        assert_eq!(result, Ok(vec!["7".to_string()]));
+    }
+
+    #[test]
+    fn genesis_3_result_err_runtime_error() {
+        let result = run("genesis 3;\nsprout main() { seed r: Result<Int, String> = Err(\"bad\"); echo(r?); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Runtime, code: "NoValue", .. })));
+    }
+
+    #[test]
+    fn genesis_3_option_display() {
+        let result = run("genesis 3;\nsprout main() { seed x: Option<Int> = Some(3); echo(x); }");
+        assert_eq!(result, Ok(vec!["Some(3)".to_string()]));
+    }
+
+    #[test]
+    fn genesis_3_result_display() {
+        let result = run("genesis 3;\nsprout main() { seed r: Result<Int, String> = Err(\"nope\"); echo(r); }");
+        assert_eq!(result, Ok(vec!["Err(nope)".to_string()]));
+    }
+
+    #[test]
+    fn genesis_3_function_returns_option() {
+        let result = run("genesis 3;\nfn head(xs: Seq<Int>): Option<Int> { seed r: Option<Int> = Some(xs[0]); return r; }\nsprout main() { seed xs: Seq<Int> = [1, 2, 3]; echo(head(xs)?); }");
+        assert_eq!(result, Ok(vec!["1".to_string()]));
+    }
+
+    #[test]
+    fn genesis_3_function_returns_result() {
+        let result = run("genesis 3;\nfn divide(a: Int, b: Int): Result<Int, String> { if b == 0 { return Err(\"div by zero\"); } return Ok(a / b); }\nsprout main() { echo(divide(10, 2)?); }");
+        assert_eq!(result, Ok(vec!["5".to_string()]));
+    }
+
+    #[test]
+    fn genesis_3_question_on_non_option_type_error() {
+        let result = run("genesis 3;\nsprout main() { seed x: Int = 5; echo(x?); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "TypeMismatch", .. })));
+    }
+
+    #[test]
+    fn genesis_3_nested_generics() {
+        let result = run("genesis 3;\nsprout main() { seed x: Option<Result<Int, String>> = Some(Ok(5)); echo(x??); }");
+        assert_eq!(result, Ok(vec!["5".to_string()]));
+    }
+
+    #[test]
+    fn genesis_3_genesis_prefix_version_3() {
+        let result = run("genesis 3;\nsprout main() { echo(1); }");
+        assert_eq!(result, Ok(vec!["1".to_string()]));
     }
 }

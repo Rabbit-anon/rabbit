@@ -84,7 +84,7 @@
     },
     {
       "id": "GEN-2-206",
-      "source": "genesis 3;\nsprout main() { echo(1); }",
+      "source": "genesis 4;\nsprout main() { echo(1); }",
       "expected": { "status": "error", "phase": "parse", "code": "ParseError" }
     },
     {

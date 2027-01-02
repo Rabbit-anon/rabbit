@@ -40,7 +40,8 @@ The hyphen reads source from standard input. The interpreter prints one line per
 `crates/rabbit-core` is the dependency-free executable reference implementation (lexer, recursive-descent parser, typed checker, deterministic tree-walking interpreter) for two language profiles:
 
 - **core-0** (default): the minimal executable subset — Int/Bool, `seed`/`let mut` bindings, `if`/`for`/`while`/`loop`, `break`/`continue`, `echo`, checked arithmetic. Defined in [`spec/CORE_LANGUAGE_MINIMAL.md`](spec/CORE_LANGUAGE_MINIMAL.md); conformance suite [`tests/conformance/core-0.json`](tests/conformance/core-0.json).
-- **genesis-2**: additive expansion selected by a source file beginning with `genesis 2;` — adds `fn` declarations with typed parameters and return values, `return` statements, the `String` type with string literals (escapes `\"`, `\\`, `\n`, `\t`, `\r`), `Float64` literals and arithmetic, record and tagged-union declarations, record construction (`new`), field access, pattern matching (`match` with constructor, record, literal, and wildcard patterns), sequence literals (`[1, 2, 3]`), `Bytes` via `bytes(...)`, postfix indexing (`s[i]`), and `len`. Defined in [`spec/GENESIS_2.md`](spec/GENESIS_2.md); conformance suite [`tests/conformance/genesis-2.json`](tests/conformance/genesis-2.json).
+- **genesis-2**: additive expansion selected by a source file beginning with `genesis 2;` — adds `fn` declarations with typed parameters and return values, `return` statements, the `String` type with string literals (escapes `\"`, `\\`, `\n`, `\t`, `\r`), `Float64` literals and arithmetic, record and tagged-union declarations, record construction (`new`), field access, pattern matching (`match` with constructor, record, literal, and wildcard patterns), sequence literals (`[1, 2, 3]`), `Bytes` via `bytes(...)`, postfix indexing (`s[i]`), `len`, and the `?` unwrap operator for union-encoded Option/Result. Defined in [`spec/GENESIS_2.md`](spec/GENESIS_2.md); conformance suite [`tests/conformance/genesis-2.json`](tests/conformance/genesis-2.json).
+- **genesis-3**: additive expansion selected by a source file beginning with `genesis 3;` — adds parametric polymorphism with `Option<T>` and `Result<T, E>` generic types, dedicated `Value::Option`/`Value::Result` runtime representation, construction syntax (`Some(expr)`, `None`, `Ok(expr)`, `Err(expr)`), and a type-aware `?` unwrap operator. Defined in [`spec/GENESIS_3.md`](spec/GENESIS_3.md); conformance suite [`tests/conformance/genesis-3.json`](tests/conformance/genesis-3.json).
 
 Each profile's expected behavior is established exclusively by its executable conformance suite; a spec document is not an implementation claim. `cargo test --workspace` runs every conformance case plus unit tests across all workspace crates.
 
@@ -66,6 +67,7 @@ The `rabbit-semantics` crate lowers the implemented Genesis source subset into a
 - [Computational Foundations](spec/COMPUTATIONAL_FOUNDATIONS.md) — proposed value, memory/resource, concurrency, type, and error semantics.
 - [Core Language Minimal](spec/CORE_LANGUAGE_MINIMAL.md) — normative core-0 profile: minimal executable subset with Int/Bool, bindings, control flow, and checked arithmetic.
 - [Genesis 2 — Language Expansion](spec/GENESIS_2.md) — proposed normative draft: additive expansion over core-0 adding `fn`, `return`, and the `String` type, selected by the `genesis 2;` profile prefix. The executable implementation additionally provides `Float64`, records, tagged unions, field access, pattern matching, sequences, and `Bytes`, all covered by `tests/conformance/genesis-2.json`.
+- [Genesis 3 — Generics and Option/Result](spec/GENESIS_3.md) — proposed normative draft: additive expansion over genesis-2 adding `Option<T>` and `Result<T, E>` generic types with dedicated runtime representation, `Some`/`None`/`Ok`/`Err` construction syntax, and a type-aware `?` unwrap operator. Covered by `tests/conformance/genesis-3.json`.
 - [Core Language Draft](spec/CORE_LANGUAGE.md) — current narrow syntax and semantic experiment.
 - [Conformance Format](spec/CONFORMANCE_FORMAT.md) — machine-readable test format and Genesis 0 profile.
 - [Formal Core Semantics](spec/FORMAL_SEMANTICS.md) — formal rules and resolved Genesis 0 decisions; still non-normative outside the executable subset.
@@ -75,7 +77,7 @@ The `rabbit-semantics` crate lowers the implemented Genesis source subset into a
 
 - `spec/` — normative and proposed language/semantics documents.
 - `research/` — hypotheses, prior-art notes, algorithm proposals, and experiment protocols.
-- `crates/` — `rabbit-core` (dependency-free executable reference interpreter for the core-0 and genesis-2 profiles), `rabbit-eval`, `rabbit-semantics`, and `rabbit-syntax` (temporary Rust bootstrap tooling for the Genesis source subset).
+- `crates/` — `rabbit-core` (dependency-free executable reference interpreter for the core-0, genesis-2, and genesis-3 profiles), `rabbit-eval`, `rabbit-semantics`, and `rabbit-syntax` (temporary Rust bootstrap tooling for the Genesis source subset).
 - `tests/` — versioned JSON conformance suites and their schema.
 
 ## Genesis non-goals
