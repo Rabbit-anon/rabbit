@@ -4,11 +4,48 @@ pub mod source_map;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
-    Ident(String), Integer(i64), Genesis, Sprout, Seed, Echo, If, Else, For, In,
-    IntType, BoolType, True, False, Let, Mut, While, Loop, Break, Continue,
-    LeftParen, RightParen, LeftBrace, RightBrace, Colon, Semicolon,
-    Equal, EqualEqual, Bang, BangEqual, AndAnd, OrOr, Less, LessEqual, Greater, GreaterEqual, DotDot,
-    Plus, Minus, Star, Slash, Eof,
+    Ident(String),
+    Integer(i64),
+    Genesis,
+    Sprout,
+    Seed,
+    Echo,
+    If,
+    Else,
+    For,
+    In,
+    IntType,
+    BoolType,
+    True,
+    False,
+    Let,
+    Mut,
+    While,
+    Loop,
+    Break,
+    Continue,
+    LeftParen,
+    RightParen,
+    LeftBrace,
+    RightBrace,
+    Colon,
+    Semicolon,
+    Equal,
+    EqualEqual,
+    Bang,
+    BangEqual,
+    AndAnd,
+    OrOr,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    DotDot,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Eof,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -18,7 +55,12 @@ pub struct SourceSpan {
 }
 
 impl SourceSpan {
-    pub const fn new(start_byte: usize, end_byte: usize) -> Self { Self { start_byte, end_byte } }
+    pub const fn new(start_byte: usize, end_byte: usize) -> Self {
+        Self {
+            start_byte,
+            end_byte,
+        }
+    }
 
     pub fn is_valid_for(self, source: &str) -> bool {
         self.start_byte <= self.end_byte
@@ -29,10 +71,18 @@ impl SourceSpan {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Token { pub kind: TokenKind, pub offset: usize, pub span: SourceSpan }
+pub struct Token {
+    pub kind: TokenKind,
+    pub offset: usize,
+    pub span: SourceSpan,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParseError { pub offset: usize, pub span: SourceSpan, pub message: String }
+pub struct ParseError {
+    pub offset: usize,
+    pub span: SourceSpan,
+    pub message: String,
+}
 
 impl std::fmt::Display for ParseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -42,7 +92,11 @@ impl std::fmt::Display for ParseError {
 impl std::error::Error for ParseError {}
 
 fn error_span(span: SourceSpan, message: impl Into<String>) -> ParseError {
-    ParseError { offset: span.start_byte, span, message: message.into() }
+    ParseError {
+        offset: span.start_byte,
+        span,
+        message: message.into(),
+    }
 }
 
 pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
@@ -51,36 +105,65 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
     let mut i = 0;
     while i < bytes.len() {
         let b = bytes[i];
-        if b.is_ascii_whitespace() { i += 1; continue; }
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
         if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
             i += 2;
-            while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' { i += 1; }
+            while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
+                i += 1;
+            }
             continue;
         }
         if b.is_ascii_alphabetic() || b == b'_' {
             let start = i;
             i += 1;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') { i += 1; }
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
             let kind = match &source[start..i] {
-                "genesis" => TokenKind::Genesis, "sprout" => TokenKind::Sprout, "seed" => TokenKind::Seed, "echo" => TokenKind::Echo,
-                "if" => TokenKind::If, "else" => TokenKind::Else, "for" => TokenKind::For, "in" => TokenKind::In,
-                "Int" => TokenKind::IntType, "Bool" => TokenKind::BoolType,
-                "let" => TokenKind::Let, "mut" => TokenKind::Mut,
-                "while" => TokenKind::While, "loop" => TokenKind::Loop,
-                "break" => TokenKind::Break, "continue" => TokenKind::Continue,
-                "true" => TokenKind::True, "false" => TokenKind::False,
+                "genesis" => TokenKind::Genesis,
+                "sprout" => TokenKind::Sprout,
+                "seed" => TokenKind::Seed,
+                "echo" => TokenKind::Echo,
+                "if" => TokenKind::If,
+                "else" => TokenKind::Else,
+                "for" => TokenKind::For,
+                "in" => TokenKind::In,
+                "Int" => TokenKind::IntType,
+                "Bool" => TokenKind::BoolType,
+                "let" => TokenKind::Let,
+                "mut" => TokenKind::Mut,
+                "while" => TokenKind::While,
+                "loop" => TokenKind::Loop,
+                "break" => TokenKind::Break,
+                "continue" => TokenKind::Continue,
+                "true" => TokenKind::True,
+                "false" => TokenKind::False,
                 word => TokenKind::Ident(word.to_owned()),
             };
-            tokens.push(Token { kind, offset: start, span: SourceSpan::new(start, i) });
+            tokens.push(Token {
+                kind,
+                offset: start,
+                span: SourceSpan::new(start, i),
+            });
             continue;
         }
         if b.is_ascii_digit() {
             let start = i;
             i += 1;
-            while i < bytes.len() && bytes[i].is_ascii_digit() { i += 1; }
-            let value = source[start..i].parse::<i64>()
-                .map_err(|_| error_span(SourceSpan::new(start, i), "integer literal is out of range"))?;
-            tokens.push(Token { kind: TokenKind::Integer(value), offset: start, span: SourceSpan::new(start, i) });
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            let value = source[start..i].parse::<i64>().map_err(|_| {
+                error_span(SourceSpan::new(start, i), "integer literal is out of range")
+            })?;
+            tokens.push(Token {
+                kind: TokenKind::Integer(value),
+                offset: start,
+                span: SourceSpan::new(start, i),
+            });
             continue;
         }
         let (kind, width) = match b {
@@ -92,53 +175,121 @@ pub fn lex(source: &str) -> Result<Vec<Token>, ParseError> {
             b'<' if bytes.get(i + 1) == Some(&b'=') => (TokenKind::LessEqual, 2),
             b'>' if bytes.get(i + 1) == Some(&b'=') => (TokenKind::GreaterEqual, 2),
             b'.' if bytes.get(i + 1) == Some(&b'.') => (TokenKind::DotDot, 2),
-            b'(' => (TokenKind::LeftParen, 1), b')' => (TokenKind::RightParen, 1),
-            b'{' => (TokenKind::LeftBrace, 1), b'}' => (TokenKind::RightBrace, 1),
-            b':' => (TokenKind::Colon, 1), b';' => (TokenKind::Semicolon, 1),
-            b'=' => (TokenKind::Equal, 1), b'<' => (TokenKind::Less, 1), b'>' => (TokenKind::Greater, 1),
-            b'+' => (TokenKind::Plus, 1), b'-' => (TokenKind::Minus, 1),
-            b'*' => (TokenKind::Star, 1), b'/' => (TokenKind::Slash, 1),
+            b'(' => (TokenKind::LeftParen, 1),
+            b')' => (TokenKind::RightParen, 1),
+            b'{' => (TokenKind::LeftBrace, 1),
+            b'}' => (TokenKind::RightBrace, 1),
+            b':' => (TokenKind::Colon, 1),
+            b';' => (TokenKind::Semicolon, 1),
+            b'=' => (TokenKind::Equal, 1),
+            b'<' => (TokenKind::Less, 1),
+            b'>' => (TokenKind::Greater, 1),
+            b'+' => (TokenKind::Plus, 1),
+            b'-' => (TokenKind::Minus, 1),
+            b'*' => (TokenKind::Star, 1),
+            b'/' => (TokenKind::Slash, 1),
             _ => {
                 let character = source[i..].chars().next().expect("i is within source");
-                return Err(error_span(SourceSpan::new(i, i + character.len_utf8()),
-                    format!("unexpected character '{}'", character)));
-            },
+                return Err(error_span(
+                    SourceSpan::new(i, i + character.len_utf8()),
+                    format!("unexpected character '{}'", character),
+                ));
+            }
         };
-        tokens.push(Token { kind, offset: i, span: SourceSpan::new(i, i + width) });
+        tokens.push(Token {
+            kind,
+            offset: i,
+            span: SourceSpan::new(i, i + width),
+        });
         i += width;
     }
-    tokens.push(Token { kind: TokenKind::Eof, offset: source.len(), span: SourceSpan::new(source.len(), source.len()) });
+    tokens.push(Token {
+        kind: TokenKind::Eof,
+        offset: source.len(),
+        span: SourceSpan::new(source.len(), source.len()),
+    });
     Ok(tokens)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TypeName { Int, Bool }
+pub enum TypeName {
+    Int,
+    Bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Program { pub span: SourceSpan, pub language_version: u32, pub name: String, pub statements: Vec<Statement> }
+pub struct Program {
+    pub span: SourceSpan,
+    pub language_version: u32,
+    pub name: String,
+    pub statements: Vec<Statement>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Statement {
-    Located { span: SourceSpan, statement: Box<Statement> },
-    Binding { name: String, ty: TypeName, value: Expr, mutable: bool },
-    Assignment { name: String, target_span: SourceSpan, value: Expr },
+    Located {
+        span: SourceSpan,
+        statement: Box<Statement>,
+    },
+    Binding {
+        name: String,
+        ty: TypeName,
+        value: Expr,
+        mutable: bool,
+    },
+    Assignment {
+        name: String,
+        target_span: SourceSpan,
+        value: Expr,
+    },
     Output(Expr),
-    If { condition: Expr, then_body: Vec<Statement>, else_body: Vec<Statement> },
-    ForRange { name: String, start: Expr, end: Expr, body: Vec<Statement> },
-    While { condition: Expr, body: Vec<Statement> },
-    Loop { body: Vec<Statement> },
+    If {
+        condition: Expr,
+        then_body: Vec<Statement>,
+        else_body: Vec<Statement>,
+    },
+    ForRange {
+        name: String,
+        start: Expr,
+        end: Expr,
+        body: Vec<Statement>,
+    },
+    While {
+        condition: Expr,
+        body: Vec<Statement>,
+    },
+    Loop {
+        body: Vec<Statement>,
+    },
     Break,
     Continue,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr {
-    Located { span: SourceSpan, expression: Box<Expr> },
-    Integer(i64), Boolean(bool), Name(String),
-    Binary { op: BinaryOp, left: Box<Expr>, right: Box<Expr> },
-    Compare { op: CompareOp, left: Box<Expr>, right: Box<Expr> },
+    Located {
+        span: SourceSpan,
+        expression: Box<Expr>,
+    },
+    Integer(i64),
+    Boolean(bool),
+    Name(String),
+    Binary {
+        op: BinaryOp,
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
+    Compare {
+        op: CompareOp,
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
     Not(Box<Expr>),
-    Logical { op: LogicalOp, left: Box<Expr>, right: Box<Expr> },
+    Logical {
+        op: LogicalOp,
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
 }
 
 impl Statement {
@@ -160,13 +311,28 @@ impl Expr {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BinaryOp { Add, Subtract, Multiply, Divide }
+pub enum BinaryOp {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CompareOp { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual }
+pub enum CompareOp {
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LogicalOp { And, Or }
+pub enum LogicalOp {
+    And,
+    Or,
+}
 
 pub fn parse(source: &str) -> Result<Program, ParseError> {
     Parser::new(lex(source)?).program()
@@ -226,28 +392,42 @@ impl Parser {
         self.expression_nesting_depth -= 1;
         result
     }
-    fn current(&self) -> &Token { &self.tokens[self.current] }
+    fn current(&self) -> &Token {
+        &self.tokens[self.current]
+    }
     fn advance(&mut self) -> Token {
         let token = self.tokens[self.current].clone();
-        if !matches!(token.kind, TokenKind::Eof) { self.current += 1; }
+        if !matches!(token.kind, TokenKind::Eof) {
+            self.current += 1;
+        }
         token
     }
     fn consume(&mut self, expected: TokenKind, message: &str) -> Result<Token, ParseError> {
-        if self.current().kind == expected { Ok(self.advance()) }
-        else { Err(error_span(self.current().span, message)) }
+        if self.current().kind == expected {
+            Ok(self.advance())
+        } else {
+            Err(error_span(self.current().span, message))
+        }
     }
     fn identifier(&mut self, message: &str) -> Result<String, ParseError> {
         let token = self.advance();
         match token.kind {
             TokenKind::Ident(name) => Ok(name),
             kind if self.language_version == 0 => match kind {
-                TokenKind::Genesis => Ok("genesis".into()), TokenKind::If => Ok("if".into()),
-                TokenKind::Else => Ok("else".into()), TokenKind::For => Ok("for".into()),
-                TokenKind::In => Ok("in".into()), TokenKind::BoolType => Ok("Bool".into()),
-                TokenKind::Let => Ok("let".into()), TokenKind::Mut => Ok("mut".into()),
-                TokenKind::While => Ok("while".into()), TokenKind::Loop => Ok("loop".into()),
-                TokenKind::Break => Ok("break".into()), TokenKind::Continue => Ok("continue".into()),
-                TokenKind::True => Ok("true".into()), TokenKind::False => Ok("false".into()),
+                TokenKind::Genesis => Ok("genesis".into()),
+                TokenKind::If => Ok("if".into()),
+                TokenKind::Else => Ok("else".into()),
+                TokenKind::For => Ok("for".into()),
+                TokenKind::In => Ok("in".into()),
+                TokenKind::BoolType => Ok("Bool".into()),
+                TokenKind::Let => Ok("let".into()),
+                TokenKind::Mut => Ok("mut".into()),
+                TokenKind::While => Ok("while".into()),
+                TokenKind::Loop => Ok("loop".into()),
+                TokenKind::Break => Ok("break".into()),
+                TokenKind::Continue => Ok("continue".into()),
+                TokenKind::True => Ok("true".into()),
+                TokenKind::False => Ok("false".into()),
                 _ => Err(error_span(token.span, message)),
             },
             _ => Err(error_span(token.span, message)),
@@ -260,8 +440,18 @@ impl Parser {
             let version_token = self.advance();
             let version = match version_token.kind {
                 TokenKind::Integer(1) => 1,
-                TokenKind::Integer(_) => return Err(error_span(version_token.span, "only Genesis 1 is currently supported as an explicit profile")),
-                _ => return Err(error_span(version_token.span, "expected language version after 'genesis'")),
+                TokenKind::Integer(_) => {
+                    return Err(error_span(
+                        version_token.span,
+                        "only Genesis 1 is currently supported as an explicit profile",
+                    ))
+                }
+                _ => {
+                    return Err(error_span(
+                        version_token.span,
+                        "expected language version after 'genesis'",
+                    ))
+                }
             };
             self.consume(TokenKind::Semicolon, "expected ';' after language version")?;
             self.language_version = version;
@@ -269,13 +459,24 @@ impl Parser {
         self.consume(TokenKind::Sprout, "expected 'sprout'")?;
         let name = self.identifier("expected function name")?;
         self.consume(TokenKind::LeftParen, "expected '(' after function name")?;
-        self.consume(TokenKind::RightParen, "expected ')' (parameters are not supported yet)")?;
+        self.consume(
+            TokenKind::RightParen,
+            "expected ')' (parameters are not supported yet)",
+        )?;
         let statements = self.block_body("expected '{' to begin function body")?;
         if !matches!(self.current().kind, TokenKind::Eof) {
-            return Err(error_span(self.current().span, "unexpected tokens after function"));
+            return Err(error_span(
+                self.current().span,
+                "unexpected tokens after function",
+            ));
         }
         let program_end = self.tokens[self.current.saturating_sub(1)].span.end_byte;
-        Ok(Program { span: SourceSpan::new(program_start, program_end), language_version: self.language_version, name, statements })
+        Ok(Program {
+            span: SourceSpan::new(program_start, program_end),
+            language_version: self.language_version,
+            name,
+            statements,
+        })
     }
     fn block_body(&mut self, message: &str) -> Result<Vec<Statement>, ParseError> {
         self.consume(TokenKind::LeftBrace, message)?;
@@ -290,8 +491,13 @@ impl Parser {
         self.with_statement_nesting(|parser| {
             let start = parser.current().span.start_byte;
             let statement = parser.statement_inner()?;
-            let end = parser.tokens[parser.current.saturating_sub(1)].span.end_byte;
-            Ok(Statement::Located { span: SourceSpan::new(start, end), statement: Box::new(statement) })
+            let end = parser.tokens[parser.current.saturating_sub(1)]
+                .span
+                .end_byte;
+            Ok(Statement::Located {
+                span: SourceSpan::new(start, end),
+                statement: Box::new(statement),
+            })
         })
     }
 
@@ -393,13 +599,20 @@ impl Parser {
             _ => Err(error_span(self.current().span, "expected 'seed', 'let mut', assignment, 'echo', 'if', 'for', 'while', 'loop', 'break', or 'continue' statement")),
         }
     }
-    fn expression(&mut self) -> Result<Expr, ParseError> { self.parse_precedence(0) }
+    fn expression(&mut self) -> Result<Expr, ParseError> {
+        self.parse_precedence(0)
+    }
     fn parse_precedence(&mut self, min_precedence: u8) -> Result<Expr, ParseError> {
         self.with_expression_nesting(|parser| {
             let start = parser.current().span.start_byte;
             let expression = parser.parse_precedence_inner(min_precedence)?;
-            let end = parser.tokens[parser.current.saturating_sub(1)].span.end_byte;
-            Ok(Expr::Located { span: SourceSpan::new(start, end), expression: Box::new(expression) })
+            let end = parser.tokens[parser.current.saturating_sub(1)]
+                .span
+                .end_byte;
+            Ok(Expr::Located {
+                span: SourceSpan::new(start, end),
+                expression: Box::new(expression),
+            })
         })
     }
 
@@ -421,43 +634,79 @@ impl Parser {
                 TokenKind::Slash => (4, 11),
                 _ => break,
             };
-            if precedence < min_precedence { break; }
-            if self.language_version < 1 && matches!(
-                self.current().kind,
-                TokenKind::OrOr | TokenKind::AndAnd |
-                TokenKind::EqualEqual | TokenKind::BangEqual |
-                TokenKind::Less | TokenKind::LessEqual |
-                TokenKind::Greater | TokenKind::GreaterEqual
-            ) {
+            if precedence < min_precedence {
+                break;
+            }
+            if self.language_version < 1
+                && matches!(
+                    self.current().kind,
+                    TokenKind::OrOr
+                        | TokenKind::AndAnd
+                        | TokenKind::EqualEqual
+                        | TokenKind::BangEqual
+                        | TokenKind::Less
+                        | TokenKind::LessEqual
+                        | TokenKind::Greater
+                        | TokenKind::GreaterEqual
+                )
+            {
                 return Err(error_span(self.current().span, "Boolean and comparison operators require the Genesis 1 profile; add 'genesis 1;'"));
             }
             let token = self.advance();
             let right = self.parse_precedence(precedence + 1)?;
             left = match operator {
                 0 | 1 => Expr::Logical {
-                    op: if operator == 0 { LogicalOp::Or } else { LogicalOp::And },
-                    left: Box::new(left), right: Box::new(right),
+                    op: if operator == 0 {
+                        LogicalOp::Or
+                    } else {
+                        LogicalOp::And
+                    },
+                    left: Box::new(left),
+                    right: Box::new(right),
                 },
                 2..=7 => {
-                    if matches!(self.current().kind,
-                        TokenKind::EqualEqual | TokenKind::BangEqual | TokenKind::Less |
-                        TokenKind::LessEqual | TokenKind::Greater | TokenKind::GreaterEqual) {
-                        return Err(error_span(self.current().span, "chained comparisons are not supported"));
+                    if matches!(
+                        self.current().kind,
+                        TokenKind::EqualEqual
+                            | TokenKind::BangEqual
+                            | TokenKind::Less
+                            | TokenKind::LessEqual
+                            | TokenKind::Greater
+                            | TokenKind::GreaterEqual
+                    ) {
+                        return Err(error_span(
+                            self.current().span,
+                            "chained comparisons are not supported",
+                        ));
                     }
                     let op = match operator {
-                        2 => CompareOp::Equal, 3 => CompareOp::NotEqual, 4 => CompareOp::Less,
-                        5 => CompareOp::LessEqual, 6 => CompareOp::Greater, 7 => CompareOp::GreaterEqual,
+                        2 => CompareOp::Equal,
+                        3 => CompareOp::NotEqual,
+                        4 => CompareOp::Less,
+                        5 => CompareOp::LessEqual,
+                        6 => CompareOp::Greater,
+                        7 => CompareOp::GreaterEqual,
                         _ => unreachable!(),
                     };
-                    Expr::Compare { op, left: Box::new(left), right: Box::new(right) }
+                    Expr::Compare {
+                        op,
+                        left: Box::new(left),
+                        right: Box::new(right),
+                    }
                 }
                 _ => {
                     let op = match token.kind {
-                        TokenKind::Plus => BinaryOp::Add, TokenKind::Minus => BinaryOp::Subtract,
-                        TokenKind::Star => BinaryOp::Multiply, TokenKind::Slash => BinaryOp::Divide,
+                        TokenKind::Plus => BinaryOp::Add,
+                        TokenKind::Minus => BinaryOp::Subtract,
+                        TokenKind::Star => BinaryOp::Multiply,
+                        TokenKind::Slash => BinaryOp::Divide,
                         _ => unreachable!(),
                     };
-                    Expr::Binary { op, left: Box::new(left), right: Box::new(right) }
+                    Expr::Binary {
+                        op,
+                        left: Box::new(left),
+                        right: Box::new(right),
+                    }
                 }
             };
         }
@@ -467,14 +716,20 @@ impl Parser {
         let start = self.current().span.start_byte;
         let expression = self.primary_inner()?;
         let end = self.tokens[self.current.saturating_sub(1)].span.end_byte;
-        Ok(Expr::Located { span: SourceSpan::new(start, end), expression: Box::new(expression) })
+        Ok(Expr::Located {
+            span: SourceSpan::new(start, end),
+            expression: Box::new(expression),
+        })
     }
 
     fn primary_inner(&mut self) -> Result<Expr, ParseError> {
         let token = self.advance();
         if token.kind == TokenKind::Bang {
             if self.language_version < 1 {
-                return Err(error_span(token.span, "Boolean operators require the Genesis 1 profile; add 'genesis 1;'"));
+                return Err(error_span(
+                    token.span,
+                    "Boolean operators require the Genesis 1 profile; add 'genesis 1;'",
+                ));
             }
             return Ok(Expr::Not(Box::new(self.parse_precedence(5)?)));
         }
@@ -484,26 +739,51 @@ impl Parser {
             TokenKind::False if self.language_version >= 1 => Ok(Expr::Boolean(false)),
             TokenKind::True if self.language_version == 0 => Ok(Expr::Name("true".into())),
             TokenKind::False if self.language_version == 0 => Ok(Expr::Name("false".into())),
-            TokenKind::If | TokenKind::Else | TokenKind::For | TokenKind::In | TokenKind::BoolType | TokenKind::Genesis | TokenKind::Let | TokenKind::Mut | TokenKind::While | TokenKind::Loop | TokenKind::Break | TokenKind::Continue
-                if self.language_version == 0 => {
-                    let name = match token.kind {
-                        TokenKind::If => "if", TokenKind::Else => "else", TokenKind::For => "for",
-                        TokenKind::In => "in", TokenKind::BoolType => "Bool", TokenKind::Genesis => "genesis",
-                        TokenKind::Let => "let", TokenKind::Mut => "mut",
-                        TokenKind::While => "while", TokenKind::Loop => "loop",
-                        TokenKind::Break => "break", TokenKind::Continue => "continue",
-                        _ => unreachable!(),
-                    };
-                    Ok(Expr::Name(name.into()))
-                }
-            TokenKind::True | TokenKind::False => Err(error_span(token.span, "Boolean literals require the Genesis 1 profile; add 'genesis 1;'")),
+            TokenKind::If
+            | TokenKind::Else
+            | TokenKind::For
+            | TokenKind::In
+            | TokenKind::BoolType
+            | TokenKind::Genesis
+            | TokenKind::Let
+            | TokenKind::Mut
+            | TokenKind::While
+            | TokenKind::Loop
+            | TokenKind::Break
+            | TokenKind::Continue
+                if self.language_version == 0 =>
+            {
+                let name = match token.kind {
+                    TokenKind::If => "if",
+                    TokenKind::Else => "else",
+                    TokenKind::For => "for",
+                    TokenKind::In => "in",
+                    TokenKind::BoolType => "Bool",
+                    TokenKind::Genesis => "genesis",
+                    TokenKind::Let => "let",
+                    TokenKind::Mut => "mut",
+                    TokenKind::While => "while",
+                    TokenKind::Loop => "loop",
+                    TokenKind::Break => "break",
+                    TokenKind::Continue => "continue",
+                    _ => unreachable!(),
+                };
+                Ok(Expr::Name(name.into()))
+            }
+            TokenKind::True | TokenKind::False => Err(error_span(
+                token.span,
+                "Boolean literals require the Genesis 1 profile; add 'genesis 1;'",
+            )),
             TokenKind::Ident(name) => Ok(Expr::Name(name)),
             TokenKind::LeftParen => {
                 let expr = self.expression()?;
                 self.consume(TokenKind::RightParen, "expected ')'")?;
                 Ok(expr)
             }
-            _ => Err(error_span(token.span, "expected integer, Boolean, identifier, or parenthesized expression")),
+            _ => Err(error_span(
+                token.span,
+                "expected integer, Boolean, identifier, or parenthesized expression",
+            )),
         }
     }
 }
@@ -519,7 +799,10 @@ sprout main() {
 }
 // final comment without a newline";
         let tokens = lex(source).unwrap();
-        assert_eq!(tokens.first().map(|token| &token.kind), Some(&TokenKind::Sprout));
+        assert_eq!(
+            tokens.first().map(|token| &token.kind),
+            Some(&TokenKind::Sprout)
+        );
         assert!(tokens.iter().any(|token| token.kind == TokenKind::Slash));
         assert!(!tokens.iter().any(|token| matches!(&token.kind, TokenKind::Ident(name) if name == "leading" || name == "trailing")));
         let program = parse(source).unwrap();
@@ -528,7 +811,8 @@ sprout main() {
 
     #[test]
     fn lexes_reserved_words_comparisons_boolean_operators_and_ranges() {
-        let tokens = lex("genesis 1; sprout main() { if true { for i in 0..3 { echo(i); } } }").unwrap();
+        let tokens =
+            lex("genesis 1; sprout main() { if true { for i in 0..3 { echo(i); } } }").unwrap();
         assert!(tokens.iter().any(|t| t.kind == TokenKind::If));
         assert!(tokens.iter().any(|t| t.kind == TokenKind::DotDot));
         let mutable = lex("let mut value: Int = 1;").unwrap();
@@ -543,20 +827,40 @@ sprout main() {
         let program = parse("sprout main() { seed total: Int = 2 + 3 * 4; echo(total); }").unwrap();
         assert_eq!(program.name, "main");
         assert_eq!(program.statements.len(), 2);
-        assert!(matches!(program.statements[0].unspanned(), Statement::Binding { value, .. } if matches!(value.unspanned(), Expr::Binary { op: BinaryOp::Add, .. })));
+        assert!(
+            matches!(program.statements[0].unspanned(), Statement::Binding { value, .. } if matches!(value.unspanned(), Expr::Binary { op: BinaryOp::Add, .. }))
+        );
     }
     #[test]
     fn parses_nested_if_and_range_loop() {
         let program = parse("genesis 1; sprout main() { if 2 < 3 { for i in 0..2 { echo(i); } } else { echo(9); } }").unwrap();
-        assert!(matches!(program.statements[0].unspanned(), Statement::If { then_body, else_body, .. }
-            if matches!(then_body.first().map(Statement::unspanned), Some(Statement::ForRange { .. })) && else_body.len() == 1));
+        assert!(
+            matches!(program.statements[0].unspanned(), Statement::If { then_body, else_body, .. }
+            if matches!(then_body.first().map(Statement::unspanned), Some(Statement::ForRange { .. })) && else_body.len() == 1)
+        );
     }
     #[test]
     fn parses_boolean_precedence_and_unary_not() {
-        let program = parse("genesis 1; sprout main() { if !false || true && false { echo(1); } }").unwrap();
-        let Statement::If { condition, .. } = program.statements[0].unspanned() else { panic!("expected if"); };
-        let Expr::Logical { op: LogicalOp::Or, right, .. } = condition.unspanned() else { panic!("expected OR at the root"); };
-        assert!(matches!(right.unspanned(), Expr::Logical { op: LogicalOp::And, .. }));
+        let program =
+            parse("genesis 1; sprout main() { if !false || true && false { echo(1); } }").unwrap();
+        let Statement::If { condition, .. } = program.statements[0].unspanned() else {
+            panic!("expected if");
+        };
+        let Expr::Logical {
+            op: LogicalOp::Or,
+            right,
+            ..
+        } = condition.unspanned()
+        else {
+            panic!("expected OR at the root");
+        };
+        assert!(matches!(
+            right.unspanned(),
+            Expr::Logical {
+                op: LogicalOp::And,
+                ..
+            }
+        ));
     }
     #[test]
     fn rejects_boolean_operators_in_genesis_zero() {
@@ -571,14 +875,23 @@ sprout main() {
     fn genesis_zero_rejects_comparison_operators() {
         for operator in ["==", "!=", "<", "<=", ">", ">="] {
             let source = format!("sprout main() {{ seed x: Int = 1 {operator} 2; }}");
-            assert!(parse(&source).is_err(), "Genesis 0 unexpectedly accepted {operator}");
+            assert!(
+                parse(&source).is_err(),
+                "Genesis 0 unexpectedly accepted {operator}"
+            );
         }
     }
     #[test]
     fn parses_mutable_binding_and_assignment() {
-        let program = parse("genesis 1; sprout main() { let mut count: Int = 0; count = count + 1; }").unwrap();
-        assert!(matches!(program.statements[0].unspanned(), Statement::Binding { mutable: true, name, .. } if name == "count"));
-        assert!(matches!(program.statements[1].unspanned(), Statement::Assignment { name, .. } if name == "count"));
+        let program =
+            parse("genesis 1; sprout main() { let mut count: Int = 0; count = count + 1; }")
+                .unwrap();
+        assert!(
+            matches!(program.statements[0].unspanned(), Statement::Binding { mutable: true, name, .. } if name == "count")
+        );
+        assert!(
+            matches!(program.statements[1].unspanned(), Statement::Assignment { name, .. } if name == "count")
+        );
     }
     #[test]
     fn preserves_assignment_target_identifier_span() {
@@ -587,7 +900,10 @@ sprout main() {
         let Statement::Assignment { target_span, .. } = program.statements[0].unspanned() else {
             panic!("expected assignment");
         };
-        assert_eq!(&source[target_span.start_byte..target_span.end_byte], "missing");
+        assert_eq!(
+            &source[target_span.start_byte..target_span.end_byte],
+            "missing"
+        );
     }
 
     #[test]
@@ -597,17 +913,28 @@ sprout main() {
     }
     #[test]
     fn genesis_zero_keeps_let_and_mut_available_as_identifiers() {
-        assert!(parse("sprout main() { seed let: Int = 1; seed mut: Int = let; echo(mut); }").is_ok());
+        assert!(
+            parse("sprout main() { seed let: Int = 1; seed mut: Int = let; echo(mut); }").is_ok()
+        );
     }
     #[test]
     fn parses_while_and_unconditional_loop_statements() {
-        let program = parse("genesis 1; sprout main() {
+        let program = parse(
+            "genesis 1; sprout main() {
             let mut count: Int = 0;
             while count < 3 { count = count + 1; }
             loop {}
-        }").unwrap();
-        assert!(matches!(program.statements[1].unspanned(), Statement::While { .. }));
-        assert!(matches!(program.statements[2].unspanned(), Statement::Loop { .. }));
+        }",
+        )
+        .unwrap();
+        assert!(matches!(
+            program.statements[1].unspanned(),
+            Statement::While { .. }
+        ));
+        assert!(matches!(
+            program.statements[2].unspanned(),
+            Statement::Loop { .. }
+        ));
     }
     #[test]
     fn rejects_general_loops_in_genesis_zero() {
@@ -616,17 +943,38 @@ sprout main() {
     }
     #[test]
     fn genesis_zero_keeps_while_and_loop_available_as_identifiers() {
-        assert!(parse("sprout main() { seed while: Int = 1; seed loop: Int = while; echo(loop); }").is_ok());
+        assert!(parse(
+            "sprout main() { seed while: Int = 1; seed loop: Int = while; echo(loop); }"
+        )
+        .is_ok());
     }
     #[test]
     fn parses_break_and_continue_statements() {
-        let program = parse("genesis 1; sprout main() {
+        let program = parse(
+            "genesis 1; sprout main() {
             while true { if false { break; } else { continue; } }
-        }").unwrap();
-        let Statement::While { body, .. } = program.statements[0].unspanned() else { panic!("expected while"); };
-        let Statement::If { then_body, else_body, .. } = body[0].unspanned() else { panic!("expected if"); };
-        assert!(matches!(then_body.first().map(Statement::unspanned), Some(Statement::Break)));
-        assert!(matches!(else_body.first().map(Statement::unspanned), Some(Statement::Continue)));
+        }",
+        )
+        .unwrap();
+        let Statement::While { body, .. } = program.statements[0].unspanned() else {
+            panic!("expected while");
+        };
+        let Statement::If {
+            then_body,
+            else_body,
+            ..
+        } = body[0].unspanned()
+        else {
+            panic!("expected if");
+        };
+        assert!(matches!(
+            then_body.first().map(Statement::unspanned),
+            Some(Statement::Break)
+        ));
+        assert!(matches!(
+            else_body.first().map(Statement::unspanned),
+            Some(Statement::Continue)
+        ));
     }
     #[test]
     fn rejects_break_and_continue_in_genesis_zero() {
@@ -635,7 +983,10 @@ sprout main() {
     }
     #[test]
     fn genesis_zero_keeps_break_and_continue_available_as_identifiers() {
-        assert!(parse("sprout main() { seed break: Int = 1; seed continue: Int = break; echo(continue); }").is_ok());
+        assert!(parse(
+            "sprout main() { seed break: Int = 1; seed continue: Int = break; echo(continue); }"
+        )
+        .is_ok());
     }
     #[test]
     fn rejects_missing_semicolon() {
@@ -659,7 +1010,12 @@ sprout main() {
     }
     #[test]
     fn genesis_one_profile_is_explicit() {
-        assert_eq!(parse("genesis 1; sprout main() {}").unwrap().language_version, 1);
+        assert_eq!(
+            parse("genesis 1; sprout main() {}")
+                .unwrap()
+                .language_version,
+            1
+        );
         assert_eq!(parse("sprout main() {}").unwrap().language_version, 0);
     }
     #[test]
@@ -672,8 +1028,14 @@ sprout main() {
         let source = "seed total: Int = 123;";
         let tokens = lex(source).unwrap();
         assert_eq!(tokens[0].span, SourceSpan::new(0, 4));
-        let integer = tokens.iter().find(|token| token.kind == TokenKind::Integer(123)).unwrap();
-        assert_eq!(&source[integer.span.start_byte..integer.span.end_byte], "123");
+        let integer = tokens
+            .iter()
+            .find(|token| token.kind == TokenKind::Integer(123))
+            .unwrap();
+        assert_eq!(
+            &source[integer.span.start_byte..integer.span.end_byte],
+            "123"
+        );
         assert!(tokens.iter().all(|token| token.span.is_valid_for(source)));
     }
 
@@ -681,16 +1043,41 @@ sprout main() {
     fn program_statement_and_nested_expression_spans_are_preserved() {
         let source = "sprout main() { echo(1 + (2 * 3)); }";
         let program = parse(source).unwrap();
-        assert_eq!(&source[program.span.start_byte..program.span.end_byte], source);
-        let Statement::Output(expression) = program.statements[0].unspanned() else { panic!("expected output"); };
-        let Expr::Binary { left, right, .. } = expression.unspanned() else { panic!("expected binary expression"); };
-        let outer_span = match expression { Expr::Located { span, .. } => *span, _ => unreachable!() };
-        assert_eq!(&source[outer_span.start_byte..outer_span.end_byte], "1 + (2 * 3)");
-        let right_span = match right.as_ref() { Expr::Located { span, .. } => *span, _ => unreachable!() };
-        assert_eq!(&source[right_span.start_byte..right_span.end_byte], "(2 * 3)");
+        assert_eq!(
+            &source[program.span.start_byte..program.span.end_byte],
+            source
+        );
+        let Statement::Output(expression) = program.statements[0].unspanned() else {
+            panic!("expected output");
+        };
+        let Expr::Binary { left, right, .. } = expression.unspanned() else {
+            panic!("expected binary expression");
+        };
+        let outer_span = match expression {
+            Expr::Located { span, .. } => *span,
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            &source[outer_span.start_byte..outer_span.end_byte],
+            "1 + (2 * 3)"
+        );
+        let right_span = match right.as_ref() {
+            Expr::Located { span, .. } => *span,
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            &source[right_span.start_byte..right_span.end_byte],
+            "(2 * 3)"
+        );
         let _ = left;
-        let statement_span = match &program.statements[0] { Statement::Located { span, .. } => *span, _ => unreachable!() };
-        assert_eq!(&source[statement_span.start_byte..statement_span.end_byte], "echo(1 + (2 * 3));");
+        let statement_span = match &program.statements[0] {
+            Statement::Located { span, .. } => *span,
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            &source[statement_span.start_byte..statement_span.end_byte],
+            "echo(1 + (2 * 3));"
+        );
     }
 
     #[test]
@@ -706,11 +1093,15 @@ sprout main() {
         let error = lex(source).unwrap_err();
         assert_eq!(&source[error.span.start_byte..error.span.end_byte], "é");
         assert!(error.span.is_valid_for(source));
-        assert!(!SourceSpan::new(error.span.start_byte + 1, error.span.end_byte).is_valid_for(source));
+        assert!(
+            !SourceSpan::new(error.span.start_byte + 1, error.span.end_byte).is_valid_for(source)
+        );
     }
 
     #[test]
-    fn rejects_unexpected_character() { assert!(lex("sprout main() { @ }").is_err()); }
+    fn rejects_unexpected_character() {
+        assert!(lex("sprout main() { @ }").is_err());
+    }
 
     #[test]
     fn parser_errors_point_to_the_first_unexpected_token_at_grammar_boundaries() {
@@ -718,12 +1109,15 @@ sprout main() {
             ("genesis ; sprout main() {}", Some(";")),
             ("genesis 1 sprout main() {}", Some("sprout")),
             ("sprout () {}", Some("(")),
-            ("sprout main {}" , Some("{")),
+            ("sprout main {}", Some("{")),
             ("sprout main( {}", Some("{")),
             ("genesis 1; sprout main() { echo((1 + 2); }", Some(";")),
             ("genesis 1; sprout main() { for i 0..2 {} }", Some("0")),
             ("genesis 1; sprout main() { for i in 0 2 {} }", Some("2")),
-            ("genesis 1; sprout main() { while true echo(1); }", Some("echo")),
+            (
+                "genesis 1; sprout main() { while true echo(1); }",
+                Some("echo"),
+            ),
             ("genesis 1; sprout main() { break }", Some("}")),
             ("sprout main() {} echo(1);", Some("echo")),
         ];
@@ -733,7 +1127,10 @@ sprout main() {
             let start = source.rfind(unexpected.expect("token marker")).unwrap();
             let expected = SourceSpan::new(start, start + unexpected.unwrap().len());
             assert_eq!(error.span, expected, "wrong error boundary for: {source}");
-            assert!(error.span.is_valid_for(source), "invalid UTF-8 span for: {source}");
+            assert!(
+                error.span.is_valid_for(source),
+                "invalid UTF-8 span for: {source}"
+            );
         }
     }
 
@@ -772,10 +1169,9 @@ sprout main() {
     #[test]
     fn deterministic_malformed_input_fuzz_smoke_never_panics_and_keeps_spans_valid() {
         const ALPHABET: &[char] = &[
-            'a', 'b', 'c', 'i', 'f', 's', 'p', 'r', 'o', 'u', 't', 'e', 'n',
-            'g', '1', '0', '2', '9', '_', '(', ')', '{', '}', '[', ']', ':',
-            ';', ',', '.', '+', '-', '*', '/', '=', '!', '&', '|', '<', '>',
-            ' ', '\n', '\r', '\t', '@', '#', 'é', 'λ', '界', '🦀',
+            'a', 'b', 'c', 'i', 'f', 's', 'p', 'r', 'o', 'u', 't', 'e', 'n', 'g', '1', '0', '2',
+            '9', '_', '(', ')', '{', '}', '[', ']', ':', ';', ',', '.', '+', '-', '*', '/', '=',
+            '!', '&', '|', '<', '>', ' ', '\n', '\r', '\t', '@', '#', 'é', 'λ', '界', '🦀',
         ];
         let seeds = [
             "genesis 1; sprout main() { echo(true); }",
@@ -788,7 +1184,10 @@ sprout main() {
             let result = std::panic::catch_unwind(|| parse(seed));
             assert!(result.is_ok(), "parser panicked for seed input: {seed:?}");
             if let Ok(Err(error)) = result {
-                assert!(error.span.is_valid_for(seed), "invalid diagnostic span for seed: {seed:?}");
+                assert!(
+                    error.span.is_valid_for(seed),
+                    "invalid diagnostic span for seed: {seed:?}"
+                );
             }
         }
 
@@ -807,7 +1206,10 @@ sprout main() {
             }
 
             let result = std::panic::catch_unwind(|| parse(&source));
-            assert!(result.is_ok(), "parser panicked for generated case {case}: {source:?}");
+            assert!(
+                result.is_ok(),
+                "parser panicked for generated case {case}: {source:?}"
+            );
             if let Ok(Err(error)) = result {
                 assert!(
                     error.span.is_valid_for(&source),
@@ -828,7 +1230,10 @@ sprout main() {
             accepted_blocks.push('}');
         }
         accepted_blocks.push('}');
-        assert!(parse(&accepted_blocks).is_ok(), "the documented parser limit should be inclusive");
+        assert!(
+            parse(&accepted_blocks).is_ok(),
+            "the documented parser limit should be inclusive"
+        );
 
         let mut nested_blocks = String::from("genesis 1; sprout main() {");
         for _ in 0..MAX_PARSE_NESTING {
@@ -841,8 +1246,12 @@ sprout main() {
         nested_blocks.push('}');
         let block_result = std::panic::catch_unwind(|| parse(&nested_blocks));
         assert!(block_result.is_ok(), "deeply nested blocks must not panic");
-        let block_error = block_result.unwrap().expect_err("excessive block nesting must be rejected");
-        assert!(block_error.message.contains("maximum parser statement nesting depth"));
+        let block_error = block_result
+            .unwrap()
+            .expect_err("excessive block nesting must be rejected");
+        assert!(block_error
+            .message
+            .contains("maximum parser statement nesting depth"));
         assert!(block_error.span.is_valid_for(&nested_blocks));
 
         let nested_expression = format!(
@@ -851,10 +1260,16 @@ sprout main() {
             ")".repeat(MAX_PARSE_NESTING + 8),
         );
         let expression_result = std::panic::catch_unwind(|| parse(&nested_expression));
-        assert!(expression_result.is_ok(), "deeply nested expressions must not panic");
-        let expression_error = expression_result.unwrap().expect_err("excessive expression nesting must be rejected");
-        assert!(expression_error.message.contains("maximum parser expression nesting depth"));
+        assert!(
+            expression_result.is_ok(),
+            "deeply nested expressions must not panic"
+        );
+        let expression_error = expression_result
+            .unwrap()
+            .expect_err("excessive expression nesting must be rejected");
+        assert!(expression_error
+            .message
+            .contains("maximum parser expression nesting depth"));
         assert!(expression_error.span.is_valid_for(&nested_expression));
     }
-
 }

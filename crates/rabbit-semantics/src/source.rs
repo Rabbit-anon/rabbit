@@ -31,9 +31,11 @@ mod tests {
         let source = "sprout main() { echo(missing); }";
         let error = check_source(source, &Policy::default()).unwrap_err();
         let start = source.find("missing").unwrap();
-        assert!(matches!(error, CompileCheckError::Compile(CompileError::AtSpan { span, error })
+        assert!(
+            matches!(error, CompileCheckError::Compile(CompileError::AtSpan { span, error })
             if span == crate::compiler::SourceSpan::new(start, start + "missing".len())
-                && matches!(error.as_ref(), CompileError::UndefinedName(_))));
+                && matches!(error.as_ref(), CompileError::UndefinedName(_)))
+        );
     }
 
     #[test]
@@ -42,14 +44,20 @@ mod tests {
         let source = format!("sprout main() {{ seed x: Int = 1; {second} }}");
         let error = check_source(&source, &Policy::default()).unwrap_err();
         let start = source.find(second).unwrap();
-        assert!(matches!(error, CompileCheckError::SemanticAt { diagnostic, span }
+        assert!(
+            matches!(error, CompileCheckError::SemanticAt { diagnostic, span }
             if diagnostic.code == "DuplicateBinding"
-                && span == Some(crate::compiler::SourceSpan::new(start, start + second.len()))));
+                && span == Some(crate::compiler::SourceSpan::new(start, start + second.len())))
+        );
     }
 
     #[test]
     fn preserves_parser_errors_as_compile_failures() {
-        let error = check_source("sprout main() { seed x: Int = 1 }", &Policy::default()).unwrap_err();
-        assert!(matches!(error, CompileCheckError::Compile(CompileError::Parse(_))));
+        let error =
+            check_source("sprout main() { seed x: Int = 1 }", &Policy::default()).unwrap_err();
+        assert!(matches!(
+            error,
+            CompileCheckError::Compile(CompileError::Parse(_))
+        ));
     }
 }

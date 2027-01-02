@@ -27,7 +27,10 @@ struct JsonParser<'a> {
 
 impl<'a> JsonParser<'a> {
     fn new(s: &'a str) -> Self {
-        Self { s: s.as_bytes(), i: 0 }
+        Self {
+            s: s.as_bytes(),
+            i: 0,
+        }
     }
 
     fn parse(mut self) -> Result<Json, String> {
@@ -41,7 +44,9 @@ impl<'a> JsonParser<'a> {
 
     fn value(&mut self) -> Result<Json, String> {
         self.skip_ws();
-        if self.i >= self.s.len() { return Err("unexpected end of input".into()); }
+        if self.i >= self.s.len() {
+            return Err("unexpected end of input".into());
+        }
         match self.s[self.i] {
             b'{' => self.object(),
             b'[' => self.array(),
@@ -50,7 +55,10 @@ impl<'a> JsonParser<'a> {
             b'f' => self.literal("false", Json::Bool),
             b'n' => self.literal("null", Json::Null),
             b'-' | b'0'..=b'9' => self.number(),
-            _ => Err(format!("unexpected byte {:?} at {}", self.s[self.i] as char, self.i)),
+            _ => Err(format!(
+                "unexpected byte {:?} at {}",
+                self.s[self.i] as char, self.i
+            )),
         }
     }
 
@@ -68,19 +76,30 @@ impl<'a> JsonParser<'a> {
         self.i += 1; // {
         let mut entries = Vec::new();
         self.skip_ws();
-        if self.peek() == Some(b'}') { self.i += 1; return Ok(Json::Obj(entries)); }
+        if self.peek() == Some(b'}') {
+            self.i += 1;
+            return Ok(Json::Obj(entries));
+        }
         loop {
             self.skip_ws();
             let key = self.string()?;
             self.skip_ws();
-            if self.s.get(self.i..=self.i) != Some(b":") { return Err("expected ':' in object".into()); }
+            if self.s.get(self.i..=self.i) != Some(b":") {
+                return Err("expected ':' in object".into());
+            }
             self.i += 1;
             let val = self.value()?;
             entries.push((key, val));
             self.skip_ws();
             match self.s.get(self.i..=self.i) {
-                Some(b",") => { self.i += 1; continue; }
-                Some(b"}") => { self.i += 1; break; }
+                Some(b",") => {
+                    self.i += 1;
+                    continue;
+                }
+                Some(b"}") => {
+                    self.i += 1;
+                    break;
+                }
                 _ => return Err("expected ',' or '}' in object".into()),
             }
         }
@@ -91,14 +110,23 @@ impl<'a> JsonParser<'a> {
         self.i += 1; // [
         let mut items = Vec::new();
         self.skip_ws();
-        if self.peek() == Some(b']') { self.i += 1; return Ok(Json::Arr(items)); }
+        if self.peek() == Some(b']') {
+            self.i += 1;
+            return Ok(Json::Arr(items));
+        }
         loop {
             let val = self.value()?;
             items.push(val);
             self.skip_ws();
             match self.s.get(self.i..=self.i) {
-                Some(b",") => { self.i += 1; continue; }
-                Some(b"]") => { self.i += 1; break; }
+                Some(b",") => {
+                    self.i += 1;
+                    continue;
+                }
+                Some(b"]") => {
+                    self.i += 1;
+                    break;
+                }
                 _ => return Err("expected ',' or ']' in array".into()),
             }
         }
@@ -109,15 +137,26 @@ impl<'a> JsonParser<'a> {
         self.i += 1; // opening quote
         let mut out = String::new();
         loop {
-            if self.i >= self.s.len() { return Err("unterminated string".into()); }
+            if self.i >= self.s.len() {
+                return Err("unterminated string".into());
+            }
             let b = self.s[self.i];
-            if b == b'"' { self.i += 1; return Ok(out); }
+            if b == b'"' {
+                self.i += 1;
+                return Ok(out);
+            }
             if b == b'\\' {
                 self.i += 1;
                 let esc = self.s.get(self.i).ok_or("unterminated escape")?;
                 out.push(match esc {
-                    b'"' => '"', b'\\' => '\\', b'/' => '/', b'n' => '\n',
-                    b't' => '\t', b'r' => '\r', b'b' => '\u{08}', b'f' => '\u{0c}',
+                    b'"' => '"',
+                    b'\\' => '\\',
+                    b'/' => '/',
+                    b'n' => '\n',
+                    b't' => '\t',
+                    b'r' => '\r',
+                    b'b' => '\u{08}',
+                    b'f' => '\u{0c}',
                     b'u' => return Err("\\u escapes not supported".into()),
                     _ => return Err(format!("invalid escape \\{}", *esc as char)),
                 });
@@ -131,68 +170,117 @@ impl<'a> JsonParser<'a> {
 
     fn number(&mut self) -> Result<Json, String> {
         let start = self.i;
-        if self.s[self.i] == b'-' { self.i += 1; }
-        while self.i < self.s.len() && self.s[self.i].is_ascii_digit() { self.i += 1; }
+        if self.s[self.i] == b'-' {
+            self.i += 1;
+        }
+        while self.i < self.s.len() && self.s[self.i].is_ascii_digit() {
+            self.i += 1;
+        }
         if self.i < self.s.len() && self.s[self.i] == b'.' {
             self.i += 1;
-            while self.i < self.s.len() && self.s[self.i].is_ascii_digit() { self.i += 1; }
+            while self.i < self.s.len() && self.s[self.i].is_ascii_digit() {
+                self.i += 1;
+            }
         }
         if self.i < self.s.len() && (self.s[self.i] == b'e' || self.s[self.i] == b'E') {
             self.i += 1;
-            if self.i < self.s.len() && (self.s[self.i] == b'+' || self.s[self.i] == b'-') { self.i += 1; }
-            while self.i < self.s.len() && self.s[self.i].is_ascii_digit() { self.i += 1; }
+            if self.i < self.s.len() && (self.s[self.i] == b'+' || self.s[self.i] == b'-') {
+                self.i += 1;
+            }
+            while self.i < self.s.len() && self.s[self.i].is_ascii_digit() {
+                self.i += 1;
+            }
         }
         let text = std::str::from_utf8(&self.s[start..self.i]).map_err(|e| e.to_string())?;
         text.parse::<f64>().map(|_| ()).map_err(|e| e.to_string())?;
         Ok(Json::Num)
     }
 
-    fn peek(&self) -> Option<u8> { self.s.get(self.i).copied() }
+    fn peek(&self) -> Option<u8> {
+        self.s.get(self.i).copied()
+    }
 
     fn skip_ws(&mut self) {
         while let Some(b) = self.peek() {
-            if matches!(b, b' ' | b'\t' | b'\n' | b'\r') { self.i += 1; } else { break; }
+            if matches!(b, b' ' | b'\t' | b'\n' | b'\r') {
+                self.i += 1;
+            } else {
+                break;
+            }
         }
     }
 }
 
 fn load_suite(path: &str) -> Vec<Case> {
-    let text = std::fs::read_to_string(path)
-        .unwrap_or_else(|_| panic!("{path} must exist"));
-    let json = JsonParser::new(&text).parse().unwrap_or_else(|e| panic!("{path} must be valid JSON: {e}"));
-    let Json::Obj(root) = json else { panic!("{path} root must be an object") };
+    let text = std::fs::read_to_string(path).unwrap_or_else(|_| panic!("{path} must exist"));
+    let json = JsonParser::new(&text)
+        .parse()
+        .unwrap_or_else(|e| panic!("{path} must be valid JSON: {e}"));
+    let Json::Obj(root) = json else {
+        panic!("{path} root must be an object")
+    };
     let get = |root: &Vec<(String, Json)>, key: &str| -> Json {
         root.iter()
             .find(|(k, _)| k == key)
             .map(|(_, v)| v.clone())
             .unwrap_or_else(|| panic!("missing key '{key}'"))
     };
-    let cases = match get(&root, "cases") { Json::Arr(cases) => cases, _ => panic!("cases must be an array") };
+    let cases = match get(&root, "cases") {
+        Json::Arr(cases) => cases,
+        _ => panic!("cases must be an array"),
+    };
     let mut out = Vec::new();
     for case in &cases {
-        let Json::Obj(case) = case else { panic!("case must be an object") };
-        let id = match get(case, "id") { Json::Str(s) => s.clone(), _ => panic!("id must be a string") };
-        let source = match get(case, "source") { Json::Str(s) => s.clone(), _ => panic!("source must be a string") };
+        let Json::Obj(case) = case else {
+            panic!("case must be an object")
+        };
+        let id = match get(case, "id") {
+            Json::Str(s) => s.clone(),
+            _ => panic!("id must be a string"),
+        };
+        let source = match get(case, "source") {
+            Json::Str(s) => s.clone(),
+            _ => panic!("source must be a string"),
+        };
         let expected = match get(case, "expected") {
             Json::Obj(exp) => {
-                let status = match get(&exp, "status") { Json::Str(s) => s, _ => panic!("status must be a string") };
+                let status = match get(&exp, "status") {
+                    Json::Str(s) => s,
+                    _ => panic!("status must be a string"),
+                };
                 match status.as_str() {
                     "success" => Expected::Success {
                         stdout: match get(&exp, "stdout") {
-                            Json::Arr(items) => items.iter().map(|v| match v { Json::Str(s) => s.clone(), _ => panic!("stdout items must be strings") }).collect(),
+                            Json::Arr(items) => items
+                                .iter()
+                                .map(|v| match v {
+                                    Json::Str(s) => s.clone(),
+                                    _ => panic!("stdout items must be strings"),
+                                })
+                                .collect(),
                             _ => panic!("stdout must be an array"),
                         },
                     },
                     "error" => Expected::Error {
-                        phase: match get(&exp, "phase") { Json::Str(s) => s.clone(), _ => panic!("phase must be a string") },
-                        code: match get(&exp, "code") { Json::Str(s) => s.clone(), _ => panic!("code must be a string") },
+                        phase: match get(&exp, "phase") {
+                            Json::Str(s) => s.clone(),
+                            _ => panic!("phase must be a string"),
+                        },
+                        code: match get(&exp, "code") {
+                            Json::Str(s) => s.clone(),
+                            _ => panic!("code must be a string"),
+                        },
                     },
                     other => panic!("unexpected status '{other}'"),
                 }
             }
             _ => panic!("expected must be an object"),
         };
-        out.push(Case { id, source, expected });
+        out.push(Case {
+            id,
+            source,
+            expected,
+        });
     }
     out
 }
@@ -212,9 +300,15 @@ enum Expected {
 
 #[test]
 fn conformance_core_0() {
-    let path = format!("{}/../../tests/conformance/core-0.json", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/../../tests/conformance/core-0.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
     let cases = load_suite(&path);
-    assert!(!cases.is_empty(), "conformance suite must contain at least one case");
+    assert!(
+        !cases.is_empty(),
+        "conformance suite must contain at least one case"
+    );
 
     for case in &cases {
         let result = run(&case.source);
@@ -238,7 +332,12 @@ fn conformance_core_0() {
                         case.id, phase, code, lines
                     ),
                 };
-                assert_eq!(err.phase.as_str(), phase.as_str(), "case '{}' phase mismatch", case.id);
+                assert_eq!(
+                    err.phase.as_str(),
+                    phase.as_str(),
+                    "case '{}' phase mismatch",
+                    case.id
+                );
                 assert_eq!(err.code, code.as_str(), "case '{}' code mismatch", case.id);
             }
         }
@@ -247,9 +346,15 @@ fn conformance_core_0() {
 
 #[test]
 fn conformance_genesis_2() {
-    let path = format!("{}/../../tests/conformance/genesis-2.json", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/../../tests/conformance/genesis-2.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
     let cases = load_suite(&path);
-    assert!(!cases.is_empty(), "conformance suite must contain at least one case");
+    assert!(
+        !cases.is_empty(),
+        "conformance suite must contain at least one case"
+    );
 
     for case in &cases {
         let result = run(&case.source);
@@ -273,7 +378,12 @@ fn conformance_genesis_2() {
                         case.id, phase, code, lines
                     ),
                 };
-                assert_eq!(err.phase.as_str(), phase.as_str(), "case '{}' phase mismatch", case.id);
+                assert_eq!(
+                    err.phase.as_str(),
+                    phase.as_str(),
+                    "case '{}' phase mismatch",
+                    case.id
+                );
                 assert_eq!(err.code, code.as_str(), "case '{}' code mismatch", case.id);
             }
         }
@@ -282,9 +392,15 @@ fn conformance_genesis_2() {
 
 #[test]
 fn conformance_genesis_3() {
-    let path = format!("{}/../../tests/conformance/genesis-3.json", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/../../tests/conformance/genesis-3.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
     let cases = load_suite(&path);
-    assert!(!cases.is_empty(), "conformance suite must contain at least one case");
+    assert!(
+        !cases.is_empty(),
+        "conformance suite must contain at least one case"
+    );
 
     for case in &cases {
         let result = run(&case.source);
@@ -308,7 +424,12 @@ fn conformance_genesis_3() {
                         case.id, phase, code, lines
                     ),
                 };
-                assert_eq!(err.phase.as_str(), phase.as_str(), "case '{}' phase mismatch", case.id);
+                assert_eq!(
+                    err.phase.as_str(),
+                    phase.as_str(),
+                    "case '{}' phase mismatch",
+                    case.id
+                );
                 assert_eq!(err.code, code.as_str(), "case '{}' code mismatch", case.id);
             }
         }
@@ -317,9 +438,15 @@ fn conformance_genesis_3() {
 
 #[test]
 fn conformance_genesis_4() {
-    let path = format!("{}/../../tests/conformance/genesis-4.json", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/../../tests/conformance/genesis-4.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
     let cases = load_suite(&path);
-    assert!(!cases.is_empty(), "conformance suite must contain at least one case");
+    assert!(
+        !cases.is_empty(),
+        "conformance suite must contain at least one case"
+    );
 
     for case in &cases {
         let result = run(&case.source);
@@ -343,7 +470,12 @@ fn conformance_genesis_4() {
                         case.id, phase, code, lines
                     ),
                 };
-                assert_eq!(err.phase.as_str(), phase.as_str(), "case '{}' phase mismatch", case.id);
+                assert_eq!(
+                    err.phase.as_str(),
+                    phase.as_str(),
+                    "case '{}' phase mismatch",
+                    case.id
+                );
                 assert_eq!(err.code, code.as_str(), "case '{}' code mismatch", case.id);
             }
         }

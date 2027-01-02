@@ -37,7 +37,10 @@ impl<'a> SourceMap<'a> {
                 _ => index += 1,
             }
         }
-        Self { source, line_starts }
+        Self {
+            source,
+            line_starts,
+        }
     }
 
     pub fn source_len(&self) -> usize {
@@ -115,55 +118,172 @@ mod tests {
     #[test]
     fn maps_ascii_offsets_and_positions() {
         let map = SourceMap::new("alpha\nbeta");
-        assert_eq!(map.position_at(0), SourcePosition { line: 0, character: 0 });
-        assert_eq!(map.position_at(5), SourcePosition { line: 0, character: 5 });
-        assert_eq!(map.position_at(6), SourcePosition { line: 1, character: 0 });
-        assert_eq!(map.offset_at(SourcePosition { line: 1, character: 2 }), 8);
+        assert_eq!(
+            map.position_at(0),
+            SourcePosition {
+                line: 0,
+                character: 0
+            }
+        );
+        assert_eq!(
+            map.position_at(5),
+            SourcePosition {
+                line: 0,
+                character: 5
+            }
+        );
+        assert_eq!(
+            map.position_at(6),
+            SourcePosition {
+                line: 1,
+                character: 0
+            }
+        );
+        assert_eq!(
+            map.offset_at(SourcePosition {
+                line: 1,
+                character: 2
+            }),
+            8
+        );
     }
 
     #[test]
     fn uses_utf16_code_units_for_non_bmp_characters() {
         let source = "a😀b";
         let map = SourceMap::new(source);
-        assert_eq!(map.position_at(5), SourcePosition { line: 0, character: 3 });
-        assert_eq!(map.offset_at(SourcePosition { line: 0, character: 3 }), 5);
+        assert_eq!(
+            map.position_at(5),
+            SourcePosition {
+                line: 0,
+                character: 3
+            }
+        );
+        assert_eq!(
+            map.offset_at(SourcePosition {
+                line: 0,
+                character: 3
+            }),
+            5
+        );
         // A UTF-16 column inside the emoji's surrogate pair maps to its start.
-        assert_eq!(map.offset_at(SourcePosition { line: 0, character: 2 }), 1);
+        assert_eq!(
+            map.offset_at(SourcePosition {
+                line: 0,
+                character: 2
+            }),
+            1
+        );
     }
 
     #[test]
     fn handles_crlf_and_trailing_empty_lines() {
         let map = SourceMap::new("one\r\ntwo\n");
-        assert_eq!(map.position_at(5), SourcePosition { line: 1, character: 0 });
-        assert_eq!(map.offset_at(SourcePosition { line: 0, character: 99 }), 3);
-        assert_eq!(map.position_at(9), SourcePosition { line: 2, character: 0 });
-        assert_eq!(map.offset_at(SourcePosition { line: 2, character: 0 }), 9);
+        assert_eq!(
+            map.position_at(5),
+            SourcePosition {
+                line: 1,
+                character: 0
+            }
+        );
+        assert_eq!(
+            map.offset_at(SourcePosition {
+                line: 0,
+                character: 99
+            }),
+            3
+        );
+        assert_eq!(
+            map.position_at(9),
+            SourcePosition {
+                line: 2,
+                character: 0
+            }
+        );
+        assert_eq!(
+            map.offset_at(SourcePosition {
+                line: 2,
+                character: 0
+            }),
+            9
+        );
     }
 
     #[test]
     fn clamps_out_of_range_offsets_and_lines() {
         let map = SourceMap::new("abc");
-        assert_eq!(map.position_at(usize::MAX), SourcePosition { line: 0, character: 3 });
-        assert_eq!(map.offset_at(SourcePosition { line: 50, character: 0 }), 3);
+        assert_eq!(
+            map.position_at(usize::MAX),
+            SourcePosition {
+                line: 0,
+                character: 3
+            }
+        );
+        assert_eq!(
+            map.offset_at(SourcePosition {
+                line: 50,
+                character: 0
+            }),
+            3
+        );
     }
 
     #[test]
     fn handles_standalone_carriage_return_line_endings() {
         let map = SourceMap::new("one\rtwo\r");
-        assert_eq!(map.position_at(3), SourcePosition { line: 0, character: 3 });
-        assert_eq!(map.position_at(4), SourcePosition { line: 1, character: 0 });
-        assert_eq!(map.offset_at(SourcePosition { line: 0, character: 99 }), 3);
-        assert_eq!(map.position_at(8), SourcePosition { line: 2, character: 0 });
-        assert_eq!(map.offset_at(SourcePosition { line: 2, character: 0 }), 8);
+        assert_eq!(
+            map.position_at(3),
+            SourcePosition {
+                line: 0,
+                character: 3
+            }
+        );
+        assert_eq!(
+            map.position_at(4),
+            SourcePosition {
+                line: 1,
+                character: 0
+            }
+        );
+        assert_eq!(
+            map.offset_at(SourcePosition {
+                line: 0,
+                character: 99
+            }),
+            3
+        );
+        assert_eq!(
+            map.position_at(8),
+            SourcePosition {
+                line: 2,
+                character: 0
+            }
+        );
+        assert_eq!(
+            map.offset_at(SourcePosition {
+                line: 2,
+                character: 0
+            }),
+            8
+        );
     }
 
     #[test]
     fn maps_both_bytes_of_crlf_to_the_previous_line_content_end() {
         let map = SourceMap::new("one\r\ntwo");
-        let end_of_first_line = SourcePosition { line: 0, character: 3 };
+        let end_of_first_line = SourcePosition {
+            line: 0,
+            character: 3,
+        };
         assert_eq!(map.position_at(3), end_of_first_line);
         assert_eq!(map.position_at(4), end_of_first_line);
-        assert_eq!(map.position_at(5), SourcePosition { line: 1, character: 0 });
+        assert_eq!(
+            map.position_at(5),
+            SourcePosition {
+                line: 1,
+                character: 0
+            }
+        );
         assert_eq!(map.offset_at(end_of_first_line), 3);
     }
 
@@ -192,8 +312,20 @@ mod tests {
         let map = SourceMap::new(source);
         let (start, end) = map.range(error.span);
         assert_eq!(error.span.end_byte - error.span.start_byte, 4);
-        assert_eq!(start, SourcePosition { line: 1, character: 0 });
-        assert_eq!(end, SourcePosition { line: 1, character: 2 });
+        assert_eq!(
+            start,
+            SourcePosition {
+                line: 1,
+                character: 0
+            }
+        );
+        assert_eq!(
+            end,
+            SourcePosition {
+                line: 1,
+                character: 2
+            }
+        );
     }
 
     #[test]
@@ -201,19 +333,37 @@ mod tests {
         let source = "😀problem";
         let map = SourceMap::new(source);
         let span = SourceSpan::new(4, 11);
-        assert_eq!(map.range(span), (
-            SourcePosition { line: 0, character: 2 },
-            SourcePosition { line: 0, character: 9 },
-        ));
+        assert_eq!(
+            map.range(span),
+            (
+                SourcePosition {
+                    line: 0,
+                    character: 2
+                },
+                SourcePosition {
+                    line: 0,
+                    character: 9
+                },
+            )
+        );
     }
 
     #[test]
     fn maps_half_open_spans() {
         let map = SourceMap::new("abc");
         let span = SourceSpan::new(1, 3);
-        assert_eq!(map.range(span), (
-            SourcePosition { line: 0, character: 1 },
-            SourcePosition { line: 0, character: 3 },
-        ));
+        assert_eq!(
+            map.range(span),
+            (
+                SourcePosition {
+                    line: 0,
+                    character: 1
+                },
+                SourcePosition {
+                    line: 0,
+                    character: 3
+                },
+            )
+        );
     }
 }

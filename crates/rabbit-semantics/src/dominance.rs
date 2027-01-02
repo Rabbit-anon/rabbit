@@ -40,24 +40,38 @@ impl DominanceInfo {
         }
 
         let mut successors = BTreeMap::<u32, BTreeSet<u32>>::new();
-        let mut predecessors = blocks.keys().map(|id| (*id, BTreeSet::new()))
+        let mut predecessors = blocks
+            .keys()
+            .map(|id| (*id, BTreeSet::new()))
             .collect::<BTreeMap<_, _>>();
         for block in &graph.blocks {
             let targets: Vec<u32> = match &block.terminator {
                 Terminator::Return => Vec::new(),
                 Terminator::Jump { target } => vec![*target],
-                Terminator::Branch { then_target, else_target } => {
-                    if then_target == else_target { vec![*then_target] }
-                    else { vec![*then_target, *else_target] }
+                Terminator::Branch {
+                    then_target,
+                    else_target,
+                } => {
+                    if then_target == else_target {
+                        vec![*then_target]
+                    } else {
+                        vec![*then_target, *else_target]
+                    }
                 }
             };
             let mut unique = BTreeSet::new();
             for target in targets {
                 if !blocks.contains_key(&target) {
-                    return Err(DominanceError::MissingTarget { from: block.id, target });
+                    return Err(DominanceError::MissingTarget {
+                        from: block.id,
+                        target,
+                    });
                 }
                 unique.insert(target);
-                predecessors.get_mut(&target).expect("target was validated").insert(block.id);
+                predecessors
+                    .get_mut(&target)
+                    .expect("target was validated")
+                    .insert(block.id);
             }
             successors.insert(block.id, unique);
         }
@@ -65,15 +79,24 @@ impl DominanceInfo {
         let mut reachable = BTreeSet::new();
         let mut queue = VecDeque::from([graph.entry]);
         while let Some(block) = queue.pop_front() {
-            if !reachable.insert(block) { continue; }
+            if !reachable.insert(block) {
+                continue;
+            }
             for next in successors.get(&block).into_iter().flatten() {
-                if !reachable.contains(next) { queue.push_back(*next); }
+                if !reachable.contains(next) {
+                    queue.push_back(*next);
+                }
             }
         }
 
         let reachable_predecessors = |block: u32| -> BTreeSet<u32> {
-            predecessors.get(&block).into_iter().flatten()
-                .filter(|pred| reachable.contains(pred)).copied().collect()
+            predecessors
+                .get(&block)
+                .into_iter()
+                .flatten()
+                .filter(|pred| reachable.contains(pred))
+                .copied()
+                .collect()
         };
 
         let mut dominators = BTreeMap::new();
@@ -114,27 +137,38 @@ impl DominanceInfo {
             // immediate dominator is therefore the strict dominator with the
             // largest dominator set; selecting it avoids pairwise candidate
             // comparisons on deep control-flow graphs.
-            let immediate = dominators.get(&block).into_iter().flatten()
-                .copied().filter(|candidate| *candidate != block)
-                .max_by_key(|candidate| {
-                    dominators.get(candidate).map_or(0, BTreeSet::len)
-                });
+            let immediate = dominators
+                .get(&block)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|candidate| *candidate != block)
+                .max_by_key(|candidate| dominators.get(candidate).map_or(0, BTreeSet::len));
             if let Some(parent) = immediate {
                 immediate_dominators.insert(block, Some(parent));
             }
         }
 
-        let mut dominance_frontiers = reachable.iter()
-            .map(|id| (*id, BTreeSet::new())).collect::<BTreeMap<_, _>>();
+        let mut dominance_frontiers = reachable
+            .iter()
+            .map(|id| (*id, BTreeSet::new()))
+            .collect::<BTreeMap<_, _>>();
         for block in reachable.iter().copied() {
             let preds = reachable_predecessors(block);
-            if preds.len() < 2 { continue; }
+            if preds.len() < 2 {
+                continue;
+            }
             let stop = immediate_dominators.get(&block).copied().flatten();
             for pred in preds {
                 let mut runner = Some(pred);
                 while let Some(current) = runner {
-                    if Some(current) == stop { break; }
-                    dominance_frontiers.entry(current).or_default().insert(block);
+                    if Some(current) == stop {
+                        break;
+                    }
+                    dominance_frontiers
+                        .entry(current)
+                        .or_default()
+                        .insert(block);
                     runner = immediate_dominators.get(&current).copied().flatten();
                 }
             }
@@ -150,7 +184,9 @@ impl DominanceInfo {
         })
     }
 
-    pub fn entry(&self) -> u32 { self.entry }
+    pub fn entry(&self) -> u32 {
+        self.entry
+    }
 
     pub fn is_reachable(&self, block: u32) -> bool {
         self.reachable.contains(&block)
@@ -161,12 +197,19 @@ impl DominanceInfo {
     }
 
     pub fn predecessors(&self, block: u32) -> BTreeSet<u32> {
-        self.predecessors.get(&block).into_iter().flatten()
-            .filter(|pred| self.reachable.contains(pred)).copied().collect()
+        self.predecessors
+            .get(&block)
+            .into_iter()
+            .flatten()
+            .filter(|pred| self.reachable.contains(pred))
+            .copied()
+            .collect()
     }
 
     pub fn dominates(&self, dominator: u32, block: u32) -> bool {
-        self.dominators.get(&block).is_some_and(|set| set.contains(&dominator))
+        self.dominators
+            .get(&block)
+            .is_some_and(|set| set.contains(&dominator))
     }
 
     pub fn dominators(&self, block: u32) -> Option<&BTreeSet<u32>> {
@@ -188,19 +231,34 @@ mod tests {
     use crate::cfg::{BasicBlock, Terminator};
 
     fn block(id: u32, terminator: Terminator) -> BasicBlock {
-        BasicBlock { id, instructions: vec![], terminator }
+        BasicBlock {
+            id,
+            instructions: vec![],
+            terminator,
+        }
     }
-
 
     fn assert_immediate_dominators_match_reference(graph: &ControlFlowGraph) {
         let info = DominanceInfo::compute(graph).unwrap();
-        for block in info.reachable_blocks().iter().copied().filter(|id| *id != graph.entry) {
-            let strict = info.dominators(block).unwrap().iter().copied()
-                .filter(|candidate| *candidate != block).collect::<Vec<_>>();
+        for block in info
+            .reachable_blocks()
+            .iter()
+            .copied()
+            .filter(|id| *id != graph.entry)
+        {
+            let strict = info
+                .dominators(block)
+                .unwrap()
+                .iter()
+                .copied()
+                .filter(|candidate| *candidate != block)
+                .collect::<Vec<_>>();
             let expected = strict.iter().copied().find(|candidate| {
                 strict.iter().all(|other| {
-                    other == candidate || info.dominators(*candidate)
-                        .is_some_and(|set| set.contains(other))
+                    other == candidate
+                        || info
+                            .dominators(*candidate)
+                            .is_some_and(|set| set.contains(other))
                 })
             });
             assert_eq!(info.immediate_dominator(block), expected, "block {block}");
@@ -214,10 +272,12 @@ mod tests {
             for _ in 0..96 {
                 let mut blocks = Vec::with_capacity(size as usize);
                 for id in 0..size {
-                    state = state.wrapping_mul(6_364_136_223_846_793_005)
+                    state = state
+                        .wrapping_mul(6_364_136_223_846_793_005)
                         .wrapping_add(1_442_695_040_888_963_407);
                     let first = (state % u64::from(size)) as u32;
-                    state = state.wrapping_mul(6_364_136_223_846_793_005)
+                    state = state
+                        .wrapping_mul(6_364_136_223_846_793_005)
                         .wrapping_add(1_442_695_040_888_963_407);
                     let second = (state % u64::from(size)) as u32;
                     let terminator = match state % 3 {
@@ -230,10 +290,7 @@ mod tests {
                     };
                     blocks.push(block(id, terminator));
                 }
-                assert_immediate_dominators_match_reference(&ControlFlowGraph {
-                    entry: 0,
-                    blocks,
-                });
+                assert_immediate_dominators_match_reference(&ControlFlowGraph { entry: 0, blocks });
             }
         }
     }
@@ -241,14 +298,16 @@ mod tests {
     #[test]
     fn computes_immediate_dominators_for_a_deep_linear_cfg() {
         let count = 256_u32;
-        let blocks = (0..count).map(|id| {
-            let terminator = if id + 1 == count {
-                Terminator::Return
-            } else {
-                Terminator::Jump { target: id + 1 }
-            };
-            block(id, terminator)
-        }).collect();
+        let blocks = (0..count)
+            .map(|id| {
+                let terminator = if id + 1 == count {
+                    Terminator::Return
+                } else {
+                    Terminator::Jump { target: id + 1 }
+                };
+                block(id, terminator)
+            })
+            .collect();
         let info = DominanceInfo::compute(&ControlFlowGraph { entry: 0, blocks }).unwrap();
         assert_eq!(info.immediate_dominator(count - 1), Some(count - 2));
         assert_eq!(info.immediate_dominator(count / 2), Some(count / 2 - 1));
@@ -256,12 +315,21 @@ mod tests {
 
     #[test]
     fn computes_dominators_and_frontiers_for_diamond() {
-        let graph = ControlFlowGraph { entry: 0, blocks: vec![
-            block(0, Terminator::Branch { then_target: 1, else_target: 2 }),
-            block(1, Terminator::Jump { target: 3 }),
-            block(2, Terminator::Jump { target: 3 }),
-            block(3, Terminator::Return),
-        ]};
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(
+                    0,
+                    Terminator::Branch {
+                        then_target: 1,
+                        else_target: 2,
+                    },
+                ),
+                block(1, Terminator::Jump { target: 3 }),
+                block(2, Terminator::Jump { target: 3 }),
+                block(3, Terminator::Return),
+            ],
+        };
         let info = DominanceInfo::compute(&graph).unwrap();
         assert!(info.dominates(0, 3));
         assert!(!info.dominates(1, 3));
@@ -272,12 +340,21 @@ mod tests {
 
     #[test]
     fn computes_loop_header_dominance_and_backedge_frontier() {
-        let graph = ControlFlowGraph { entry: 0, blocks: vec![
-            block(0, Terminator::Jump { target: 1 }),
-            block(1, Terminator::Branch { then_target: 2, else_target: 3 }),
-            block(2, Terminator::Jump { target: 1 }),
-            block(3, Terminator::Return),
-        ]};
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, Terminator::Jump { target: 1 }),
+                block(
+                    1,
+                    Terminator::Branch {
+                        then_target: 2,
+                        else_target: 3,
+                    },
+                ),
+                block(2, Terminator::Jump { target: 1 }),
+                block(3, Terminator::Return),
+            ],
+        };
         let info = DominanceInfo::compute(&graph).unwrap();
         assert!(info.dominates(1, 2));
         assert!(info.dominates(1, 3));
@@ -288,11 +365,14 @@ mod tests {
 
     #[test]
     fn unreachable_predecessors_do_not_change_reachable_dominance() {
-        let graph = ControlFlowGraph { entry: 0, blocks: vec![
-            block(0, Terminator::Jump { target: 1 }),
-            block(1, Terminator::Return),
-            block(2, Terminator::Jump { target: 1 }),
-        ]};
+        let graph = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![
+                block(0, Terminator::Jump { target: 1 }),
+                block(1, Terminator::Return),
+                block(2, Terminator::Jump { target: 1 }),
+            ],
+        };
         let info = DominanceInfo::compute(&graph).unwrap();
         assert!(info.is_reachable(1));
         assert!(!info.is_reachable(2));
@@ -301,15 +381,29 @@ mod tests {
 
     #[test]
     fn rejects_duplicate_blocks_missing_entry_and_dangling_edges() {
-        let duplicate = ControlFlowGraph { entry: 0, blocks: vec![
-            block(0, Terminator::Return), block(0, Terminator::Return),
-        ]};
-        assert_eq!(DominanceInfo::compute(&duplicate), Err(DominanceError::DuplicateBlock(0)));
-        let missing = ControlFlowGraph { entry: 9, blocks: vec![block(0, Terminator::Return)] };
-        assert_eq!(DominanceInfo::compute(&missing), Err(DominanceError::MissingEntry(9)));
-        let dangling = ControlFlowGraph { entry: 0, blocks: vec![
-            block(0, Terminator::Jump { target: 4 }),
-        ]};
-        assert_eq!(DominanceInfo::compute(&dangling), Err(DominanceError::MissingTarget { from: 0, target: 4 }));
+        let duplicate = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, Terminator::Return), block(0, Terminator::Return)],
+        };
+        assert_eq!(
+            DominanceInfo::compute(&duplicate),
+            Err(DominanceError::DuplicateBlock(0))
+        );
+        let missing = ControlFlowGraph {
+            entry: 9,
+            blocks: vec![block(0, Terminator::Return)],
+        };
+        assert_eq!(
+            DominanceInfo::compute(&missing),
+            Err(DominanceError::MissingEntry(9))
+        );
+        let dangling = ControlFlowGraph {
+            entry: 0,
+            blocks: vec![block(0, Terminator::Jump { target: 4 })],
+        };
+        assert_eq!(
+            DominanceInfo::compute(&dangling),
+            Err(DominanceError::MissingTarget { from: 0, target: 4 })
+        );
     }
 }

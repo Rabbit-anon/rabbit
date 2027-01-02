@@ -1,5 +1,9 @@
 use rabbit_eval::run;
-use std::{env, fs, io::{self, Read}, process};
+use std::{
+    env, fs,
+    io::{self, Read},
+    process,
+};
 
 fn main() {
     let mut args = env::args().skip(1);
@@ -30,10 +34,23 @@ fn main() {
     };
 
     match run(&source) {
-        Ok(lines) => for line in lines { println!("{line}"); },
+        Ok(lines) => {
+            for line in lines {
+                println!("{line}");
+            }
+        }
         Err(error) => {
-            let offset = error.byte_offset.map(|n| format!(" at byte {n}")).unwrap_or_default();
-            eprintln!("rabbit-eval: {}:{}: {}{}", error.phase.as_str(), error.code, error.message, offset);
+            let offset = error
+                .byte_offset
+                .map(|n| format!(" at byte {n}"))
+                .unwrap_or_default();
+            eprintln!(
+                "rabbit-eval: {}:{}: {}{}",
+                error.phase.as_str(),
+                error.code,
+                error.message,
+                offset
+            );
             let status = match error.phase {
                 rabbit_eval::Phase::Parse => 2,
                 rabbit_eval::Phase::Type => 3,
