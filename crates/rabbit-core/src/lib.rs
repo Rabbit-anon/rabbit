@@ -58,13 +58,15 @@ pub enum Value {
     Int(i64),
     Bool(bool),
     String(String),
+    Record(String, Vec<(String, Value)>),
+    Union(String, Vec<(String, Value)>),
 }
 
 impl Value {
     pub fn as_int(&self) -> Option<i64> { match self { Value::Int(n) => Some(*n), _ => None } }
     pub fn as_bool(&self) -> Option<bool> { match self { Value::Bool(b) => Some(*b), _ => None } }
     pub fn as_string(&self) -> Option<&String> { match self { Value::String(s) => Some(s), _ => None } }
-    pub fn type_name(&self) -> &'static str { match self { Value::Int(_) => "Int", Value::Bool(_) => "Bool", Value::String(_) => "String" } }
+    pub fn type_name(&self) -> String { match self { Value::Int(_) => "Int".to_string(), Value::Bool(_) => "Bool".to_string(), Value::String(_) => "String".to_string(), Value::Record(name, _) => name.clone(), Value::Union(name, _) => name.clone() } }
 }
 
 impl std::fmt::Display for Value {
@@ -73,6 +75,26 @@ impl std::fmt::Display for Value {
             Value::Int(n) => write!(f, "{n}"),
             Value::Bool(b) => write!(f, "{}", if *b { "true" } else { "false" }),
             Value::String(s) => write!(f, "{s}"),
+            Value::Record(name, fields) => {
+                write!(f, "{} {{ ", name)?;
+                for (i, (field, value)) in fields.iter().enumerate() {
+                    if i > 0 { write!(f, ", ")?; }
+                    write!(f, "{field}: {value}")?;
+                }
+                write!(f, " }}")
+            }
+            Value::Union(name, fields) => {
+                if fields.is_empty() {
+                    write!(f, "{name}")
+                } else {
+                    write!(f, "{} {{ ", name)?;
+                    for (i, (field, value)) in fields.iter().enumerate() {
+                        if i > 0 { write!(f, ", ")?; }
+                        write!(f, "{field}: {value}")?;
+                    }
+                    write!(f, " }}")
+                }
+            }
         }
     }
 }
@@ -87,12 +109,14 @@ pub struct Program {
     pub main: Block,
 }
 
-/// Top-level declaration: a binding (seed or let mut) or a function.
+/// Top-level declaration: a binding, function, record, or tagged union.
 #[derive(Debug, Clone)]
 pub enum Declaration {
     SeedBinding { name: String, ty: Type, value: Expression, span: SourceSpan },
     MutBinding { name: String, ty: Type, value: Expression, span: SourceSpan },
     FunctionDeclaration { name: String, params: Vec<(String, Type)>, return_ty: Type, body: Block, span: SourceSpan },
+    RecordDecl { name: String, fields: Vec<(String, Type)>, span: SourceSpan },
+    UnionDecl { name: String, variants: Vec<(String, Vec<(String, Type)>)>, span: SourceSpan },
 }
 
 /// A statement within a block.
@@ -108,6 +132,7 @@ pub enum Statement {
     Loop { body: Block, span: SourceSpan },
     Break { span: SourceSpan },
     Continue { span: SourceSpan },
+    Match { expression: Expression, span: SourceSpan },
     Return { expression: Expression, span: SourceSpan },
 }
 
@@ -150,6 +175,15 @@ impl Type {
     }
 }
 
+/// A pattern for match expressions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pattern {
+    Wildcard,
+    Literal(Value),
+    Constructor { name: String, bindings: Vec<String> },
+    Record { name: String, fields: Vec<(String, Pattern)> },
+}
+
 /// An expression.
 #[derive(Debug, Clone)]
 pub enum Expression {
@@ -159,6 +193,10 @@ pub enum Expression {
     Binary { op: BinaryOp, left: Box<Expression>, right: Box<Expression>, span: SourceSpan },
     Call { name: String, args: Vec<Expression>, span: SourceSpan },
     PostfixQuestion { inner: Box<Expression>, span: SourceSpan },
+    FieldAccess { object: Box<Expression>, field: String, span: SourceSpan },
+    RecordConstruct { name: String, fields: Vec<(String, Expression)>, span: SourceSpan },
+    UnionConstruct { name: String, variant: String, fields: Vec<(String, Expression)>, span: SourceSpan },
+    Match { scrutinee: Box<Expression>, arms: Vec<(Pattern, Expression)>, span: SourceSpan },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,13 +231,14 @@ enum TokenKind {
     Sprout, Seed, Echo, Let, Mut, If, Else, For, In,
     While, Loop, Break, Continue, Return,
     Genesis, Fn,
+    Record, Union, Match, New,
     IntType, BoolType, StringType, True, False,
     LeftParen, RightParen, LeftBrace, RightBrace,
-    Colon, Semicolon, Comma, Equal, EqualEqual,
+    Dot, Colon, Semicolon, Comma, Equal, EqualEqual,
     Bang, BangEqual, AndAnd, OrOr,
     Less, LessEqual, Greater, GreaterEqual, DotDot,
     Plus, Minus, Star, Slash, Percent,
-    Question, Eof,
+    Question, Arrow, Eof,
 }
 
 #[derive(Debug, Clone)]
@@ -265,6 +304,7 @@ impl Lexer {
                 b'=' => {
                     self.advance();
                     if self.peek() == Some(b'=') { self.advance(); Token { kind: TokenKind::EqualEqual, offset } }
+                    else if self.peek() == Some(b'>') { self.advance(); Token { kind: TokenKind::Arrow, offset } }
                     else { Token { kind: TokenKind::Equal, offset } }
                 }
                 b'!' => {
@@ -285,6 +325,10 @@ impl Lexer {
                     else { Token { kind: TokenKind::Greater, offset } }
                 }
                 b'.' if self.peek_next() == Some(b'.') => { self.advance(); self.advance(); Token { kind: TokenKind::DotDot, offset } }
+                b'.' => {
+                    self.advance();
+                    Token { kind: TokenKind::Dot, offset }
+                }
                 b'+' => { self.advance(); Token { kind: TokenKind::Plus, offset } }
                 b'-' => { self.advance(); Token { kind: TokenKind::Minus, offset } }
                 b'*' => { self.advance(); Token { kind: TokenKind::Star, offset } }
@@ -339,6 +383,8 @@ impl Lexer {
                         "Int" => TokenKind::IntType, "Bool" => TokenKind::BoolType, "String" => TokenKind::StringType,
                         "true" => TokenKind::True, "false" => TokenKind::False,
                         "genesis" => TokenKind::Genesis, "fn" => TokenKind::Fn, "return" => TokenKind::Return,
+                        "record" => TokenKind::Record, "union" => TokenKind::Union, "match" => TokenKind::Match,
+                        "new" => TokenKind::New,
                         _ => TokenKind::Ident(text.to_string()),
                     };
                     Token { kind, offset: start }
@@ -391,6 +437,8 @@ impl Parser {
                 TokenKind::Sprout => break,
                 TokenKind::Seed | TokenKind::Let => declarations.push(self.parse_declaration()?),
                 TokenKind::Fn => declarations.push(self.parse_function_declaration()?),
+                TokenKind::Record => declarations.push(self.parse_record_declaration()?),
+                TokenKind::Union => declarations.push(self.parse_union_declaration()?),
                 TokenKind::Eof => return Err(Diagnostic::parse("ParseError", "expected 'sprout main()', reached end of file", self.peek().offset)),
                 _ => return Err(Diagnostic::parse("ParseError", "expected declaration or 'sprout main()'", self.peek().offset)),
             }
@@ -422,6 +470,50 @@ impl Parser {
             let tok = self.peek();
             Err(Diagnostic::parse("ParseError", "expected 'seed', 'let mut', or 'fn'", tok.offset))
         }
+    }
+
+    fn parse_record_declaration(&mut self) -> Result<Declaration, Diagnostic> {
+        let start = self.peek().offset;
+        self.expect(TokenKind::Record, "expected 'record'")?;
+        let name = self.expect_identifier()?;
+        self.expect(TokenKind::LeftBrace, "expected '{' after record name")?;
+        let mut fields = Vec::new();
+        while !self.match_token(TokenKind::RightBrace) {
+            let field_name = self.expect_identifier()?;
+            self.expect(TokenKind::Colon, "expected ':' after field name")?;
+            let field_ty = self.parse_type()?;
+            self.expect(TokenKind::Semicolon, "expected ';' after field declaration")?;
+            fields.push((field_name, field_ty));
+        }
+        Ok(Declaration::RecordDecl { name, fields, span: self.span_of(start, self.peek().offset) })
+    }
+
+    fn parse_union_declaration(&mut self) -> Result<Declaration, Diagnostic> {
+        let start = self.peek().offset;
+        self.expect(TokenKind::Union, "expected 'union'")?;
+        let name = self.expect_identifier()?;
+        self.expect(TokenKind::LeftBrace, "expected '{' after union name")?;
+        let mut variants = Vec::new();
+        while !self.match_token(TokenKind::RightBrace) {
+            let variant_name = self.expect_identifier()?;
+            let mut fields = Vec::new();
+            if self.match_token(TokenKind::LeftBrace) {
+                let first = self.expect_identifier()?;
+                self.expect(TokenKind::Colon, "expected ':' after payload field name")?;
+                let field_ty = self.parse_type()?;
+                fields.push((first, field_ty));
+                while self.match_token(TokenKind::Comma) {
+                    let field_name = self.expect_identifier()?;
+                    self.expect(TokenKind::Colon, "expected ':' after payload field name")?;
+                    let field_ty = self.parse_type()?;
+                    fields.push((field_name, field_ty));
+                }
+                self.expect(TokenKind::RightBrace, "expected '}' after payload fields")?;
+            }
+            variants.push((variant_name, fields));
+            if self.match_token(TokenKind::Comma) { /* allow trailing comma */ }
+        }
+        Ok(Declaration::UnionDecl { name, variants, span: self.span_of(start, self.peek().offset) })
     }
 
     fn parse_function_declaration(&mut self) -> Result<Declaration, Diagnostic> {
@@ -530,6 +622,10 @@ impl Parser {
                 self.expect(TokenKind::Semicolon, "expected ';' after 'continue'")?;
                 Ok(Statement::Continue { span: self.span_of(start, self.peek().offset) })
             }
+            TokenKind::Match => {
+                let expression = self.parse_expression()?;
+                Ok(Statement::Match { expression, span: self.span_of(start, self.peek().offset) })
+            }
             TokenKind::Return => {
                 self.advance();
                 let expression = self.parse_expression()?;
@@ -577,9 +673,86 @@ impl Parser {
             TokenKind::IntType => { self.advance(); Ok(Type::Int) }
             TokenKind::BoolType => { self.advance(); Ok(Type::Bool) }
             TokenKind::StringType => { self.advance(); Ok(Type::String) }
+            TokenKind::Ident(name) => {
+                let name = name.clone();
+                self.advance();
+                match name.as_str() {
+                    "Unit" => Ok(Type::Unit),
+                    "Bytes" => Ok(Type::Bytes),
+                    _ => Ok(Type::Record(name)), // nominal type; checker validates record vs union
+                }
+            }
             _ => {
                 let tok = self.peek();
                 Err(Diagnostic::parse("ParseError", format!("expected type, found {:?}", tok.kind), tok.offset))
+            }
+        }
+    }
+
+    fn parse_pattern(&mut self) -> Result<Pattern, Diagnostic> {
+        let start = self.peek().offset;
+        match &self.peek().kind {
+            TokenKind::Ident(name) if name == "_" => {
+                self.advance();
+                Ok(Pattern::Wildcard)
+            }
+            TokenKind::True => {
+                self.advance();
+                Ok(Pattern::Literal(Value::Bool(true)))
+            }
+            TokenKind::False => {
+                self.advance();
+                Ok(Pattern::Literal(Value::Bool(false)))
+            }
+            TokenKind::Integer(n) => {
+                let v = *n;
+                self.advance();
+                Ok(Pattern::Literal(Value::Int(v)))
+            }
+            TokenKind::StringLit(s) => {
+                let value = s.clone();
+                self.advance();
+                Ok(Pattern::Literal(Value::String(value)))
+            }
+            TokenKind::Ident(name) => {
+                let name = name.clone();
+                self.advance();
+                if self.match_token(TokenKind::LeftBrace) {
+                    // Record pattern: Name { field: pattern, ... }
+                    let mut fields = Vec::new();
+                    if !self.match_token(TokenKind::RightBrace) {
+                        loop {
+                            let field_name = self.expect_identifier()?;
+                            let field_pattern = if self.match_token(TokenKind::Colon) {
+                                self.parse_pattern()?
+                            } else {
+                                Pattern::Constructor { name: field_name.clone(), bindings: vec![] }
+                            };
+                            fields.push((field_name, field_pattern));
+                            if self.match_token(TokenKind::RightBrace) { break; }
+                            self.expect(TokenKind::Comma, "expected ',' or '}' after pattern field")?;
+                        }
+                    }
+                    Ok(Pattern::Record { name, fields })
+                } else if self.match_token(TokenKind::LeftParen) {
+                    // Constructor pattern: Name(...) or Name { ... } - Simple constructor with bindings
+                    let mut bindings = Vec::new();
+                    if !self.match_token(TokenKind::RightParen) {
+                        loop {
+                            let binding = self.expect_identifier()?;
+                            bindings.push(binding);
+                            if self.match_token(TokenKind::RightParen) { break; }
+                            self.expect(TokenKind::Comma, "expected ',' or ')' after pattern binding")?;
+                        }
+                    }
+                    Ok(Pattern::Constructor { name, bindings })
+                } else {
+                    Ok(Pattern::Constructor { name, bindings: vec![] })
+                }
+            }
+            _ => {
+                let tok = self.peek();
+                Err(Diagnostic::parse("ParseError", format!("unexpected token in pattern: {:?}", tok.kind), tok.offset))
             }
         }
     }
@@ -676,9 +849,17 @@ impl Parser {
 
     fn parse_postfix(&mut self) -> Result<Expression, Diagnostic> {
         let mut expr = self.parse_primary()?;
-        while self.match_token(TokenKind::Question) {
-            let span = expr.span();
-            expr = Expression::PostfixQuestion { inner: Box::new(expr), span };
+        loop {
+            if self.match_token(TokenKind::Question) {
+                let span = expr.span();
+                expr = Expression::PostfixQuestion { inner: Box::new(expr), span };
+            } else if self.match_token(TokenKind::Dot) {
+                let field = self.expect_identifier()?;
+                let span = self.span_of(expr.span().start_byte, self.peek().offset);
+                expr = Expression::FieldAccess { object: Box::new(expr), field, span };
+            } else {
+                break;
+            }
         }
         Ok(expr)
     }
@@ -717,9 +898,77 @@ impl Parser {
                         }
                     }
                     Ok(Expression::Call { name, args, span: self.span_of(start, self.peek().offset) })
+                } else if matches!(&self.peek().kind, TokenKind::LeftBrace) {
+                    // Union construction: Variant { field: value, ... }.
+                    // An identifier followed by a block is only a union
+                    // construction when the block parses as payload fields;
+                    // otherwise fall back to a bare identifier so that
+                    // `if x { ... }`, `while x { ... }`, `match x { ... }`,
+                    // etc. parse correctly.
+                    let checkpoint = self.pos;
+                    let fields = (|| -> Result<Vec<(String, Expression)>, Diagnostic> {
+                        self.expect(TokenKind::LeftBrace, "expected '{'")?;
+                        let mut fields = Vec::new();
+                        if !self.match_token(TokenKind::RightBrace) {
+                            loop {
+                                let field_name = self.expect_identifier()?;
+                                self.expect(TokenKind::Colon, "expected ':' after payload field name")?;
+                                let field_value = self.parse_expression()?;
+                                fields.push((field_name, field_value));
+                                if self.match_token(TokenKind::RightBrace) { return Ok(fields); }
+                                self.expect(TokenKind::Comma, "expected ',' or '}' after payload field")?;
+                            }
+                        }
+                        Ok(fields)
+                    })();
+                    match fields {
+                        Ok(fields) => Ok(Expression::UnionConstruct { name: name.clone(), variant: name, fields, span: self.span_of(start, self.peek().offset) }),
+                        Err(_) => {
+                            self.pos = checkpoint;
+                            Ok(Expression::Identifier(name, SourceSpan::new(start, self.peek().offset)))
+                        }
+                    }
                 } else {
                     Ok(Expression::Identifier(name, SourceSpan::new(start, self.peek().offset)))
                 }
+            }
+            TokenKind::New => {
+                self.advance();
+                let type_name = self.expect_identifier()?;
+                self.expect(TokenKind::LeftBrace, "expected '{' after type name in 'new' expression")?;
+                let mut fields = Vec::new();
+                if !self.match_token(TokenKind::RightBrace) {
+                    loop {
+                        let field_name = self.expect_identifier()?;
+                        self.expect(TokenKind::Colon, "expected ':' after field name")?;
+                        let field_value = self.parse_expression()?;
+                        fields.push((field_name, field_value));
+                        if self.match_token(TokenKind::RightBrace) { break; }
+                        self.expect(TokenKind::Comma, "expected ',' or '}' after record field")?;
+                    }
+                }
+                Ok(Expression::RecordConstruct { name: type_name, fields, span: self.span_of(start, self.peek().offset) })
+            }
+            TokenKind::Match => {
+                self.advance();
+                let scrutinee = self.parse_expression()?;
+                self.expect(TokenKind::LeftBrace, "expected '{' after match scrutinee")?;
+                let mut arms = Vec::new();
+                while !self.match_token(TokenKind::RightBrace) {
+                    let pattern = self.parse_pattern()?;
+                    // Optional "if" guard
+                    let _guard = if self.match_token(TokenKind::If) {
+                        Some(self.parse_expression()?)
+                    } else {
+                        None
+                    };
+                    self.expect(TokenKind::Arrow, "expected '=>' after match pattern");
+                    let body = self.parse_expression()?;
+                    arms.push((pattern, body));
+                    let _ = self.match_token(TokenKind::Comma);
+                    let _ = self.match_token(TokenKind::Semicolon);
+                }
+                Ok(Expression::Match { scrutinee: Box::new(scrutinee), arms, span: self.span_of(start, self.peek().offset) })
             }
             _ => {
                 let tok = self.peek();
@@ -737,7 +986,9 @@ impl Expression {
         match self {
             Expression::Literal(_, s) | Expression::Identifier(_, s) |
             Expression::Unary { span: s, .. } | Expression::Binary { span: s, .. } |
-            Expression::Call { span: s, .. } | Expression::PostfixQuestion { span: s, .. } => *s,
+            Expression::Call { span: s, .. } | Expression::PostfixQuestion { span: s, .. } |
+            Expression::FieldAccess { span: s, .. } | Expression::RecordConstruct { span: s, .. } |
+            Expression::UnionConstruct { span: s, .. } | Expression::Match { span: s, .. } => *s,
         }
     }
 }
@@ -764,12 +1015,16 @@ struct Checker {
     in_loop: usize,
     current_return_ty: Option<Type>,
     errors: Vec<Diagnostic>,
-    /// Function name -> (params, return type). Stored as Box<[...]> for 'static lifetime.
+    /// Function name -> (params, return type).
     functions: HashMap<String, (Box<[(String, Type)]>, Type)>,
+    /// Record name -> its fields (name, type).
+    record_types: HashMap<String, Vec<(String, Type)>>,
+    /// Union name -> its variants (variant name, payload fields).
+    union_types: HashMap<String, Vec<(String, Vec<(String, Type)>)>>,
 }
 
 impl Checker {
-    fn new() -> Self { Self { scopes: vec![Scope::default()], in_loop: 0, current_return_ty: None, errors: Vec::new(), functions: HashMap::new() } }
+    fn new() -> Self { Self { scopes: vec![Scope::default()], in_loop: 0, current_return_ty: None, errors: Vec::new(), functions: HashMap::new(), record_types: HashMap::new(), union_types: HashMap::new() } }
 
     fn push_scope(&mut self) { self.scopes.push(Scope::default()); }
     fn pop_scope(&mut self) { self.scopes.pop(); }
@@ -797,6 +1052,15 @@ impl Checker {
         None
     }
 
+    /// Resolve a nominal type annotation: the parser has no separate union
+    /// type keyword, so an annotation naming a union type denotes that union.
+    fn nominal_type(&self, ty: &Type) -> Type {
+        match ty {
+            Type::Record(name) if self.union_types.contains_key(name) => Type::Union(name.clone()),
+            other => other.clone(),
+        }
+    }
+
     fn set_mutable(&mut self, name: &str) -> Result<(), Diagnostic> {
         for scope in self.scopes.iter_mut().rev() {
             if let Some(info) = scope.bindings.get_mut(name) {
@@ -814,6 +1078,9 @@ impl Checker {
             Expression::Literal(Value::Int(_), _) => Ok(Type::Int),
             Expression::Literal(Value::Bool(_), _) => Ok(Type::Bool),
             Expression::Literal(Value::String(_), _) => Ok(Type::String),
+            Expression::Literal(Value::Record(name, _), span) | Expression::Literal(Value::Union(name, _), span) => {
+                Err(Diagnostic::type_error("TypeMismatch", format!("literal of type '{name}' cannot be used in an expression"), Some(span.start_byte)))
+            }
             Expression::Identifier(name, span) => {
                 self.resolve(name, *span).map(|(t, _)| t).ok_or_else(|| Diagnostic::type_error("UndefinedName", format!("name '{name}' is not defined"), Some(span.start_byte)))
             }
@@ -884,6 +1151,160 @@ impl Checker {
                 self.check_expression(inner)?;
                 Ok(Type::Int)
             }
+            Expression::FieldAccess { object, field, span } => {
+                let object_ty = self.check_expression(object)?;
+                match object_ty {
+                    Type::Record(type_name) => {
+                        let fields = self.record_types.get(&type_name).ok_or_else(|| Diagnostic::type_error("UnknownType", format!("record type '{type_name}' is not defined"), Some(span.start_byte)))?;
+                        fields.iter().find(|(fname, _)| fname == field).map(|(_, ty)| ty.clone()).ok_or_else(|| Diagnostic::type_error("UnknownField", format!("record type '{type_name}' has no field '{field}'"), Some(span.start_byte)))
+                    }
+                    other => Err(Diagnostic::type_error("TypeMismatch", format!("cannot access field '{field}' on type {}", other.name()), Some(span.start_byte))),
+                }
+            }
+            Expression::RecordConstruct { name, fields, span } => {
+                let fields_decl = self.record_types.get(name).ok_or_else(|| Diagnostic::type_error("UnknownType", format!("record type '{name}' is not defined"), Some(span.start_byte)))?.clone();
+                if fields.len() != fields_decl.len() {
+                    return Err(Diagnostic::type_error("TypeMismatch", format!("record '{name}' expects {} fields, got {}", fields_decl.len(), fields.len()), Some(span.start_byte)));
+                }
+                let by_name: HashMap<String, (String, Type)> = fields_decl.iter().map(|(fname, ty)| (fname.clone(), (fname.clone(), ty.clone()))).collect();
+                for (fname, expr) in fields {
+                    let (_dname, dty) = by_name.get(fname.as_str()).ok_or_else(|| Diagnostic::type_error("UnknownField", format!("record type '{name}' has no field '{fname}'"), Some(span.start_byte)))?;
+                    let arg_ty = self.check_expression(expr)?;
+                    if arg_ty != *dty {
+                        return Err(Diagnostic::type_error("TypeMismatch", format!("field '{fname}' of record '{name}' expects type {}, found {}", dty.name(), arg_ty.name()), Some(span.start_byte)));
+                    }
+                }
+                for (_dname, _) in fields_decl {
+                    if !fields.iter().any(|(fname, _)| fname == _dname.as_str()) {
+                        return Err(Diagnostic::type_error("TypeMismatch", format!("record '{name}' is missing field '{_dname}'"), Some(span.start_byte)));
+                    }
+                }
+                Ok(Type::Record(name.clone()))
+            }
+            Expression::UnionConstruct { name: variant_name, variant, fields, span } => {
+                // Variant names are looked up across all union types to find the
+                // union type the variant belongs to; the syntax carries only the
+                // variant, e.g. `JNum { value: 41 }`.
+                let mut found: Option<(String, Vec<(String, Type)>)> = None;
+                for (union_name, variants) in &self.union_types {
+                    if let Some((_, payload)) = variants.iter().find(|(vn, _)| vn == variant) {
+                        found = Some((union_name.clone(), payload.clone()));
+                        break;
+                    }
+                }
+                let (union_name, payload) = found.ok_or_else(|| Diagnostic::type_error("UnknownVariant", format!("variant '{variant}' is not declared in any union type"), Some(span.start_byte)))?;
+                if fields.len() != payload.len() {
+                    return Err(Diagnostic::type_error("TypeMismatch", format!("variant '{variant}' of union '{union_name}' expects {} fields, got {}", payload.len(), fields.len()), Some(span.start_byte)));
+                }
+                let by_name: HashMap<String, (String, Type)> = payload.iter().map(|(fname, ty)| (fname.clone(), (fname.clone(), ty.clone()))).collect();
+                for (fname, expr) in fields {
+                    let (_dname, dty) = by_name.get(fname.as_str()).ok_or_else(|| Diagnostic::type_error("UnknownField", format!("variant '{variant}' of union '{union_name}' has no field '{fname}'"), Some(span.start_byte)))?;
+                    let arg_ty = self.check_expression(expr)?;
+                    if arg_ty != *dty {
+                        return Err(Diagnostic::type_error("TypeMismatch", format!("field '{fname}' of variant '{variant}' expects type {}, found {}", dty.name(), arg_ty.name()), Some(span.start_byte)));
+                    }
+                }
+                for (_dname, _) in &payload {
+                    if !fields.iter().any(|(fname, _)| fname == _dname.as_str()) {
+                        return Err(Diagnostic::type_error("TypeMismatch", format!("variant '{variant}' of union '{union_name}' is missing field '{_dname}'"), Some(span.start_byte)));
+                    }
+                }
+                Ok(Type::Union(union_name))
+            }
+            Expression::Match { scrutinee, arms, span } => {
+                let scrutinee_ty = self.check_expression(scrutinee)?;
+                let mut arm_type: Option<Type> = None;
+                for (pattern, body) in arms {
+                    self.push_scope();
+                    self.check_pattern(pattern, &scrutinee_ty, span)?;
+                    let body_ty = self.check_expression(body)?;
+                    self.pop_scope();
+                    match &arm_type {
+                        None => arm_type = Some(body_ty),
+                        Some(expected) if *expected != body_ty => return Err(Diagnostic::type_error("TypeMismatch", "match arms must all have the same type", Some(span.start_byte))),
+                        Some(_) => {}
+                    }
+                }
+                arm_type.ok_or_else(|| Diagnostic::type_error("TypeMismatch", "match expression must have at least one arm", Some(span.start_byte)))
+            }
+        }
+    }
+
+    /// Check a pattern against an expected type, declaring any bindings it
+    /// introduces into the current scope.
+    fn check_pattern(&mut self, pattern: &Pattern, expected: &Type, span: &SourceSpan) -> Result<(), Diagnostic> {
+        match pattern {
+            Pattern::Wildcard => Ok(()),
+            Pattern::Literal(Value::Int(_)) => {
+                if *expected != Type::Int { return Err(Diagnostic::type_error("TypeMismatch", format!("integer pattern cannot match type {}", expected.name()), None)); }
+                Ok(())
+            }
+            Pattern::Literal(Value::Bool(_)) => {
+                if *expected != Type::Bool { return Err(Diagnostic::type_error("TypeMismatch", format!("boolean pattern cannot match type {}", expected.name()), None)); }
+                Ok(())
+            }
+            Pattern::Literal(Value::String(_)) => {
+                if *expected != Type::String { return Err(Diagnostic::type_error("TypeMismatch", format!("string pattern cannot match type {}", expected.name()), None)); }
+                Ok(())
+            }
+            Pattern::Literal(lit) => Err(Diagnostic::type_error("TypeMismatch", format!("pattern literal of type {} cannot match type {}", lit.type_name(), expected.name()), None)),
+            Pattern::Constructor { name, bindings } => {
+                if bindings.is_empty() {
+                    // A constructor with no bindings is either a unit variant of
+                    // a union, or a plain variable binding for any value.
+                    match expected {
+                        Type::Union(union_name) => {
+                            let variants = self.union_types.get(union_name).ok_or_else(|| Diagnostic::type_error("UnknownType", format!("union type '{union_name}' is not defined"), None))?;
+                            let payload = variants.iter().find(|(vn, _)| vn == name).map(|(_, p)| p.clone()).ok_or_else(|| Diagnostic::type_error("UnknownVariant", format!("union type '{union_name}' has no variant '{name}'"), None))?;
+                            if !payload.is_empty() {
+                                return Err(Diagnostic::type_error("TypeMismatch", format!("variant '{name}' of union '{union_name}' expects {} bindings, got 0", payload.len()), None));
+                            }
+                            Ok(())
+                        }
+                        _ => {
+                            self.declare(name, expected.clone(), false, SourceSpan::new(0, 0));
+                            Ok(())
+                        }
+                    }
+                } else {
+                    match expected {
+                        Type::Union(union_name) => {
+                            let variants = self.union_types.get(union_name).ok_or_else(|| Diagnostic::type_error("UnknownType", format!("union type '{union_name}' is not defined"), None))?;
+                            let payload = variants.iter().find(|(vn, _)| vn == name).map(|(_, p)| p.clone()).ok_or_else(|| Diagnostic::type_error("UnknownVariant", format!("union type '{union_name}' has no variant '{name}'"), None))?;
+                            if payload.len() != bindings.len() {
+                                return Err(Diagnostic::type_error("TypeMismatch", format!("variant '{name}' of union '{union_name}' expects {} bindings, got {}", payload.len(), bindings.len()), None));
+                            }
+                            let bound: Vec<(&str, Type)> = bindings.iter().zip(payload.iter()).map(|(b, (_, t))| (b.as_str(), t.clone())).collect();
+                            for (binding, pty) in bound {
+                                self.declare(binding, pty, false, SourceSpan::new(0, 0));
+                            }
+                            Ok(())
+                        }
+                        other => Err(Diagnostic::type_error("TypeMismatch", format!("constructor pattern '{name}' expects a union value, found {}", other.name()), None)),
+                    }
+                }
+            }
+            Pattern::Record { name, fields } => {
+                match expected {
+                    Type::Record(record_name) if record_name == name => {
+                        let rec_fields = self.record_types.get(name).ok_or_else(|| Diagnostic::type_error("UnknownType", format!("record type '{name}' is not defined"), None))?.clone();
+                        if fields.len() != rec_fields.len() {
+                            return Err(Diagnostic::type_error("TypeMismatch", format!("record pattern '{name}' expects {} fields, got {}", rec_fields.len(), fields.len()), None));
+                        }
+                        for (fname, pat) in fields {
+                            let dty = rec_fields.iter().find(|(dn, _)| dn == fname).map(|(_, ty)| ty.clone()).ok_or_else(|| Diagnostic::type_error("UnknownField", format!("record type '{name}' has no field '{fname}'"), None))?;
+                            self.check_pattern(pat, &dty, span)?;
+                        }
+                        for (dname, _) in &rec_fields {
+                            if !fields.iter().any(|(fname, _)| fname == dname) {
+                                return Err(Diagnostic::type_error("TypeMismatch", format!("record pattern '{name}' is missing field '{dname}'"), None));
+                            }
+                        }
+                        Ok(())
+                    }
+                    other => Err(Diagnostic::type_error("TypeMismatch", format!("record pattern '{name}' expects a record value, found {}", other.name()), None)),
+                }
+            }
         }
     }
 
@@ -891,18 +1312,20 @@ impl Checker {
         match stmt {
             Statement::SeedBinding { name, ty, value, span } => {
                 let value_ty = self.check_expression(value)?;
-                if value_ty != ty.clone() {
-                    return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", ty.name(), value_ty.name()), Some(span.start_byte)));
+                let expected = self.nominal_type(ty);
+                if value_ty != expected {
+                    return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", expected.name(), value_ty.name()), Some(span.start_byte)));
                 }
-                self.declare(name, ty.clone(), false, *span);
+                self.declare(name, expected.clone(), false, *span);
                 Ok(())
             }
             Statement::MutBinding { name, ty, value, span } => {
                 let value_ty = self.check_expression(value)?;
-                if value_ty != ty.clone() {
-                    return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", ty.name(), value_ty.name()), Some(span.start_byte)));
+                let expected = self.nominal_type(ty);
+                if value_ty != expected {
+                    return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", expected.name(), value_ty.name()), Some(span.start_byte)));
                 }
-                self.declare(name, ty.clone(), true, *span);
+                self.declare(name, expected.clone(), true, *span);
                 Ok(())
             }
             Statement::Assignment { name, value, span } => {
@@ -982,6 +1405,10 @@ impl Checker {
                 }
                 Ok(())
             }
+            Statement::Match { expression, span: _ } => {
+                self.check_expression(expression)?;
+                Ok(())
+            }
             Statement::Return { expression, span } => {
                 let return_ty = self.current_return_ty.clone().ok_or_else(|| Diagnostic::type_error("ParseError", "return outside a function", Some(span.start_byte)))?;
                 let expr_ty = self.check_expression(expression)?;
@@ -994,13 +1421,27 @@ impl Checker {
     }
 
     fn check_program(&mut self, program: &Program) -> Result<(), Diagnostic> {
-        // First pass: register all function signatures (allows mutual recursion)
+        // First pass: register all function signatures and record/union type names
+        // (allows mutual recursion and forward references to nominal types).
         for decl in &program.declarations {
-            if let Declaration::FunctionDeclaration { name, params, return_ty, span, body: _ } = decl {
-                if self.functions.contains_key(name) {
-                    return Err(Diagnostic::type_error("DuplicateBinding", format!("function '{name}' is already declared"), Some(span.start_byte)));
+            match decl {
+                Declaration::FunctionDeclaration { name, params, return_ty, span, body: _ } => {
+                    if self.functions.contains_key(name) {
+                        return Err(Diagnostic::type_error("DuplicateBinding", format!("function '{name}' is already declared"), Some(span.start_byte)));
+                    }
+                    self.functions.insert(name.clone(), (params.iter().map(|(n, t)| (n.clone(), t.clone())).collect::<Box<[(String, Type)]>>(), return_ty.clone()));
                 }
-                self.functions.insert(name.clone(), (params.iter().map(|(n, t)| (n.clone(), t.clone())).collect::<Box<[(String, Type)]>>(), return_ty.clone()));
+                Declaration::RecordDecl { name, fields, span } => {
+                    if self.record_types.insert(name.clone(), fields.clone()).is_some() {
+                        return Err(Diagnostic::type_error("DuplicateBinding", format!("record type '{name}' is already declared"), Some(span.start_byte)));
+                    }
+                }
+                Declaration::UnionDecl { name, variants, span } => {
+                    if self.union_types.insert(name.clone(), variants.clone()).is_some() {
+                        return Err(Diagnostic::type_error("DuplicateBinding", format!("union type '{name}' is already declared"), Some(span.start_byte)));
+                    }
+                }
+                Declaration::SeedBinding { .. } | Declaration::MutBinding { .. } => {}
             }
         }
         // Second pass: check binding declarations and function bodies
@@ -1008,25 +1449,27 @@ impl Checker {
             match decl {
                 Declaration::SeedBinding { name, ty, value, span } => {
                     let value_ty = self.check_expression(value)?;
-                    if value_ty != ty.clone() {
-                        return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", ty.name(), value_ty.name()), Some(span.start_byte)));
+                    let expected = self.nominal_type(ty);
+                    if value_ty != expected {
+                        return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", expected.name(), value_ty.name()), Some(span.start_byte)));
                     }
-                    self.declare(name, ty.clone(), false, *span);
+                    self.declare(name, expected.clone(), false, *span);
                 }
                 Declaration::MutBinding { name, ty, value, span } => {
                     let value_ty = self.check_expression(value)?;
-                    if value_ty != ty.clone() {
-                        return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", ty.name(), value_ty.name()), Some(span.start_byte)));
+                    let expected = self.nominal_type(ty);
+                    if value_ty != expected {
+                        return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", expected.name(), value_ty.name()), Some(span.start_byte)));
                     }
-                    self.declare(name, ty.clone(), true, *span);
+                    self.declare(name, expected.clone(), true, *span);
                 }
                 Declaration::FunctionDeclaration { name: _, params, return_ty, body, span } => {
                     // Push a new scope for the function body
                     self.push_scope();
-                    self.current_return_ty = Some(return_ty.clone());
+                    self.current_return_ty = Some(self.nominal_type(return_ty));
                     // Declare parameters as immutable bindings
                     for (param_name, param_ty) in params {
-                        self.declare(param_name, param_ty.clone(), false, *span);
+                        self.declare(param_name, self.nominal_type(param_ty), false, *span);
                     }
                     // Check function body
                     for stmt in &body.statements {
@@ -1035,6 +1478,9 @@ impl Checker {
                     self.current_return_ty = None;
                     self.pop_scope();
                 }
+                // Record and union declarations are nominal type definitions;
+                // their signatures were registered in the first pass above.
+                Declaration::RecordDecl { .. } | Declaration::UnionDecl { .. } => {}
             }
         }
         self.push_scope();
@@ -1139,6 +1585,9 @@ impl Interpreter {
                 self.functions.insert(name.clone(), (params.clone(), return_ty.clone(), body.clone()));
                 Ok(())
             }
+            // Record and union declarations are compile-time type definitions;
+            // nothing to evaluate at runtime.
+            Declaration::RecordDecl { .. } | Declaration::UnionDecl { .. } => Ok(()),
         }
     }
 
@@ -1234,6 +1683,10 @@ impl Interpreter {
             }
             Statement::Break { span: _ } => Ok(BlockResult::Break),
             Statement::Continue { span: _ } => Ok(BlockResult::Continue),
+            Statement::Match { expression, span: _ } => {
+                self.eval_expression(expression)?;
+                Ok(BlockResult::Normal)
+            }
             Statement::Return { expression, span: _ } => {
                 let v = self.eval_expression(expression)?;
                 Ok(BlockResult::Return(v))
@@ -1321,6 +1774,76 @@ impl Interpreter {
                 }
             }
             Expression::PostfixQuestion { inner, .. } => self.eval_expression(inner),
+            Expression::FieldAccess { object, field, span } => {
+                let v = self.eval_expression(object)?;
+                match v {
+                    Value::Record(_, fields) => fields.iter().find(|(fname, _)| fname == field).map(|(_, value)| value.clone()).ok_or_else(|| Diagnostic::runtime_error("UnknownField", format!("record has no field '{field}'"), Some(span.start_byte))),
+                    other => Err(Diagnostic::runtime_error("TypeMismatch", format!("cannot access field '{field}' on {}", other.type_name()), Some(span.start_byte))),
+                }
+            }
+            Expression::RecordConstruct { name, fields, span: _ } => {
+                let mut values = Vec::with_capacity(fields.len());
+                for (fname, expr) in fields { values.push((fname.clone(), self.eval_expression(expr)?)); }
+                Ok(Value::Record(name.clone(), values))
+            }
+            Expression::UnionConstruct { name, variant: _, fields, span: _ } => {
+                let mut values = Vec::with_capacity(fields.len());
+                for (fname, expr) in fields { values.push((fname.clone(), self.eval_expression(expr)?)); }
+                Ok(Value::Union(name.clone(), values))
+            }
+            Expression::Match { scrutinee, arms, span } => {
+                let value = self.eval_expression(scrutinee)?;
+                for (pattern, body) in arms {
+                    if let Some(bindings) = self.match_pattern(&value, pattern) {
+                        self.env.push_scope();
+                        for (binding_name, binding_value) in bindings {
+                            self.env.declare(&binding_name, binding_value, false).map_err(|e| Diagnostic::runtime_error("DuplicateBinding", e, Some(span.start_byte)))?;
+                        }
+                        let result = self.eval_expression(body)?;
+                        self.env.pop_scope();
+                        return Ok(result);
+                    }
+                }
+                Err(Diagnostic::runtime_error("NoMatchingArm", "no match arm matched the scrutinee value", Some(span.start_byte)))
+            }
+        }
+    }
+
+    /// Match a value against a pattern, returning the values bound to the
+    /// pattern's bindings (in declaration order) if the pattern matches.
+    fn match_pattern(&self, value: &Value, pattern: &Pattern) -> Option<Vec<(String, Value)>> {
+        match pattern {
+            Pattern::Wildcard => Some(vec![]),
+            Pattern::Literal(lit) => if value == lit { Some(vec![]) } else { None },
+            Pattern::Constructor { name, bindings } => {
+                if let Value::Union(vname, fields) = value {
+                    // A constructor pattern only matches a union value with the
+                    // same variant name; a bare name never binds a union value.
+                    if vname == name && fields.len() == bindings.len() {
+                        return Some(bindings.iter().zip(fields.iter()).map(|(binding, (_, field_value))| (binding.clone(), field_value.clone())).collect());
+                    }
+                    return None;
+                }
+                // Non-union value: a constructor without bindings is a variable
+                // binding for the whole value.
+                if bindings.is_empty() { Some(vec![(name.clone(), value.clone())]) } else { None }
+            }
+            Pattern::Record { name, fields } => {
+                if let Value::Record(vname, vfields) = value {
+                    if vname == name {
+                        let mut acc = Vec::new();
+                        for (fname, pat) in fields {
+                            let field_value = vfields.iter().find(|(fn_, _)| fn_ == fname).map(|(_, v)| v.clone())?;
+                            match self.match_pattern(&field_value, pat) {
+                                Some(mut bs) => acc.append(&mut bs),
+                                None => return None,
+                            }
+                        }
+                        return Some(acc);
+                    }
+                }
+                None
+            }
         }
     }
 
@@ -1564,5 +2087,53 @@ mod tests {
     fn genesis_2_core_0_still_works() {
         let result = run("sprout main() { seed total: Int = 2 + 3 * 4; echo(total); }");
         assert_eq!(result, Ok(vec!["14".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_record_field_access() {
+        let result = run("genesis 2;\nrecord Point { x: Int; y: Int; }\nsprout main() { seed p: Point = new Point { x: 1, y: 2 }; echo(p); echo(p.x); echo(p.y); }");
+        assert_eq!(result, Ok(vec!["Point { x: 1, y: 2 }".to_string(), "1".to_string(), "2".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_record_missing_field() {
+        let result = run("genesis 2;\nrecord Point { x: Int; y: Int; }\nsprout main() { seed p: Point = new Point { x: 1 }; }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "TypeMismatch", .. })));
+    }
+
+    #[test]
+    fn genesis_2_unknown_field() {
+        let result = run("genesis 2;\nrecord Point { x: Int; y: Int; }\nsprout main() { seed p: Point = new Point { x: 1, y: 2 }; echo(p.z); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "UnknownField", .. })));
+    }
+
+    #[test]
+    fn genesis_2_record_pattern_match() {
+        let result = run("genesis 2;\nrecord Point { x: Int; y: Int; }\nsprout main() { seed p: Point = new Point { x: 3, y: 4 }; echo(match p { Point { x: a, y: b } => a + b, _ => 0 }); }");
+        assert_eq!(result, Ok(vec!["7".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_union_construct_and_match() {
+        let result = run("genesis 2;\nunion Json { JNull, JNum { value: Int }, JStr { text: String } }\nsprout main() { seed v: Json = JNum { value: 41 }; echo(match v { JNull => 0, JNum(n) => n, JStr(s) => 2, _ => 3 }); }");
+        assert_eq!(result, Ok(vec!["41".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_union_unit_variant() {
+        let result = run("genesis 2;\nunion Json { JNull, JNum { value: Int } }\nsprout main() { seed v: Json = JNull {}; echo(match v { JNull => 7, JNum(n) => n }); }");
+        assert_eq!(result, Ok(vec!["7".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_no_matching_arm() {
+        let result = run("genesis 2;\nunion Json { JNull, JNum { value: Int } }\nsprout main() { seed v: Json = JNum { value: 1 }; match v { JNull => 0; } }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Runtime, code: "NoMatchingArm", .. })));
+    }
+
+    #[test]
+    fn genesis_2_unknown_union_variant() {
+        let result = run("genesis 2;\nunion Json { JNull }\nsprout main() { seed v: Json = JNull {}; match v { Other => 0; } }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "UnknownVariant", .. })));
     }
 }

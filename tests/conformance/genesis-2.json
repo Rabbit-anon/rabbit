@@ -111,6 +111,71 @@
       "id": "GEN-2-211",
       "source": "genesis 2;\nsprout main() { echo(zzz); }",
       "expected": { "status": "error", "phase": "type", "code": "UndefinedName" }
+    },
+    {
+      "id": "GEN-2-012",
+      "source": "genesis 2;\nrecord Point { x: Int; y: Int; }\nsprout main() { seed p: Point = new Point { x: 3, y: 4 }; echo(p.x + p.y); }",
+      "expected": { "status": "success", "stdout": ["7"] }
+    },
+    {
+      "id": "GEN-2-013",
+      "source": "genesis 2;\nunion Json { JNull, JNum { value: Int} }\nsprout main() { seed v: Json = JNum { value: 41 }; echo(match v { JNull => 0, JNum(n) => n }); }",
+      "expected": { "status": "success", "stdout": ["41"] }
+    },
+    {
+      "id": "GEN-2-014",
+      "source": "genesis 2;\nrecord Point { x: Int; y: Int; }\nsprout main() { seed p: Point = new Point { x: 10, y: 20 }; echo(match p { Point { x: a, y: b } => a + b, _ => 0 }); }",
+      "expected": { "status": "success", "stdout": ["30"] }
+    },
+    {
+      "id": "GEN-2-015",
+      "source": "genesis 2;\nunion Json { JNull, JNum { value: Int} }\nsprout main() { seed v: Json = JNull {}; echo(match v { JNum(n) => n + 1, _ => 42 }); }",
+      "expected": { "status": "success", "stdout": ["42"] }
+    },
+    {
+      "id": "GEN-2-016",
+      "source": "genesis 2;\nrecord Pair { a: Int; b: String; }\nsprout main() { seed p: Pair = new Pair { a: 1, b: \"z\" }; echo(p); }",
+      "expected": { "status": "success", "stdout": ["Pair { a: 1, b: z }"] }
+    },
+    {
+      "id": "GEN-2-212",
+      "source": "genesis 2;\nsprout main() { seed p: Nope = new Nope { x: 1 }; echo(1); }",
+      "expected": { "status": "error", "phase": "type", "code": "UnknownType" }
+    },
+    {
+      "id": "GEN-2-213",
+      "source": "genesis 2;\nrecord Point { x: Int; y: Int; }\nsprout main() { seed p: Point = new Point { x: 3, z: 4 }; echo(1); }",
+      "expected": { "status": "error", "phase": "type", "code": "UnknownField" }
+    },
+    {
+      "id": "GEN-2-214",
+      "source": "genesis 2;\nunion Json { JNull }\nsprout main() { seed v: Json = JOther { value: 1 }; echo(1); }",
+      "expected": { "status": "error", "phase": "type", "code": "UnknownVariant" }
+    },
+    {
+      "id": "GEN-2-215",
+      "source": "genesis 2;\nrecord Point { x: Int; y: Int; }\nsprout main() { seed p: Point = new Point { x: true, y: 4 }; echo(1); }",
+      "expected": { "status": "error", "phase": "type", "code": "TypeMismatch" }
+    },
+    {
+      "id": "GEN-2-216",
+      "source": "genesis 2;\nrecord Point { x: Int; y: Int; }\nsprout main() { seed p: Point = new Point { x: 3 }; echo(1); }",
+      "expected": { "status": "error", "phase": "type", "code": "TypeMismatch" }
+    },
+    {
+      "id": "GEN-2-217",
+      "source": "genesis 2;\nrecord Point { x: Int; y: Int; }\nsprout main() { seed p: Point = new Point { x: 3, y: 4 }; echo(match p { Point { x: a } => a, _ => 0 }); }",
+      "expected": { "status": "error", "phase": "type", "code": "TypeMismatch" }
+    },
+    {
+      "id": "GEN-2-218",
+      "source": "genesis 2;\nrecord Point { x: Int; y: Int; }\nsprout main() { seed p: Point = new Point { x: 3, y: 4 }; echo(p.z); }",
+      "expected": { "status": "error", "phase": "type", "code": "UnknownField" }
+    },
+    {
+      "id": "GEN-2-219",
+      "source": "genesis 2;\nunion Json { JNull, JNum { value: Int} }\nsprout main() { seed v: Json = JNum { value: 1 }; echo(match v { JNull => 0; }); }",
+      "expected": { "status": "error", "phase": "runtime", "code": "NoMatchingArm" }
     }
   ]
 }
