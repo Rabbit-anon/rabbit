@@ -53,9 +53,10 @@ impl Diagnostic {
 // Values
 
 /// A runtime value in Genesis 2 (extends core-0).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Int(i64),
+    Float(f64),
     Bool(bool),
     String(String),
     Record(String, Vec<(String, Value)>),
@@ -64,15 +65,17 @@ pub enum Value {
 
 impl Value {
     pub fn as_int(&self) -> Option<i64> { match self { Value::Int(n) => Some(*n), _ => None } }
+    pub fn as_float(&self) -> Option<f64> { match self { Value::Float(f) => Some(*f), _ => None } }
     pub fn as_bool(&self) -> Option<bool> { match self { Value::Bool(b) => Some(*b), _ => None } }
     pub fn as_string(&self) -> Option<&String> { match self { Value::String(s) => Some(s), _ => None } }
-    pub fn type_name(&self) -> String { match self { Value::Int(_) => "Int".to_string(), Value::Bool(_) => "Bool".to_string(), Value::String(_) => "String".to_string(), Value::Record(name, _) => name.clone(), Value::Union(name, _) => name.clone() } }
+    pub fn type_name(&self) -> String { match self { Value::Int(_) => "Int".to_string(), Value::Float(_) => "Float".to_string(), Value::Bool(_) => "Bool".to_string(), Value::String(_) => "String".to_string(), Value::Record(name, _) => name.clone(), Value::Union(name, _) => name.clone() } }
 }
 
 impl std::fmt::Display for Value {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Value::Int(n) => write!(f, "{n}"),
+            Value::Float(fl) => write!(f, "{fl}"),
             Value::Bool(b) => write!(f, "{}", if *b { "true" } else { "false" }),
             Value::String(s) => write!(f, "{s}"),
             Value::Record(name, fields) => {
@@ -147,6 +150,7 @@ pub struct Block {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
     Int,
+    Float,
     Bool,
     String,
     Unit,
@@ -162,6 +166,7 @@ impl Type {
     pub fn name(&self) -> String {
         match self {
             Type::Int => "Int".to_string(),
+            Type::Float => "Float".to_string(),
             Type::Bool => "Bool".to_string(),
             Type::String => "String".to_string(),
             Type::Unit => "Unit".to_string(),
@@ -176,7 +181,7 @@ impl Type {
 }
 
 /// A pattern for match expressions.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Pattern {
     Wildcard,
     Literal(Value),
@@ -225,14 +230,14 @@ impl SourceSpan {
 ////////////////////////////////////////////////////////////////////////////////
 // Tokens
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 enum TokenKind {
-    Ident(String), Integer(i64), StringLit(String),
+    Ident(String), Integer(i64), Float(f64), StringLit(String),
     Sprout, Seed, Echo, Let, Mut, If, Else, For, In,
     While, Loop, Break, Continue, Return,
     Genesis, Fn,
     Record, Union, Match, New,
-    IntType, BoolType, StringType, True, False,
+    IntType, FloatType, BoolType, StringType, True, False,
     LeftParen, RightParen, LeftBrace, RightBrace,
     Dot, Colon, Semicolon, Comma, Equal, EqualEqual,
     Bang, BangEqual, AndAnd, OrOr,
@@ -365,9 +370,19 @@ impl Lexer {
                 b'0'..=b'9' => {
                     let start = self.pos;
                     while let Some(d) = self.peek() { if d.is_ascii_digit() { self.advance(); } else { break; } }
-                    let text = &self.source[start..self.pos];
-                    let value: i64 = text.parse().map_err(|_| Diagnostic::parse("ParseError", format!("integer literal out of range: {text}"), start))?;
-                    Token { kind: TokenKind::Integer(value), offset: start }
+                    // A '.' followed by a digit makes this a float literal;
+                    // otherwise the '.' belongs to the next token (e.g. a field access or range).
+                    if self.peek() == Some(b'.') && self.peek_next().map_or(false, |c| c.is_ascii_digit()) {
+                        self.advance(); // consume '.'
+                        while let Some(d) = self.peek() { if d.is_ascii_digit() { self.advance(); } else { break; } }
+                        let text = &self.source[start..self.pos];
+                        let value: f64 = text.parse().map_err(|_| Diagnostic::parse("ParseError", format!("float literal out of range: {text}"), start))?;
+                        Token { kind: TokenKind::Float(value), offset: start }
+                    } else {
+                        let text = &self.source[start..self.pos];
+                        let value: i64 = text.parse().map_err(|_| Diagnostic::parse("ParseError", format!("integer literal out of range: {text}"), start))?;
+                        Token { kind: TokenKind::Integer(value), offset: start }
+                    }
                 }
                 b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
                     let start = self.pos;
@@ -380,7 +395,7 @@ impl Lexer {
                         "for" => TokenKind::For, "in" => TokenKind::In,
                         "while" => TokenKind::While, "loop" => TokenKind::Loop,
                         "break" => TokenKind::Break, "continue" => TokenKind::Continue,
-                        "Int" => TokenKind::IntType, "Bool" => TokenKind::BoolType, "String" => TokenKind::StringType,
+                        "Int" => TokenKind::IntType, "Float" => TokenKind::FloatType, "Bool" => TokenKind::BoolType, "String" => TokenKind::StringType,
                         "true" => TokenKind::True, "false" => TokenKind::False,
                         "genesis" => TokenKind::Genesis, "fn" => TokenKind::Fn, "return" => TokenKind::Return,
                         "record" => TokenKind::Record, "union" => TokenKind::Union, "match" => TokenKind::Match,
@@ -671,6 +686,7 @@ impl Parser {
     fn parse_type(&mut self) -> Result<Type, Diagnostic> {
         match &self.peek().kind {
             TokenKind::IntType => { self.advance(); Ok(Type::Int) }
+            TokenKind::FloatType => { self.advance(); Ok(Type::Float) }
             TokenKind::BoolType => { self.advance(); Ok(Type::Bool) }
             TokenKind::StringType => { self.advance(); Ok(Type::String) }
             TokenKind::Ident(name) => {
@@ -708,6 +724,11 @@ impl Parser {
                 let v = *n;
                 self.advance();
                 Ok(Pattern::Literal(Value::Int(v)))
+            }
+            TokenKind::Float(fl) => {
+                let v = *fl;
+                self.advance();
+                Ok(Pattern::Literal(Value::Float(v)))
             }
             TokenKind::StringLit(s) => {
                 let value = s.clone();
@@ -871,6 +892,11 @@ impl Parser {
                 let v = *n;
                 self.advance();
                 Ok(Expression::Literal(Value::Int(v), SourceSpan::new(start, self.peek().offset)))
+            }
+            TokenKind::Float(fl) => {
+                let v = *fl;
+                self.advance();
+                Ok(Expression::Literal(Value::Float(v), SourceSpan::new(start, self.peek().offset)))
             }
             TokenKind::True => { self.advance(); Ok(Expression::Literal(Value::Bool(true), SourceSpan::new(start, self.peek().offset))) }
             TokenKind::False => { self.advance(); Ok(Expression::Literal(Value::Bool(false), SourceSpan::new(start, self.peek().offset))) }
@@ -1076,6 +1102,7 @@ impl Checker {
     fn check_expression(&mut self, expr: &Expression) -> Result<Type, Diagnostic> {
         match expr {
             Expression::Literal(Value::Int(_), _) => Ok(Type::Int),
+            Expression::Literal(Value::Float(_), _) => Ok(Type::Float),
             Expression::Literal(Value::Bool(_), _) => Ok(Type::Bool),
             Expression::Literal(Value::String(_), _) => Ok(Type::String),
             Expression::Literal(Value::Record(name, _), span) | Expression::Literal(Value::Union(name, _), span) => {
@@ -1088,8 +1115,8 @@ impl Checker {
                 let operand_ty = self.check_expression(operand)?;
                 match op {
                     UnaryOp::Negate => {
-                        if operand_ty != Type::Int { return Err(Diagnostic::type_error("TypeMismatch", "unary '-' requires Int operand", Some(span.start_byte))); }
-                        Ok(Type::Int)
+                        if operand_ty != Type::Int && operand_ty != Type::Float { return Err(Diagnostic::type_error("TypeMismatch", "unary '-' requires Int or Float operand", Some(span.start_byte))); }
+                        Ok(operand_ty)
                     }
                     UnaryOp::Not => {
                         if operand_ty != Type::Bool { return Err(Diagnostic::type_error("TypeMismatch", "unary '!' requires Bool operand", Some(span.start_byte))); }
@@ -1102,14 +1129,16 @@ impl Checker {
                 let right_ty = self.check_expression(right)?;
                 let result = match op {
                     BinaryOp::Add | BinaryOp::Subtract | BinaryOp::Multiply | BinaryOp::Divide | BinaryOp::Remainder => {
-                        if left_ty != Type::Int || right_ty != Type::Int {
-                            return Err(Diagnostic::type_error("TypeMismatch", "arithmetic operands must be Int", Some(span.start_byte)));
+                        let numeric = |t: &Type| matches!(t, Type::Int | Type::Float);
+                        if !numeric(&left_ty) || !numeric(&right_ty) {
+                            return Err(Diagnostic::type_error("TypeMismatch", "arithmetic operands must be Int or Float", Some(span.start_byte)));
                         }
-                        Type::Int
+                        if left_ty == Type::Float || right_ty == Type::Float { Type::Float } else { Type::Int }
                     }
                     BinaryOp::Less | BinaryOp::LessEqual | BinaryOp::Greater | BinaryOp::GreaterEqual => {
-                        if left_ty != Type::Int || right_ty != Type::Int {
-                            return Err(Diagnostic::type_error("TypeMismatch", "comparison operands must be Int", Some(span.start_byte)));
+                        let numeric = |t: &Type| matches!(t, Type::Int | Type::Float);
+                        if !numeric(&left_ty) || !numeric(&right_ty) {
+                            return Err(Diagnostic::type_error("TypeMismatch", "comparison operands must be Int or Float", Some(span.start_byte)));
                         }
                         Type::Bool
                     }
@@ -1237,6 +1266,10 @@ impl Checker {
             Pattern::Wildcard => Ok(()),
             Pattern::Literal(Value::Int(_)) => {
                 if *expected != Type::Int { return Err(Diagnostic::type_error("TypeMismatch", format!("integer pattern cannot match type {}", expected.name()), None)); }
+                Ok(())
+            }
+            Pattern::Literal(Value::Float(_)) => {
+                if *expected != Type::Float { return Err(Diagnostic::type_error("TypeMismatch", format!("float pattern cannot match type {}", expected.name()), None)); }
                 Ok(())
             }
             Pattern::Literal(Value::Bool(_)) => {
@@ -1537,7 +1570,7 @@ impl Environment {
 }
 
 /// Result of interpreting a block.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 enum BlockResult {
     Normal,
     Break,
@@ -1704,8 +1737,12 @@ impl Interpreter {
                 let v = self.eval_expression(operand)?;
                 match op {
                     UnaryOp::Negate => {
-                        let n = v.as_int().ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "unary '-' requires Int", Some(span.start_byte)))?;
-                        n.checked_neg().map(Value::Int).ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "integer negation overflowed", Some(span.start_byte)))
+                        if let Some(n) = v.as_int() {
+                            n.checked_neg().map(Value::Int).ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "integer negation overflowed", Some(span.start_byte)))
+                        } else {
+                            let fl = v.as_float().ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "unary '-' requires Int or Float", Some(span.start_byte)))?;
+                            Ok(Value::Float(-fl))
+                        }
                     }
                     UnaryOp::Not => {
                         let b = v.as_bool().ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "unary '!' requires Bool", Some(span.start_byte)))?;
@@ -1848,58 +1885,59 @@ impl Interpreter {
     }
 
     fn eval_binary(&self, op: BinaryOp, left: Value, right: Value, span: &SourceSpan) -> Result<Value, Diagnostic> {
-        let li = left.as_int();
-        let ri = right.as_int();
+        // Equality is defined for every value type; ordering and arithmetic are
+        // numeric only.
         match op {
-            BinaryOp::Add => {
-                let (a, b) = (li.ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "+ requires Int", Some(span.start_byte)))?,
-                               ri.ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "+ requires Int", Some(span.start_byte)))?);
-                a.checked_add(b).map(Value::Int).ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "integer addition overflowed", Some(span.start_byte)))
-            }
-            BinaryOp::Subtract => {
-                let (a, b) = (li.ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "- requires Int", Some(span.start_byte)))?,
-                               ri.ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "- requires Int", Some(span.start_byte)))?);
-                a.checked_sub(b).map(Value::Int).ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "integer subtraction overflowed", Some(span.start_byte)))
-            }
-            BinaryOp::Multiply => {
-                let (a, b) = (li.ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "* requires Int", Some(span.start_byte)))?,
-                               ri.ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "* requires Int", Some(span.start_byte)))?);
-                a.checked_mul(b).map(Value::Int).ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "integer multiplication overflowed", Some(span.start_byte)))
-            }
+            BinaryOp::Equal => return Ok(Value::Bool(left == right)),
+            BinaryOp::NotEqual => return Ok(Value::Bool(left != right)),
+            _ => {}
+        }
+        match (left, right) {
+            (Value::Int(a), Value::Int(b)) => self.eval_int_binary(op, a, b, span),
+            (Value::Float(a), Value::Float(b)) => self.eval_float_binary(op, a, b, span),
+            (Value::Int(a), Value::Float(b)) => self.eval_float_binary(op, a as f64, b, span),
+            (Value::Float(a), Value::Int(b)) => self.eval_float_binary(op, a, b as f64, span),
+            _ => Err(Diagnostic::runtime_error("TypeMismatch", "operands must be Int or Float", Some(span.start_byte))),
+        }
+    }
+
+    fn eval_int_binary(&self, op: BinaryOp, a: i64, b: i64, span: &SourceSpan) -> Result<Value, Diagnostic> {
+        match op {
+            BinaryOp::Add => a.checked_add(b).map(Value::Int).ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "integer addition overflowed", Some(span.start_byte))),
+            BinaryOp::Subtract => a.checked_sub(b).map(Value::Int).ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "integer subtraction overflowed", Some(span.start_byte))),
+            BinaryOp::Multiply => a.checked_mul(b).map(Value::Int).ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "integer multiplication overflowed", Some(span.start_byte))),
             BinaryOp::Divide => {
-                let (a, b) = (li.ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "/ requires Int", Some(span.start_byte)))?,
-                               ri.ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "/ requires Int", Some(span.start_byte)))?);
                 if b == 0 { return Err(Diagnostic::runtime_error("DivisionByZero", "integer division by zero", Some(span.start_byte))); }
                 a.checked_div(b).map(Value::Int).ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "integer division overflowed", Some(span.start_byte)))
             }
             BinaryOp::Remainder => {
-                let (a, b) = (li.ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "% requires Int", Some(span.start_byte)))?,
-                               ri.ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "% requires Int", Some(span.start_byte)))?);
                 if b == 0 { return Err(Diagnostic::runtime_error("DivisionByZero", "integer remainder by zero", Some(span.start_byte))); }
                 a.checked_rem(b).map(Value::Int).ok_or_else(|| Diagnostic::runtime_error("ArithmeticOverflow", "integer remainder overflowed", Some(span.start_byte)))
             }
-            BinaryOp::Less => {
-                let a = li.ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "< requires Int", Some(span.start_byte)))?;
-                let b = ri.ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "< requires Int", Some(span.start_byte)))?;
-                Ok(Value::Bool(a < b))
-            }
-            BinaryOp::LessEqual => {
-                let a = li.ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "<= requires Int", Some(span.start_byte)))?;
-                let b = ri.ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "<= requires Int", Some(span.start_byte)))?;
-                Ok(Value::Bool(a <= b))
-            }
-            BinaryOp::Greater => {
-                let a = li.ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "> requires Int", Some(span.start_byte)))?;
-                let b = ri.ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "> requires Int", Some(span.start_byte)))?;
-                Ok(Value::Bool(a > b))
-            }
-            BinaryOp::GreaterEqual => {
-                let a = li.ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", ">= requires Int", Some(span.start_byte)))?;
-                let b = ri.ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", ">= requires Int", Some(span.start_byte)))?;
-                Ok(Value::Bool(a >= b))
-            }
-            BinaryOp::Equal => Ok(Value::Bool(left == right)),
-            BinaryOp::NotEqual => Ok(Value::Bool(left != right)),
+            BinaryOp::Less => Ok(Value::Bool(a < b)),
+            BinaryOp::LessEqual => Ok(Value::Bool(a <= b)),
+            BinaryOp::Greater => Ok(Value::Bool(a > b)),
+            BinaryOp::GreaterEqual => Ok(Value::Bool(a >= b)),
+            BinaryOp::Equal => Ok(Value::Bool(a == b)),
+            BinaryOp::NotEqual => Ok(Value::Bool(a != b)),
+            BinaryOp::And | BinaryOp::Or => unreachable!("handled in eval_expression for short-circuit"),
+        }
+    }
+
+    fn eval_float_binary(&self, op: BinaryOp, a: f64, b: f64, span: &SourceSpan) -> Result<Value, Diagnostic> {
+        let _ = span;
+        match op {
+            BinaryOp::Add => Ok(Value::Float(a + b)),
+            BinaryOp::Subtract => Ok(Value::Float(a - b)),
+            BinaryOp::Multiply => Ok(Value::Float(a * b)),
+            BinaryOp::Divide => Ok(Value::Float(a / b)),
+            BinaryOp::Remainder => Ok(Value::Float(a % b)),
+            BinaryOp::Less => Ok(Value::Bool(a < b)),
+            BinaryOp::LessEqual => Ok(Value::Bool(a <= b)),
+            BinaryOp::Greater => Ok(Value::Bool(a > b)),
+            BinaryOp::GreaterEqual => Ok(Value::Bool(a >= b)),
+            BinaryOp::Equal => Ok(Value::Bool(a == b)),
+            BinaryOp::NotEqual => Ok(Value::Bool(a != b)),
             BinaryOp::And | BinaryOp::Or => unreachable!("handled in eval_expression for short-circuit"),
         }
     }
@@ -2135,5 +2173,41 @@ mod tests {
     fn genesis_2_unknown_union_variant() {
         let result = run("genesis 2;\nunion Json { JNull }\nsprout main() { seed v: Json = JNull {}; match v { Other => 0; } }");
         assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "UnknownVariant", .. })));
+    }
+
+    #[test]
+    fn genesis_2_float_arithmetic() {
+        let result = run("genesis 2;\nsprout main() { seed x: Float = 1.25; echo(x * 1.25); echo(x + 1.25); echo(-x); }");
+        assert_eq!(result, Ok(vec!["1.5625".to_string(), "2.5".to_string(), "-1.25".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_float_comparison() {
+        let result = run("genesis 2;\nsprout main() { echo(0.5 + 0.25 == 0.75); echo(2.5 > 1.5); echo(1.5 != 2.5); }");
+        assert_eq!(result, Ok(vec!["true".to_string(), "true".to_string(), "true".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_float_pattern_match() {
+        let result = run("genesis 2;\nsprout main() { seed x: Float = 2.5; echo(match x { 2.5 => 1, _ => 2 }); }");
+        assert_eq!(result, Ok(vec!["1".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_float_mixed_arithmetic() {
+        let result = run("genesis 2;\nsprout main() { seed x: Float = 1 + 2.5; echo(x); echo(3.5 / 2); }");
+        assert_eq!(result, Ok(vec!["3.5".to_string(), "1.75".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_float_no_implicit_conversion() {
+        let result = run("genesis 2;\nsprout main() { seed x: Float = 1; echo(x); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "TypeMismatch", .. })));
+    }
+
+    #[test]
+    fn genesis_2_float_non_numeric_arithmetic() {
+        let result = run("genesis 2;\nsprout main() { echo(true + false); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "TypeMismatch", .. })));
     }
 }
