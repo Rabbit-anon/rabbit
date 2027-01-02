@@ -157,14 +157,18 @@ pub struct Program {
     pub main: Block,
 }
 
-/// Top-level declaration: a binding, function, record, or tagged union.
+/// Top-level declaration: a binding, function, record, tagged union, module, or import.
 #[derive(Debug, Clone)]
 pub enum Declaration {
-    SeedBinding { name: String, ty: Type, value: Expression, span: SourceSpan },
-    MutBinding { name: String, ty: Type, value: Expression, span: SourceSpan },
-    FunctionDeclaration { name: String, params: Vec<(String, Type)>, return_ty: Type, body: Block, span: SourceSpan },
-    RecordDecl { name: String, fields: Vec<(String, Type)>, span: SourceSpan },
-    UnionDecl { name: String, variants: Vec<(String, Vec<(String, Type)>)>, span: SourceSpan },
+    SeedBinding { name: String, ty: Type, value: Expression, span: SourceSpan, pub_: bool },
+    MutBinding { name: String, ty: Type, value: Expression, span: SourceSpan, pub_: bool },
+    FunctionDeclaration { name: String, params: Vec<(String, Type)>, return_ty: Type, body: Block, span: SourceSpan, pub_: bool },
+    RecordDecl { name: String, fields: Vec<(String, Type)>, span: SourceSpan, pub_: bool },
+    UnionDecl { name: String, variants: Vec<(String, Vec<(String, Type)>)>, span: SourceSpan, pub_: bool },
+    /// `module name { ... }` — genesis-4 module namespace.
+    Module { name: String, items: Vec<Declaration>, span: SourceSpan },
+    /// `import name;` — genesis-4 import of a module's public items.
+    Import { name: String, span: SourceSpan },
 }
 
 /// A statement within a block.
@@ -502,11 +506,11 @@ impl Parser {
     fn span_of(&self, start: usize, end: usize) -> SourceSpan { SourceSpan::new(start, end) }
 
     pub fn parse(&mut self) -> Result<Program, Diagnostic> {
-        // Optional genesis profile prefix: "genesis 2;"
+        // Optional genesis profile prefix: "genesis 2;" / "genesis 3;" / "genesis 4;"
         if self.match_token(TokenKind::Genesis) {
             match &self.peek().kind {
-                TokenKind::Integer(2) | TokenKind::Integer(3) => { self.advance(); }
-                _ => return Err(Diagnostic::parse("ParseError", "expected profile version '2' or '3' after 'genesis'", self.peek().offset)),
+                TokenKind::Integer(2) | TokenKind::Integer(3) | TokenKind::Integer(4) => { self.advance(); }
+                _ => return Err(Diagnostic::parse("ParseError", "expected profile version '2', '3' or '4' after 'genesis'", self.peek().offset)),
             }
             self.expect(TokenKind::Semicolon, "expected ';' after genesis profile declaration")?;
         }
@@ -514,10 +518,15 @@ impl Parser {
         loop {
             match &self.peek().kind {
                 TokenKind::Sprout => break,
-                TokenKind::Seed | TokenKind::Let => declarations.push(self.parse_declaration()?),
-                TokenKind::Fn => declarations.push(self.parse_function_declaration()?),
-                TokenKind::Record => declarations.push(self.parse_record_declaration()?),
-                TokenKind::Union => declarations.push(self.parse_union_declaration()?),
+                TokenKind::Seed | TokenKind::Let | TokenKind::Fn | TokenKind::Record | TokenKind::Union => {
+                    declarations.push(self.parse_declaration_item(false)?);
+                }
+                TokenKind::Ident(name) if name == "module" => declarations.push(self.parse_module_declaration()?),
+                TokenKind::Ident(name) if name == "import" => declarations.push(self.parse_import_declaration()?),
+                TokenKind::Ident(name) if name == "pub" => {
+                    self.advance(); // consume 'pub'
+                    declarations.push(self.parse_declaration_item(true)?);
+                }
                 TokenKind::Eof => return Err(Diagnostic::parse("ParseError", "expected 'sprout main()', reached end of file", self.peek().offset)),
                 _ => return Err(Diagnostic::parse("ParseError", "expected declaration or 'sprout main()'", self.peek().offset)),
             }
@@ -526,7 +535,24 @@ impl Parser {
         Ok(Program { declarations, main })
     }
 
-    fn parse_declaration(&mut self) -> Result<Declaration, Diagnostic> {
+    /// Parse one item inside a module body: an optional `pub` visibility modifier
+    /// followed by a declaration, or an `import`.
+    fn parse_module_item(&mut self) -> Result<Declaration, Diagnostic> {
+        let pub_ = self.match_ident_text("pub");
+        match &self.peek().kind {
+            TokenKind::Seed | TokenKind::Let | TokenKind::Fn | TokenKind::Record | TokenKind::Union => {
+                self.parse_declaration_item(pub_)
+            }
+            TokenKind::Ident(name) if name == "import" => self.parse_import_declaration(),
+            TokenKind::Ident(name) if name == "module" => {
+                Err(Diagnostic::parse("ParseError", "nested module declarations are not supported", self.peek().offset))
+            }
+            _ => Err(Diagnostic::parse("ParseError", "expected module item declaration", self.peek().offset)),
+        }
+    }
+
+    /// Parse a declaration with an already-resolved `pub` visibility flag.
+    fn parse_declaration_item(&mut self, pub_: bool) -> Result<Declaration, Diagnostic> {
         let start = self.peek().offset;
         if self.match_token(TokenKind::Seed) {
             let name = self.expect_identifier()?;
@@ -535,7 +561,7 @@ impl Parser {
             self.expect(TokenKind::Equal, "expected '=' after type annotation")?;
             let value = self.parse_expression()?;
             self.expect(TokenKind::Semicolon, "expected ';' after declaration")?;
-            Ok(Declaration::SeedBinding { name, ty, value, span: self.span_of(start, self.peek().offset) })
+            Ok(Declaration::SeedBinding { name, ty, value, span: self.span_of(start, self.peek().offset), pub_ })
         } else if self.match_token(TokenKind::Let) {
             self.expect(TokenKind::Mut, "expected 'mut' after 'let'")?;
             let name = self.expect_identifier()?;
@@ -544,16 +570,77 @@ impl Parser {
             self.expect(TokenKind::Equal, "expected '=' after type annotation")?;
             let value = self.parse_expression()?;
             self.expect(TokenKind::Semicolon, "expected ';' after declaration")?;
-            Ok(Declaration::MutBinding { name, ty, value, span: self.span_of(start, self.peek().offset) })
+            Ok(Declaration::MutBinding { name, ty, value, span: self.span_of(start, self.peek().offset), pub_ })
+        } else if self.match_token(TokenKind::Fn) {
+            self.parse_function_declaration_with_visibility(start, pub_)
+        } else if self.match_token(TokenKind::Record) {
+            self.parse_record_declaration_with_visibility(start, pub_)
+        } else if self.match_token(TokenKind::Union) {
+            self.parse_union_declaration_with_visibility(start, pub_)
         } else {
             let tok = self.peek();
-            Err(Diagnostic::parse("ParseError", "expected 'seed', 'let mut', or 'fn'", tok.offset))
+            Err(Diagnostic::parse("ParseError", "expected 'seed', 'let mut', 'fn', 'record', or 'union'", tok.offset))
         }
     }
 
-    fn parse_record_declaration(&mut self) -> Result<Declaration, Diagnostic> {
+    fn match_ident_text(&mut self, text: &str) -> bool {
+        match &self.peek().kind {
+            TokenKind::Ident(name) if name == text => { self.advance(); true }
+            _ => false,
+        }
+    }
+
+    fn expect_ident_text(&mut self, text: &str) -> Result<(), Diagnostic> {
+        match &self.peek().kind {
+            TokenKind::Ident(name) if name == text => { self.advance(); Ok(()) }
+            _ => {
+                let tok = self.peek();
+                Err(Diagnostic::parse("ParseError", format!("expected '{text}', found {:?}", tok.kind), tok.offset))
+            }
+        }
+    }
+
+    fn parse_module_declaration(&mut self) -> Result<Declaration, Diagnostic> {
         let start = self.peek().offset;
-        self.expect(TokenKind::Record, "expected 'record'")?;
+        self.expect_ident_text("module")?;
+        let name = self.expect_identifier()?;
+        self.expect(TokenKind::LeftBrace, "expected '{' after module name")?;
+        let mut items = Vec::new();
+        while !self.match_token(TokenKind::RightBrace) {
+            items.push(self.parse_module_item()?);
+        }
+        Ok(Declaration::Module { name, items, span: self.span_of(start, self.peek().offset) })
+    }
+
+    fn parse_import_declaration(&mut self) -> Result<Declaration, Diagnostic> {
+        let start = self.peek().offset;
+        self.expect_ident_text("import")?;
+        let name = self.expect_identifier()?;
+        self.expect(TokenKind::Semicolon, "expected ';' after import module name")?;
+        Ok(Declaration::Import { name, span: self.span_of(start, self.peek().offset) })
+    }
+
+    fn parse_function_declaration_with_visibility(&mut self, start: usize, pub_: bool) -> Result<Declaration, Diagnostic> {
+        let name = self.expect_identifier()?;
+        self.expect(TokenKind::LeftParen, "expected '(' after function name")?;
+        let mut params = Vec::new();
+        if !self.match_token(TokenKind::RightParen) {
+            loop {
+                let param_name = self.expect_identifier()?;
+                self.expect(TokenKind::Colon, "expected ':' after parameter name")?;
+                let param_ty = self.parse_type()?;
+                params.push((param_name, param_ty));
+                if self.match_token(TokenKind::RightParen) { break; }
+                self.expect(TokenKind::Comma, "expected ',' or ')' after parameter")?;
+            }
+        }
+        self.expect(TokenKind::Colon, "expected ':' before return type")?;
+        let return_ty = self.parse_type()?;
+        let body = self.parse_block()?;
+        Ok(Declaration::FunctionDeclaration { name, params, return_ty, body, span: self.span_of(start, self.peek().offset), pub_ })
+    }
+
+    fn parse_record_declaration_with_visibility(&mut self, start: usize, pub_: bool) -> Result<Declaration, Diagnostic> {
         let name = self.expect_identifier()?;
         self.expect(TokenKind::LeftBrace, "expected '{' after record name")?;
         let mut fields = Vec::new();
@@ -564,12 +651,10 @@ impl Parser {
             self.expect(TokenKind::Semicolon, "expected ';' after field declaration")?;
             fields.push((field_name, field_ty));
         }
-        Ok(Declaration::RecordDecl { name, fields, span: self.span_of(start, self.peek().offset) })
+        Ok(Declaration::RecordDecl { name, fields, span: self.span_of(start, self.peek().offset), pub_ })
     }
 
-    fn parse_union_declaration(&mut self) -> Result<Declaration, Diagnostic> {
-        let start = self.peek().offset;
-        self.expect(TokenKind::Union, "expected 'union'")?;
+    fn parse_union_declaration_with_visibility(&mut self, start: usize, pub_: bool) -> Result<Declaration, Diagnostic> {
         let name = self.expect_identifier()?;
         self.expect(TokenKind::LeftBrace, "expected '{' after union name")?;
         let mut variants = Vec::new();
@@ -592,30 +677,9 @@ impl Parser {
             variants.push((variant_name, fields));
             if self.match_token(TokenKind::Comma) { /* allow trailing comma */ }
         }
-        Ok(Declaration::UnionDecl { name, variants, span: self.span_of(start, self.peek().offset) })
+        Ok(Declaration::UnionDecl { name, variants, span: self.span_of(start, self.peek().offset), pub_ })
     }
 
-    fn parse_function_declaration(&mut self) -> Result<Declaration, Diagnostic> {
-        let start = self.peek().offset;
-        self.expect(TokenKind::Fn, "expected 'fn'")?;
-        let name = self.expect_identifier()?;
-        self.expect(TokenKind::LeftParen, "expected '(' after function name")?;
-        let mut params = Vec::new();
-        if !self.match_token(TokenKind::RightParen) {
-            loop {
-                let param_name = self.expect_identifier()?;
-                self.expect(TokenKind::Colon, "expected ':' after parameter name")?;
-                let param_ty = self.parse_type()?;
-                params.push((param_name, param_ty));
-                if self.match_token(TokenKind::RightParen) { break; }
-                self.expect(TokenKind::Comma, "expected ',' or ')' after parameter")?;
-            }
-        }
-        self.expect(TokenKind::Colon, "expected ':' before return type")?;
-        let return_ty = self.parse_type()?;
-        let body = self.parse_block()?;
-        Ok(Declaration::FunctionDeclaration { name, params, return_ty, body, span: self.span_of(start, self.peek().offset) })
-    }
 
     fn parse_main(&mut self) -> Result<Block, Diagnostic> {
         let _start = self.peek().offset;
@@ -1163,21 +1227,39 @@ struct BindingInfo {
     defined: bool,
 }
 
+/// A module's checked public items, used to resolve `import` declarations.
+struct CheckedModule {
+    pub_bindings: Vec<(String, Type)>,
+    /// Function name -> (params, return type).
+    pub_functions: Vec<(String, Box<[(String, Type)]>, Type)>,
+}
+
+/// Function name -> (params, return type).
+type Signature = (Box<[(String, Type)]>, Type);
+
 struct Checker {
     scopes: Vec<Scope>,
     in_loop: usize,
     current_return_ty: Option<Type>,
     errors: Vec<Diagnostic>,
-    /// Function name -> (params, return type).
-    functions: HashMap<String, (Box<[(String, Type)]>, Type)>,
-    /// Record name -> its fields (name, type).
+    /// Function name -> (params, return type) for the unit currently being checked.
+    functions: HashMap<String, Signature>,
+    /// Record name -> its fields (name, type). Record and union names are program-wide.
     record_types: HashMap<String, Vec<(String, Type)>>,
     /// Union name -> its variants (variant name, payload fields).
     union_types: HashMap<String, Vec<(String, Vec<(String, Type)>)>>,
+    /// Module name -> its parsed items.
+    modules: HashMap<String, (Vec<Declaration>, SourceSpan)>,
+    /// Module name -> its own function signatures (module-local namespace).
+    module_functions: HashMap<String, HashMap<String, Signature>>,
+    /// Module name -> its checked public items, for resolving `import`.
+    checked_modules: HashMap<String, CheckedModule>,
+    /// Imported name -> source module, for the unit currently being checked.
+    imported_names: HashMap<String, String>,
 }
 
 impl Checker {
-    fn new() -> Self { Self { scopes: vec![Scope::default()], in_loop: 0, current_return_ty: None, errors: Vec::new(), functions: HashMap::new(), record_types: HashMap::new(), union_types: HashMap::new() } }
+    fn new() -> Self { Self { scopes: vec![Scope::default()], in_loop: 0, current_return_ty: None, errors: Vec::new(), functions: HashMap::new(), record_types: HashMap::new(), union_types: HashMap::new(), modules: HashMap::new(), module_functions: HashMap::new(), checked_modules: HashMap::new(), imported_names: HashMap::new() } }
 
     fn push_scope(&mut self) { self.scopes.push(Scope::default()); }
     fn pop_scope(&mut self) { self.scopes.pop(); }
@@ -1405,7 +1487,7 @@ impl Checker {
                 }
                 Ok(Type::Record(name.clone()))
             }
-            Expression::UnionConstruct { name: variant_name, variant, fields, span } => {
+            Expression::UnionConstruct { name: _, variant, fields, span } => {
                 // Variant names are looked up across all union types to find the
                 // union type the variant belongs to; the syntax carries only the
                 // variant, e.g. `JNum { value: 41 }`.
@@ -1699,33 +1781,67 @@ impl Checker {
     }
 
     fn check_program(&mut self, program: &Program) -> Result<(), Diagnostic> {
-        // First pass: register all function signatures and record/union type names
-        // (allows mutual recursion and forward references to nominal types).
+        // Pass 0: collect modules and register every nominal type name
+        // (record/union names are program-wide, including types declared inside modules).
         for decl in &program.declarations {
             match decl {
-                Declaration::FunctionDeclaration { name, params, return_ty, span, body: _ } => {
+                Declaration::Module { name, items, span } => {
+                    if self.modules.insert(name.clone(), (items.clone(), span.clone())).is_some() {
+                        return Err(Diagnostic::type_error("DuplicateModule", format!("module '{name}' is already declared"), Some(span.start_byte)));
+                    }
+                    for item in items { self.register_module_item_types(item)?; }
+                }
+                Declaration::FunctionDeclaration { name, params, return_ty, span, .. } => {
                     if self.functions.contains_key(name) {
                         return Err(Diagnostic::type_error("DuplicateBinding", format!("function '{name}' is already declared"), Some(span.start_byte)));
                     }
                     self.functions.insert(name.clone(), (params.iter().map(|(n, t)| (n.clone(), t.clone())).collect::<Box<[(String, Type)]>>(), return_ty.clone()));
                 }
-                Declaration::RecordDecl { name, fields, span } => {
+                Declaration::RecordDecl { name, fields, span, .. } => {
                     if self.record_types.insert(name.clone(), fields.clone()).is_some() {
                         return Err(Diagnostic::type_error("DuplicateBinding", format!("record type '{name}' is already declared"), Some(span.start_byte)));
                     }
                 }
-                Declaration::UnionDecl { name, variants, span } => {
+                Declaration::UnionDecl { name, variants, span, .. } => {
                     if self.union_types.insert(name.clone(), variants.clone()).is_some() {
                         return Err(Diagnostic::type_error("DuplicateBinding", format!("union type '{name}' is already declared"), Some(span.start_byte)));
                     }
                 }
-                Declaration::SeedBinding { .. } | Declaration::MutBinding { .. } => {}
+                Declaration::SeedBinding { .. } | Declaration::MutBinding { .. } | Declaration::Import { .. } => {}
             }
         }
-        // Second pass: check binding declarations and function bodies
+        // Pass 1: record each module's own function signatures (allows mutual
+        // recursion inside a module). Module functions are not visible outside the
+        // module unless imported.
+        for (name, (items, _)) in &self.modules {
+            let mut sigs = HashMap::new();
+            for item in items {
+                if let Declaration::FunctionDeclaration { name: fn_name, params, return_ty, .. } = item {
+                    let sig = (params.iter().map(|(n, t)| (n.clone(), t.clone())).collect::<Box<[(String, Type)]>>(), return_ty.clone());
+                    if sigs.insert(fn_name.clone(), sig).is_some() {
+                        return Err(Diagnostic::type_error("DuplicateBinding", format!("function '{fn_name}' is already declared in module '{name}'"), None));
+                    }
+                }
+            }
+            self.module_functions.insert(name.clone(), sigs);
+        }
+        // Pass 2: check modules in dependency order (imported modules first).
+        for name in self.module_order()? {
+            let items = self.modules.get(&name).unwrap().0.clone();
+            self.check_module(&name, &items)?;
+        }
+        // Pass 3: check the main unit. Imports are resolved into the global scope
+        // first, so bindings and function bodies can refer to imported names
+        // regardless of textual position.
+        self.imported_names.clear();
+        for decl in &program.declarations {
+            if let Declaration::Import { name, span } = decl {
+                self.resolve_import(name, span)?;
+            }
+        }
         for decl in &program.declarations {
             match decl {
-                Declaration::SeedBinding { name, ty, value, span } => {
+                Declaration::SeedBinding { name, ty, value, span, .. } => {
                     let expected = self.nominal_type(ty);
                     let value_ty = self.check_expression_expected(value, &expected)?;
                     if value_ty != expected {
@@ -1733,7 +1849,7 @@ impl Checker {
                     }
                     self.declare(name, expected.clone(), false, *span);
                 }
-                Declaration::MutBinding { name, ty, value, span } => {
+                Declaration::MutBinding { name, ty, value, span, .. } => {
                     let expected = self.nominal_type(ty);
                     let value_ty = self.check_expression_expected(value, &expected)?;
                     if value_ty != expected {
@@ -1741,29 +1857,181 @@ impl Checker {
                     }
                     self.declare(name, expected.clone(), true, *span);
                 }
-                Declaration::FunctionDeclaration { name: _, params, return_ty, body, span } => {
-                    // Push a new scope for the function body
+                Declaration::FunctionDeclaration { name: _, params, return_ty, body, span, .. } => {
                     self.push_scope();
                     self.current_return_ty = Some(self.nominal_type(return_ty));
-                    // Declare parameters as immutable bindings
                     for (param_name, param_ty) in params {
                         self.declare(param_name, self.nominal_type(param_ty), false, *span);
                     }
-                    // Check function body
-                    for stmt in &body.statements {
-                        self.check_statement(stmt)?;
-                    }
+                    for stmt in &body.statements { self.check_statement(stmt)?; }
                     self.current_return_ty = None;
                     self.pop_scope();
                 }
-                // Record and union declarations are nominal type definitions;
-                // their signatures were registered in the first pass above.
-                Declaration::RecordDecl { .. } | Declaration::UnionDecl { .. } => {}
+                Declaration::RecordDecl { .. } | Declaration::UnionDecl { .. } | Declaration::Module { .. } | Declaration::Import { .. } => {}
             }
         }
         self.push_scope();
         for stmt in &program.main.statements { self.check_statement(stmt)?; }
         self.pop_scope();
+        Ok(())
+    }
+
+    /// Register the nominal type declarations (records/unions) contained in a
+    /// module item into the program-wide type tables.
+    fn register_module_item_types(&mut self, item: &Declaration) -> Result<(), Diagnostic> {
+        match item {
+            Declaration::RecordDecl { name, fields, span, .. } => {
+                if self.record_types.insert(name.clone(), fields.clone()).is_some() {
+                    return Err(Diagnostic::type_error("DuplicateBinding", format!("record type '{name}' is already declared"), Some(span.start_byte)));
+                }
+            }
+            Declaration::UnionDecl { name, variants, span, .. } => {
+                if self.union_types.insert(name.clone(), variants.clone()).is_some() {
+                    return Err(Diagnostic::type_error("DuplicateBinding", format!("union type '{name}' is already declared"), Some(span.start_byte)));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Resolve the module import graph: returns modules in an order where every
+    /// module appears after the modules it imports, or a `ModuleCycle` error.
+    fn module_order(&self) -> Result<Vec<String>, Diagnostic> {
+        let mut colors: HashMap<String, u8> = HashMap::new(); // 0 = unvisited, 1 = visiting, 2 = done
+        let mut order = Vec::new();
+        for name in self.modules.keys() {
+            self.visit_module(name, &mut colors, &mut order)?;
+        }
+        Ok(order)
+    }
+
+    fn visit_module(&self, name: &str, colors: &mut HashMap<String, u8>, order: &mut Vec<String>) -> Result<(), Diagnostic> {
+        match colors.get(name) {
+            Some(2) => return Ok(()),
+            Some(1) => {
+                let (_, span) = self.modules.get(name).unwrap();
+                return Err(Diagnostic::type_error("ModuleCycle", format!("module import cycle involving '{name}'"), Some(span.start_byte)));
+            }
+            _ => {}
+        }
+        colors.insert(name.to_string(), 1);
+        let (items, _) = self.modules.get(name).unwrap();
+        for item in items {
+            if let Declaration::Import { name: imp, .. } = item {
+                if self.modules.contains_key(imp) {
+                    self.visit_module(imp, colors, order)?;
+                }
+            }
+        }
+        colors.insert(name.to_string(), 2);
+        order.push(name.to_string());
+        Ok(())
+    }
+
+    /// Check one module's body: its own signatures are registered first (mutual
+    /// recursion inside the module), then its imports are resolved, then its
+    /// bindings are checked in order, then its function bodies.
+    fn check_module(&mut self, name: &str, items: &[Declaration]) -> Result<(), Diagnostic> {
+        let saved_functions = std::mem::take(&mut self.functions);
+        self.functions = self.module_functions.get(name).cloned().unwrap_or_default();
+        self.imported_names.clear();
+
+        self.push_scope(); // module scope
+        // Imports first: resolution is whole-program and order-independent.
+        for item in items {
+            if let Declaration::Import { name: imp, span } = item {
+                self.resolve_import(imp, span)?;
+            }
+        }
+        // Bindings in textual order.
+        let mut pub_bindings = Vec::new();
+        for item in items {
+            match item {
+                Declaration::SeedBinding { name, ty, value, span, pub_ } => {
+                    let expected = self.nominal_type(ty);
+                    let value_ty = self.check_expression_expected(value, &expected)?;
+                    if value_ty != expected {
+                        return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", expected.name(), value_ty.name()), Some(span.start_byte)));
+                    }
+                    self.declare(name, expected.clone(), false, *span);
+                    if *pub_ { pub_bindings.push((name.clone(), expected.clone())); }
+                }
+                Declaration::MutBinding { name, ty, value, span, pub_ } => {
+                    let expected = self.nominal_type(ty);
+                    let value_ty = self.check_expression_expected(value, &expected)?;
+                    if value_ty != expected {
+                        return Err(Diagnostic::type_error("TypeMismatch", format!("expected type {}, found {}", expected.name(), value_ty.name()), Some(span.start_byte)));
+                    }
+                    self.declare(name, expected.clone(), true, *span);
+                    if *pub_ { pub_bindings.push((name.clone(), expected.clone())); }
+                }
+                _ => {}
+            }
+        }
+        // Function bodies.
+        for item in items {
+            if let Declaration::FunctionDeclaration { name: _, params, return_ty, body, span, .. } = item {
+                self.push_scope();
+                self.current_return_ty = Some(self.nominal_type(return_ty));
+                for (param_name, param_ty) in params {
+                    self.declare(param_name, self.nominal_type(param_ty), false, *span);
+                }
+                for stmt in &body.statements { self.check_statement(stmt)?; }
+                self.current_return_ty = None;
+                self.pop_scope();
+            }
+        }
+        let pub_functions: Vec<(String, Box<[(String, Type)]>, Type)> = items.iter().filter_map(|item| {
+            if let Declaration::FunctionDeclaration { name, params, return_ty, pub_: true, .. } = item {
+                Some((name.clone(), params.iter().map(|(n, t)| (n.clone(), t.clone())).collect::<Box<[(String, Type)]>>(), return_ty.clone()))
+            } else { None }
+        }).collect();
+        self.checked_modules.insert(name.to_string(), CheckedModule { pub_bindings, pub_functions });
+        self.pop_scope();
+        self.functions = saved_functions;
+        Ok(())
+    }
+
+    /// Resolve one `import` declaration: import the public bindings and functions
+    /// of the named module into the unit being checked.
+    fn resolve_import(&mut self, imp: &str, span: &SourceSpan) -> Result<(), Diagnostic> {
+        let (pub_bindings, pub_functions) = {
+            let checked = self.checked_modules.get(imp).ok_or_else(|| {
+                Diagnostic::type_error("UndefinedModule", format!("module '{imp}' is not defined"), Some(span.start_byte))
+            })?;
+            (checked.pub_bindings.clone(), checked.pub_functions.clone())
+        };
+        for (name, ty) in &pub_bindings {
+            match self.imported_names.get(name) {
+                Some(src) if src != imp => {
+                    return Err(Diagnostic::type_error("AmbiguousImport", format!("binding '{name}' is imported from both '{src}' and '{imp}'"), Some(span.start_byte)));
+                }
+                Some(_) => {} // re-import from the same module is idempotent
+                None => {
+                    if self.resolve(name, *span).is_some() {
+                        return Err(Diagnostic::type_error("DuplicateBinding", format!("binding '{name}' is already declared"), Some(span.start_byte)));
+                    }
+                    self.declare(name, ty.clone(), false, *span);
+                    self.imported_names.insert(name.clone(), imp.to_string());
+                }
+            }
+        }
+        for (name, params, return_ty) in &pub_functions {
+            match self.imported_names.get(name) {
+                Some(src) if src != imp => {
+                    return Err(Diagnostic::type_error("AmbiguousImport", format!("function '{name}' is imported from both '{src}' and '{imp}'"), Some(span.start_byte)));
+                }
+                Some(_) => {}
+                None => {
+                    if self.functions.contains_key(name) {
+                        return Err(Diagnostic::type_error("ImportConflict", format!("function '{name}' is already declared"), Some(span.start_byte)));
+                    }
+                    self.functions.insert(name.clone(), (params.clone(), return_ty.clone()));
+                    self.imported_names.insert(name.clone(), imp.to_string());
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1823,18 +2091,91 @@ enum BlockResult {
     Return(Value),
 }
 
+/// Execution context of a function: either the main (top-level) unit or a module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Home {
+    Global,
+    Module(String),
+}
+
+/// A compiled function definition with the module it is defined in (home).
+/// The home determines which module's binding tables are visible while
+/// executing its body.
+#[derive(Debug, Clone)]
+struct FnDef {
+    params: Vec<(String, Type)>,
+    return_ty: Type,
+    body: Block,
+    home: Home,
+}
+
+/// Runtime representation of a loaded module: its binding values (snapshot at
+/// initialization time) and the bindings it imported. All bindings are kept so
+/// that the module's functions can resolve their own bindings; only `pub`
+/// bindings are copied to importers.
+#[derive(Debug, Clone, Default)]
+struct ModuleRuntime {
+    bindings: HashMap<String, Value>,   // all bindings initialized by the module
+    pub_bindings: HashMap<String, Value>, // bindings exported by the module
+    imports: HashMap<String, Value>,    // bindings imported by the module (snapshot)
+}
+
 struct Interpreter {
     env: Environment,
     output: Vec<String>,
-    functions: HashMap<String, (Vec<(String, Type)>, Type, Block)>,
+    /// Top-level function definitions (home = Global) plus functions imported
+    /// into the main unit (home = their defining module).
+    functions: HashMap<String, FnDef>,
+    /// Module name -> function table usable while executing that module's code
+    /// (own functions plus functions imported into the module).
+    module_functions: HashMap<String, HashMap<String, FnDef>>,
+    /// Module name -> its initialized runtime state.
+    modules: HashMap<String, ModuleRuntime>,
+    /// Imported binding values visible in the unit currently being executed.
+    import_bindings: HashMap<String, Value>,
+    current_home: Home,
 }
 
 impl Interpreter {
-    fn new() -> Self { Self { env: Environment::new(), output: Vec::new(), functions: HashMap::new() } }
+    fn new() -> Self { Self { env: Environment::new(), output: Vec::new(), functions: HashMap::new(), module_functions: HashMap::new(), modules: HashMap::new(), import_bindings: HashMap::new(), current_home: Home::Global } }
 
     fn run_program(&mut self, program: &Program) -> Result<Vec<String>, Diagnostic> {
+        // Phase 1: initialize modules in dependency order (imported modules first).
+        let module_decls: Vec<(String, Vec<Declaration>, SourceSpan)> = program.declarations.iter().filter_map(|decl| {
+            if let Declaration::Module { name, items, span } = decl {
+                Some((name.clone(), items.clone(), span.clone()))
+            } else { None }
+        }).collect();
+        let order = self.module_init_order(&module_decls)?;
+        for (name, items, span) in &module_decls {
+            if order.contains(name) {
+                self.execute_module(name, items, span)?;
+            }
+        }
+        // Phase 2: the main unit. Imports are resolved first, then declarations.
+        self.current_home = Home::Global;
+        self.import_bindings.clear();
         for decl in &program.declarations {
-            self.execute_declaration(decl)?;
+            if let Declaration::Import { name, span } = decl {
+                self.resolve_import_value(name, span)?;
+            }
+        }
+        for decl in &program.declarations {
+            match decl {
+                Declaration::Module { .. } | Declaration::Import { .. } => {} // handled above
+                Declaration::SeedBinding { name, value, span, .. } => {
+                    let v = self.eval_expression(value)?;
+                    self.env.declare(name, v, false).map_err(|e| Diagnostic::runtime_error("DuplicateBinding", e, Some(span.start_byte)))?;
+                }
+                Declaration::MutBinding { name, value, span, .. } => {
+                    let v = self.eval_expression(value)?;
+                    self.env.declare(name, v, true).map_err(|e| Diagnostic::runtime_error("DuplicateBinding", e, Some(span.start_byte)))?;
+                }
+                Declaration::FunctionDeclaration { name, params, return_ty, body, .. } => {
+                    self.functions.insert(name.clone(), FnDef { params: params.clone(), return_ty: return_ty.clone(), body: body.clone(), home: Home::Global });
+                }
+                Declaration::RecordDecl { .. } | Declaration::UnionDecl { .. } => {}
+            }
         }
         self.env.push_scope();
         let result = self.execute_block(&program.main)?;
@@ -1847,26 +2188,162 @@ impl Interpreter {
         }
     }
 
-    fn execute_declaration(&mut self, decl: &Declaration) -> Result<(), Diagnostic> {
-        match decl {
-            Declaration::SeedBinding { name, value, span, .. } => {
-                let v = self.eval_expression(value)?;
-                self.env.declare(name, v, false).map_err(|e| Diagnostic::runtime_error("DuplicateBinding", e, Some(span.start_byte)))?;
-                Ok(())
-            }
-            Declaration::MutBinding { name, value, span, .. } => {
-                let v = self.eval_expression(value)?;
-                self.env.declare(name, v, true).map_err(|e| Diagnostic::runtime_error("DuplicateBinding", e, Some(span.start_byte)))?;
-                Ok(())
-            }
-            Declaration::FunctionDeclaration { name, params, return_ty, body, span: _ } => {
-                self.functions.insert(name.clone(), (params.clone(), return_ty.clone(), body.clone()));
-                Ok(())
-            }
-            // Record and union declarations are compile-time type definitions;
-            // nothing to evaluate at runtime.
-            Declaration::RecordDecl { .. } | Declaration::UnionDecl { .. } => Ok(()),
+    /// Topological order of module initialization: every module is initialized
+    /// before the modules that import it.
+    fn module_init_order(&self, module_decls: &[(String, Vec<Declaration>, SourceSpan)]) -> Result<Vec<String>, Diagnostic> {
+        let mut index: HashMap<String, usize> = HashMap::new();
+        for (i, (name, _, _)) in module_decls.iter().enumerate() { index.insert(name.clone(), i); }
+        let mut colors: HashMap<String, u8> = HashMap::new();
+        let mut order = Vec::new();
+        for (name, _, _) in module_decls {
+            self.visit_init_module(name, module_decls, &index, &mut colors, &mut order)?;
         }
+        Ok(order)
+    }
+
+    fn visit_init_module(&self, name: &str, module_decls: &[(String, Vec<Declaration>, SourceSpan)], index: &HashMap<String, usize>, colors: &mut HashMap<String, u8>, order: &mut Vec<String>) -> Result<(), Diagnostic> {
+        match colors.get(name) {
+            Some(2) => return Ok(()),
+            Some(1) => {
+                let span = module_decls.iter().find(|(n, _, _)| n == name).map(|(_, _, s)| s).unwrap();
+                return Err(Diagnostic::runtime_error("ModuleCycle", format!("module import cycle involving '{name}'"), Some(span.start_byte)));
+            }
+            _ => {}
+        }
+        colors.insert(name.to_string(), 1);
+        let (_, items, _) = module_decls.iter().find(|(n, _, _)| n == name).unwrap();
+        for item in items {
+            if let Declaration::Import { name: imp, .. } = item {
+                if index.contains_key(imp) {
+                    self.visit_init_module(imp, module_decls, index, colors, order)?;
+                }
+            }
+        }
+        colors.insert(name.to_string(), 2);
+        order.push(name.to_string());
+        Ok(())
+    }
+
+    /// Initialize one module: evaluate its bindings, register its functions, and
+    /// record its public runtime state.
+    fn execute_module(&mut self, name: &str, items: &[Declaration], _span: &SourceSpan) -> Result<(), Diagnostic> {
+        let saved_home = self.current_home.clone();
+        let saved_imports = std::mem::take(&mut self.import_bindings);
+        self.current_home = Home::Module(name.to_string());
+        self.env.push_scope(); // module scope persists for the whole program
+        let mut own_functions = HashMap::new();
+        for item in items {
+            if let Declaration::FunctionDeclaration { name: fn_name, params, return_ty, body, .. } = item {
+                own_functions.insert(fn_name.clone(), FnDef { params: params.clone(), return_ty: return_ty.clone(), body: body.clone(), home: Home::Module(name.to_string()) });
+            }
+        }
+        self.module_functions.insert(name.to_string(), own_functions);
+        // Imports first: order-independent within the module.
+        for item in items {
+            if let Declaration::Import { name: imp, span: imp_span } = item {
+                self.resolve_module_import(name, imp, imp_span)?;
+            }
+        }
+        // Bindings in textual order; remember which ones are `pub`.
+        let mut pub_names = Vec::new();
+        for item in items {
+            match item {
+                Declaration::SeedBinding { name, ty: _, value, span, pub_ } => {
+                    let v = self.eval_expression(value)?;
+                    self.env.declare(name, v, false).map_err(|e| Diagnostic::runtime_error("DuplicateBinding", e, Some(span.start_byte)))?;
+                    if *pub_ { pub_names.push(name.clone()); }
+                }
+                Declaration::MutBinding { name, ty: _, value, span, pub_ } => {
+                    let v = self.eval_expression(value)?;
+                    self.env.declare(name, v, true).map_err(|e| Diagnostic::runtime_error("DuplicateBinding", e, Some(span.start_byte)))?;
+                    if *pub_ { pub_names.push(name.clone()); }
+                }
+                _ => {}
+            }
+        }
+        // Snapshot the module's runtime state.
+        let module_scope = self.env.scopes.last().unwrap();
+        let bindings: HashMap<String, Value> = module_scope.iter().map(|(n, (v, _))| (n.clone(), v.clone())).collect();
+        let pub_bindings: HashMap<String, Value> = pub_names.iter().filter_map(|n| {
+            module_scope.get(n).map(|(v, _)| (n.clone(), v.clone()))
+        }).collect();
+        self.modules.insert(name.to_string(), ModuleRuntime { bindings, pub_bindings, imports: self.import_bindings.clone() });
+        self.env.pop_scope(); // bindings stay alive via the snapshot above
+        self.import_bindings = saved_imports;
+        self.current_home = saved_home;
+        Ok(())
+    }
+
+    /// Resolve `import` inside module `home`: copy the imported module's public
+    /// binding values and its own functions into this module's tables.
+    fn resolve_module_import(&mut self, home: &str, imp: &str, span: &SourceSpan) -> Result<(), Diagnostic> {
+        let source = self.modules.get(imp).ok_or_else(|| {
+            Diagnostic::runtime_error("UndefinedModule", format!("module '{imp}' is not defined"), Some(span.start_byte))
+        })?;
+        for (k, v) in &source.pub_bindings {
+            if !self.import_bindings.contains_key(k) {
+                self.import_bindings.insert(k.clone(), v.clone());
+            } // re-import from the same source is idempotent
+        }
+        // Copy the source module's own functions (not functions it imported:
+        // imports are not transitive). A function's home marks where it was defined.
+        let fns_to_copy: Vec<(String, FnDef)> = self.module_functions.get(imp)
+            .map(|table| table.iter()
+                .filter(|(_, v)| matches!(v.home, Home::Module(ref m) if m == imp))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect())
+            .unwrap_or_default();
+        let dest = self.module_functions.get_mut(home).unwrap();
+        for (k, v) in fns_to_copy {
+            dest.insert(k, v);
+        }
+        Ok(())
+    }
+
+    /// Resolve `import` in the main unit: copy public binding values and
+    /// functions into the main tables.
+    fn resolve_import_value(&mut self, imp: &str, span: &SourceSpan) -> Result<(), Diagnostic> {
+        let source = self.modules.get(imp).ok_or_else(|| {
+            Diagnostic::runtime_error("UndefinedModule", format!("module '{imp}' is not defined"), Some(span.start_byte))
+        })?;
+        for (k, v) in &source.pub_bindings {
+            if !self.import_bindings.contains_key(k) {
+                self.import_bindings.insert(k.clone(), v.clone());
+            }
+        }
+        if let Some(table) = self.module_functions.get(imp) {
+            for (k, v) in table {
+                if matches!(v.home, Home::Module(ref m) if m == imp) {
+                    if self.functions.contains_key(k) {
+                        return Err(Diagnostic::runtime_error("ImportConflict", format!("function '{k}' is already declared"), Some(span.start_byte)));
+                    }
+                    self.functions.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Resolve a value name in the unit currently being executed: local scopes
+    /// first, then the home module's tables (its bindings and the bindings it
+    /// imported), then the main unit's imported bindings.
+    fn resolve_value(&self, name: &str) -> Option<Value> {
+        if let Some(v) = self.env.get(name) { return Some(v); }
+        match &self.current_home {
+            Home::Module(m) => self.modules.get(m).and_then(|rt| rt.bindings.get(name)).cloned()
+                .or_else(|| self.modules.get(m).and_then(|rt| rt.imports.get(name)).cloned()),
+            Home::Global => self.import_bindings.get(name).cloned(),
+        }
+    }
+
+    /// Resolve a function name in the unit currently being executed.
+    fn resolve_function(&self, name: &str, span: &SourceSpan) -> Result<FnDef, Diagnostic> {
+        let def = match &self.current_home {
+            Home::Module(m) => self.module_functions.get(m).and_then(|t| t.get(name)).cloned()
+                .or_else(|| self.functions.get(name).cloned()),
+            Home::Global => self.functions.get(name).cloned(),
+        };
+        def.ok_or_else(|| Diagnostic::runtime_error("UndefinedName", format!("function '{name}' is not defined"), Some(span.start_byte)))
     }
 
     fn execute_block(&mut self, block: &Block) -> Result<BlockResult, Diagnostic> {
@@ -1976,7 +2453,7 @@ impl Interpreter {
         match expr {
             Expression::Literal(v, _) => Ok(v.clone()),
             Expression::Identifier(name, span) => {
-                self.env.get(name).ok_or_else(|| Diagnostic::runtime_error("UndefinedName", format!("name '{name}' is not defined"), Some(span.start_byte)))
+                self.resolve_value(name).ok_or_else(|| Diagnostic::runtime_error("UndefinedName", format!("name '{name}' is not defined"), Some(span.start_byte)))
             }
             Expression::Unary { op, operand, span } => {
                 let v = self.eval_expression(operand)?;
@@ -2042,24 +2519,29 @@ impl Interpreter {
                         out.push(n as u8);
                     }
                     Ok(Value::Bytes(out))
-                } else if let Some((params, return_ty, body)) = self.functions.get(name).cloned() {
-                    if args.len() != params.len() {
-                        return Err(Diagnostic::runtime_error("TypeMismatch", format!("function '{name}' expects {} arguments, got {}", params.len(), args.len()), Some(span.start_byte)));
-                    }
+                } else {
+                    // Resolve the function relative to the unit currently
+                    // executing (module code sees its module's functions first).
+                    let def = self.resolve_function(name, span)?;
                     // Arguments are evaluated left-to-right before the call.
                     let mut arg_values = Vec::with_capacity(args.len());
                     for arg in args { arg_values.push(self.eval_expression(arg)?); }
+                    // Execute the body in the function's home module so its free
+                    // names resolve against that module's bindings and imports.
+                    let saved_home = self.current_home.clone();
+                    self.current_home = def.home.clone();
                     self.env.push_scope();
-                    for ((param_name, _param_ty), arg_value) in params.iter().zip(arg_values.iter()) {
+                    for ((param_name, _param_ty), arg_value) in def.params.iter().zip(arg_values.iter()) {
                         self.env.declare(param_name, arg_value.clone(), false).map_err(|e| Diagnostic::runtime_error("DuplicateBinding", e, Some(span.start_byte)))?;
                     }
-                    let result = self.execute_block(&body);
+                    let result = self.execute_block(&def.body);
                     self.env.pop_scope();
+                    self.current_home = saved_home;
                     match result? {
                         BlockResult::Normal => {
                             // Fell off the end of the body without returning: yield the
                             // default value of the declared return type.
-                            match return_ty {
+                            match def.return_ty {
                                 Type::Int => Ok(Value::Int(0)),
                                 Type::Bool => Ok(Value::Bool(false)),
                                 Type::String => Ok(Value::String(String::new())),
@@ -2070,8 +2552,6 @@ impl Interpreter {
                         BlockResult::Break | BlockResult::Continue => unreachable!("break/continue cannot escape a function body"),
                         BlockResult::Return(v) => Ok(v),
                     }
-                } else {
-                    Err(Diagnostic::runtime_error("UndefinedName", format!("function '{name}' is not defined"), Some(span.start_byte)))
                 }
             }
             Expression::PostfixQuestion { inner, span } => {
@@ -2427,7 +2907,7 @@ mod tests {
 
     #[test]
     fn genesis_2_unknown_profile_version() {
-        let result = run("genesis 4;\nsprout main() { echo(1); }");
+        let result = run("genesis 5;\nsprout main() { echo(1); }");
         assert!(matches!(result, Err(Diagnostic { phase: Phase::Parse, code: "ParseError", .. })));
     }
 
@@ -2659,5 +3139,71 @@ mod tests {
     fn genesis_3_genesis_prefix_version_3() {
         let result = run("genesis 3;\nsprout main() { echo(1); }");
         assert_eq!(result, Ok(vec!["1".to_string()]));
+    }
+
+    #[test]
+    fn genesis_4_genesis_prefix_version_4() {
+        let result = run("genesis 4;\nsprout main() { echo(1); }");
+        assert_eq!(result, Ok(vec!["1".to_string()]));
+    }
+
+    #[test]
+    fn genesis_4_unknown_profile_version_still_rejected() {
+        let result = run("genesis 5;\nsprout main() { echo(1); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Parse, code: "ParseError", .. })));
+    }
+
+    #[test]
+    fn genesis_4_basic_module() {
+        let result = run("genesis 4;\nmodule m { pub seed x: Int = 7; }\nimport m;\nsprout main() { echo(x); }");
+        assert_eq!(result, Ok(vec!["7".to_string()]));
+    }
+
+    #[test]
+    fn genesis_4_import_before_module_decl() {
+        let result = run("genesis 4;\nimport m;\nmodule m { pub seed x: Int = 9; }\nsprout main() { echo(x); }");
+        assert_eq!(result, Ok(vec!["9".to_string()]));
+    }
+
+    #[test]
+    fn genesis_4_module_function_call() {
+        let result = run("genesis 4;\nmodule m { pub fn add(a: Int, b: Int): Int { return a + b; } }\nimport m;\nsprout main() { echo(add(2, 3)); }");
+        assert_eq!(result, Ok(vec!["5".to_string()]));
+    }
+
+    #[test]
+    fn genesis_4_private_binding_not_visible() {
+        let result = run("genesis 4;\nmodule m { seed x: Int = 7; }\nimport m;\nsprout main() { echo(x); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "UndefinedName", .. })));
+    }
+
+    #[test]
+    fn genesis_4_duplicate_module() {
+        let result = run("genesis 4;\nmodule m { seed x: Int = 1; }\nmodule m { seed y: Int = 2; }\nsprout main() { echo(0); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "DuplicateModule", .. })));
+    }
+
+    #[test]
+    fn genesis_4_undefined_module() {
+        let result = run("genesis 4;\nimport nope;\nsprout main() { echo(0); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "UndefinedModule", .. })));
+    }
+
+    #[test]
+    fn genesis_4_import_cycle() {
+        let result = run("genesis 4;\nmodule a { import b; }\nmodule b { import a; }\nsprout main() { echo(0); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "ModuleCycle", .. })));
+    }
+
+    #[test]
+    fn genesis_4_ambiguous_import() {
+        let result = run("genesis 4;\nmodule a { pub seed x: Int = 1; }\nmodule b { pub seed x: Int = 2; }\nimport a;\nimport b;\nsprout main() { echo(0); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "AmbiguousImport", .. })));
+    }
+
+    #[test]
+    fn genesis_4_nested_module_parse_error() {
+        let result = run("genesis 4;\nmodule m { module n { seed x: Int = 1; } }\nsprout main() { echo(0); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Parse, code: "ParseError", .. })));
     }
 }

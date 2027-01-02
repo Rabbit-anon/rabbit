@@ -1,0 +1,101 @@
+{
+  "format_version": 1,
+  "language_version": "genesis-4",
+  "cases": [
+    {
+      "id": "GEN-4-001",
+      "source": "genesis 4;\nmodule m { pub seed x: Int = 7; }\nimport m;\nsprout main() { echo(x); }",
+      "expected": { "status": "success", "stdout": ["7"] }
+    },
+    {
+      "id": "GEN-4-002",
+      "source": "genesis 4;\nimport m;\nmodule m { pub seed x: Int = 9; }\nsprout main() { echo(x); }",
+      "expected": { "status": "success", "stdout": ["9"] }
+    },
+    {
+      "id": "GEN-4-003",
+      "source": "genesis 4;\nmodule m { pub fn add(a: Int, b: Int): Int { return a + b; } }\nimport m;\nsprout main() { echo(add(2, 3)); }",
+      "expected": { "status": "success", "stdout": ["5"] }
+    },
+    {
+      "id": "GEN-4-004",
+      "source": "genesis 4;\nmodule a { pub fn f(): Int { return 3; } }\nmodule b { import a; pub seed y: Int = f() + 1; }\nimport b;\nsprout main() { echo(y); }",
+      "expected": { "status": "success", "stdout": ["4"] }
+    },
+    {
+      "id": "GEN-4-005",
+      "source": "genesis 4;\nmodule m { pub record Point { x: Int; y: Int; } pub fn make(x: Int, y: Int): Point { return new Point { x: x, y: y }; } }\nimport m;\nsprout main() { seed p: Point = make(1, 2); echo(p.x); }",
+      "expected": { "status": "success", "stdout": ["1"] }
+    },
+    {
+      "id": "GEN-4-006",
+      "source": "genesis 4;\nmodule m { pub seed o: Option<Int> = None; pub fn ok(): Result<Int, String> { return Ok(7); } }\nimport m;\nsprout main() { echo(o); echo(ok()); }",
+      "expected": { "status": "success", "stdout": ["None", "Ok(7)"] }
+    },
+    {
+      "id": "GEN-4-007",
+      "source": "genesis 4;\nmodule m { pub record Point { x: Int; } }\nseed module: Int = 1;\nseed import: Int = 2;\nsprout main() { echo(module + import); }",
+      "expected": { "status": "success", "stdout": ["3"] }
+    },
+    {
+      "id": "GEN-4-008",
+      "source": "genesis 4;\nmodule m { let mut n: Int = 1; pub seed t: Int = bump(); pub fn bump(): Int { n = n + 2; return n; } pub seed s: Int = n; }\nimport m;\nsprout main() { echo(s); }",
+      "expected": { "status": "success", "stdout": ["3"] }
+    },
+    {
+      "id": "GEN-4-009",
+      "source": "genesis 4;\nmodule m { seed x: Int = 7; }\nimport m;\nsprout main() { echo(x); }",
+      "expected": { "status": "error", "phase": "type", "code": "UndefinedName" }
+    },
+    {
+      "id": "GEN-4-010",
+      "source": "genesis 4;\nmodule m { seed x: Int = 1; }\nmodule m { seed y: Int = 2; }\nsprout main() { echo(0); }",
+      "expected": { "status": "error", "phase": "type", "code": "DuplicateModule" }
+    },
+    {
+      "id": "GEN-4-011",
+      "source": "genesis 4;\nimport nope;\nsprout main() { echo(0); }",
+      "expected": { "status": "error", "phase": "type", "code": "UndefinedModule" }
+    },
+    {
+      "id": "GEN-4-012",
+      "source": "genesis 4;\nmodule a { import b; }\nmodule b { import a; }\nsprout main() { echo(0); }",
+      "expected": { "status": "error", "phase": "type", "code": "ModuleCycle" }
+    },
+    {
+      "id": "GEN-4-013",
+      "source": "genesis 4;\nmodule a { pub seed x: Int = 1; }\nmodule b { pub seed x: Int = 2; }\nimport a;\nimport b;\nsprout main() { echo(0); }",
+      "expected": { "status": "error", "phase": "type", "code": "AmbiguousImport" }
+    },
+    {
+      "id": "GEN-4-014",
+      "source": "genesis 4;\nmodule a { pub fn f(): Int { return 1; } }\nimport a;\nfn f(): Int { return 2; }\nsprout main() { echo(0); }",
+      "expected": { "status": "error", "phase": "type", "code": "ImportConflict" }
+    },
+    {
+      "id": "GEN-4-015",
+      "source": "genesis 4;\nmodule a { pub seed x: Int = 1; }\nimport a;\nseed x: Int = 2;\nsprout main() { echo(x); }",
+      "expected": { "status": "error", "phase": "type", "code": "DuplicateBinding" }
+    },
+    {
+      "id": "GEN-4-016",
+      "source": "genesis 4;\nmodule m { pub seed x: Int = 1; }\nimport m;\nsprout main() { echo(z); }",
+      "expected": { "status": "error", "phase": "type", "code": "UndefinedName" }
+    },
+    {
+      "id": "GEN-4-017",
+      "source": "genesis 4;\nmodule m;\nsprout main() { echo(0); }",
+      "expected": { "status": "error", "phase": "parse", "code": "ParseError" }
+    },
+    {
+      "id": "GEN-4-018",
+      "source": "genesis 4;\nsprout main() { import m; }\nmodule m { seed x: Int = 1; }",
+      "expected": { "status": "error", "phase": "parse", "code": "ParseError" }
+    },
+    {
+      "id": "GEN-4-019",
+      "source": "genesis 4;\nmodule m { module n { seed x: Int = 1; } }\nsprout main() { echo(0); }",
+      "expected": { "status": "error", "phase": "parse", "code": "ParseError" }
+    }
+  ]
+}
