@@ -40,7 +40,7 @@ The hyphen reads source from standard input. The interpreter prints one line per
 `crates/rabbit-core` is the dependency-free executable reference implementation (lexer, recursive-descent parser, typed checker, deterministic tree-walking interpreter) for two language profiles:
 
 - **core-0** (default): the minimal executable subset — Int/Bool, `seed`/`let mut` bindings, `if`/`for`/`while`/`loop`, `break`/`continue`, `echo`, checked arithmetic. Defined in [`spec/CORE_LANGUAGE_MINIMAL.md`](spec/CORE_LANGUAGE_MINIMAL.md); conformance suite [`tests/conformance/core-0.json`](tests/conformance/core-0.json).
-- **genesis-2**: additive expansion selected by a source file beginning with `genesis 2;` — adds `fn` declarations with typed parameters and return values, `return` statements, and the `String` type with string literals (escapes `\"`, `\\`, `\n`, `\t`, `\r`). Defined in [`spec/GENESIS_2.md`](spec/GENESIS_2.md); conformance suite [`tests/conformance/genesis-2.json`](tests/conformance/genesis-2.json).
+- **genesis-2**: additive expansion selected by a source file beginning with `genesis 2;` — adds `fn` declarations with typed parameters and return values, `return` statements, the `String` type with string literals (escapes `\"`, `\\`, `\n`, `\t`, `\r`), `Float64` literals and arithmetic, record and tagged-union declarations, record construction (`new`), field access, pattern matching (`match` with constructor, record, literal, and wildcard patterns), sequence literals (`[1, 2, 3]`), `Bytes` via `bytes(...)`, postfix indexing (`s[i]`), and `len`. Defined in [`spec/GENESIS_2.md`](spec/GENESIS_2.md); conformance suite [`tests/conformance/genesis-2.json`](tests/conformance/genesis-2.json).
 
 Each profile's expected behavior is established exclusively by its executable conformance suite; a spec document is not an implementation claim. `cargo test --workspace` runs every conformance case plus unit tests across all workspace crates.
 
@@ -65,7 +65,7 @@ The `rabbit-semantics` crate lowers the implemented Genesis source subset into a
 - [Execution Model](spec/EXECUTION_MODEL.md) — proposed language-owned execution pipeline, explicit/intent modes, and safety invariants.
 - [Computational Foundations](spec/COMPUTATIONAL_FOUNDATIONS.md) — proposed value, memory/resource, concurrency, type, and error semantics.
 - [Core Language Minimal](spec/CORE_LANGUAGE_MINIMAL.md) — normative core-0 profile: minimal executable subset with Int/Bool, bindings, control flow, and checked arithmetic.
-- [Genesis 2 — Language Expansion](spec/GENESIS_2.md) — proposed normative draft: additive expansion over core-0 adding `fn`, `return`, and the `String` type, selected by the `genesis 2;` profile prefix.
+- [Genesis 2 — Language Expansion](spec/GENESIS_2.md) — proposed normative draft: additive expansion over core-0 adding `fn`, `return`, and the `String` type, selected by the `genesis 2;` profile prefix. The executable implementation additionally provides `Float64`, records, tagged unions, field access, pattern matching, sequences, and `Bytes`, all covered by `tests/conformance/genesis-2.json`.
 - [Core Language Draft](spec/CORE_LANGUAGE.md) — current narrow syntax and semantic experiment.
 - [Conformance Format](spec/CONFORMANCE_FORMAT.md) — machine-readable test format and Genesis 0 profile.
 - [Formal Core Semantics](spec/FORMAL_SEMANTICS.md) — formal rules and resolved Genesis 0 decisions; still non-normative outside the executable subset.

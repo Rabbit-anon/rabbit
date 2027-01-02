@@ -251,6 +251,31 @@
       "id": "GEN-2-227",
       "source": "genesis 2;\nsprout main() { echo(len(true)); }",
       "expected": { "status": "error", "phase": "type", "code": "TypeMismatch" }
+    },
+    {
+      "id": "GEN-2-028",
+      "source": "genesis 2;\nunion Option { None, Some { value: Int} }\nsprout main() { seed v: Option = Some { value: 42 }; echo(v?); }",
+      "expected": { "status": "success", "stdout": ["42"] }
+    },
+    {
+      "id": "GEN-2-029",
+      "source": "genesis 2;\nunion Result { Ok { value: Int }, Err { msg: String} }\nsprout main() { seed r: Result = Ok { value: 7 }; echo(r? * 2); }",
+      "expected": { "status": "success", "stdout": ["14"] }
+    },
+    {
+      "id": "GEN-2-228",
+      "source": "genesis 2;\nunion Option { None, Some { value: Int} }\nsprout main() { seed v: Option = None {}; echo(v?); }",
+      "expected": { "status": "error", "phase": "runtime", "code": "NoValue" }
+    },
+    {
+      "id": "GEN-2-229",
+      "source": "genesis 2;\nsprout main() { seed x: Int = 5; echo(x?); }",
+      "expected": { "status": "error", "phase": "type", "code": "TypeMismatch" }
+    },
+    {
+      "id": "GEN-2-230",
+      "source": "genesis 2;\nunion Result { Ok { value: Int }, Err { msg: String} }\nsprout main() { seed r: Result = Err { msg: \"bad\" }; echo(r?); }",
+      "expected": { "status": "error", "phase": "runtime", "code": "NoValue" }
     }
   ]
 }

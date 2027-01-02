@@ -1246,9 +1246,12 @@ impl Checker {
                     Err(Diagnostic::type_error("UndefinedName", format!("function '{name}' is not defined"), Some(span.start_byte)))
                 }
             }
-            Expression::PostfixQuestion { inner, .. } => {
-                self.check_expression(inner)?;
-                Ok(Type::Int)
+            Expression::PostfixQuestion { inner, span } => {
+                let inner_ty = self.check_expression(inner)?;
+                match inner_ty {
+                    Type::Union(_) => Ok(Type::Int), // payload type not statically known; checked at runtime
+                    other => Err(Diagnostic::type_error("TypeMismatch", format!("unwrap expects a union value, found {}", other.name()), Some(span.start_byte))),
+                }
             }
             Expression::SeqLiteral { elements, span } => {
                 if elements.is_empty() {
@@ -1923,7 +1926,25 @@ impl Interpreter {
                     Err(Diagnostic::runtime_error("UndefinedName", format!("function '{name}' is not defined"), Some(span.start_byte)))
                 }
             }
-            Expression::PostfixQuestion { inner, .. } => self.eval_expression(inner),
+            Expression::PostfixQuestion { inner, span } => {
+                let v = self.eval_expression(inner)?;
+                match v {
+                    Value::Union(name, fields) => match name.as_str() {
+                        // Unwrap single-payload Option/Result encodings:
+                        // `Some { value }` / `Ok { value }` yield the payload;
+                        // `None` / `Err` abort with a runtime error.
+                        "Some" | "Ok" => {
+                            if fields.len() != 1 {
+                                return Err(Diagnostic::runtime_error("TypeMismatch", format!("unwrap expects a single payload field, found {}", fields.len()), Some(span.start_byte)));
+                            }
+                            Ok(fields[0].1.clone())
+                        }
+                        "None" | "Err" => Err(Diagnostic::runtime_error("NoValue", "cannot unwrap an absent value", Some(span.start_byte))),
+                        _ => Err(Diagnostic::runtime_error("TypeMismatch", format!("cannot unwrap variant '{name}'"), Some(span.start_byte))),
+                    },
+                    other => Err(Diagnostic::runtime_error("TypeMismatch", format!("cannot unwrap a value of type {}", other.type_name()), Some(span.start_byte))),
+                }
+            }
             Expression::FieldAccess { object, field, span } => {
                 let v = self.eval_expression(object)?;
                 match v {
@@ -2372,5 +2393,35 @@ mod tests {
     fn genesis_2_seq_equality() {
         let result = run("genesis 2;\nsprout main() { echo([1, 2] == [1, 2]); echo([1, 2] == [1, 3]); }");
         assert_eq!(result, Ok(vec!["true".to_string(), "false".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_question_unwrap_some() {
+        let result = run("genesis 2;\nunion Option { None, Some { value: Int} }\nsprout main() { seed v: Option = Some { value: 42 }; echo(v?); }");
+        assert_eq!(result, Ok(vec!["42".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_question_unwrap_ok() {
+        let result = run("genesis 2;\nunion Result { Ok { value: Int }, Err { msg: String} }\nsprout main() { seed r: Result = Ok { value: 7 }; echo(r? * 2); }");
+        assert_eq!(result, Ok(vec!["14".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_question_none_errors() {
+        let result = run("genesis 2;\nunion Option { None, Some { value: Int} }\nsprout main() { seed v: Option = None {}; echo(v?); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Runtime, code: "NoValue", .. })));
+    }
+
+    #[test]
+    fn genesis_2_question_err_errors() {
+        let result = run("genesis 2;\nunion Result { Ok { value: Int }, Err { msg: String} }\nsprout main() { seed r: Result = Err { msg: \"bad\" }; echo(r?); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Runtime, code: "NoValue", .. })));
+    }
+
+    #[test]
+    fn genesis_2_question_non_union_errors() {
+        let result = run("genesis 2;\nsprout main() { seed x: Int = 5; echo(x?); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "TypeMismatch", .. })));
     }
 }
