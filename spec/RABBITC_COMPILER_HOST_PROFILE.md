@@ -826,8 +826,7 @@ trait_decl        = "trait", identifier, generic_params?,
                     ("where", constraints)?, "{", trait_fn_sig*, "}" ;
 trait_fn_sig      = "sprout", identifier, generic_params?,
                     "(", parameter_list?, ")", "->", type, ";" ;
-trait_ref         = qualified_name, generic_args? ;
-impl_decl         = "impl", generic_params?, trait_ref, "for", type,
+impl_decl         = "impl", qualified_name, "for", type,
                     ("where", constraints)?, "{", function_decl*, "}" ;
 
 generic_params    = "<", generic_param, (",", generic_param)*, ">" ;
@@ -906,7 +905,7 @@ pattern           = "_"
                   | qualified_name, ("{", pattern_fields?, "}")?
                   | integer_literal | string_literal | bytes_literal ;
 pattern_fields    = pattern_field, (",", pattern_field)* ;
-pattern_field     = identifier, (":", (identifier | "_"))? ;
+pattern_field     = identifier, (":", identifier)? | "_" ;
 ```
 
 This grammar deliberately leaves exact qualified-name resolution, import paths and module identity to Gate 3. H0 admits shared and mutable reference types using the forms defined above; their ownership, borrowing, lifetime and escape semantics are governed by Gate 2. A lifetime parameter is declared in the generic parameter list using an apostrophe followed by an identifier. The apostrophe-plus-identifier sequence is one lifetime token; a standalone apostrophe is a lexical error in H0 because character literals are not supported. Generic arguments in a call are recognized only when a balanced closing ">" is immediately followed by "(", so ordinary comparisons remain unambiguous. Record construction requires the reserved "new" keyword and cannot consume an "if"/loop block. A match is one expression form; when its value is discarded, it is used as an expression statement with a trailing semicolon. Match arms always produce an expression; block-valued arms are not part of H0.
@@ -985,44 +984,8 @@ Before Gate 1 approval, the technical review must validate that:
 - `Result`/`Option` variant construction and pattern syntax are consistent.
 - Trait and implementation grammar supports the static dispatch rules without implicit method injection.
 - Source profile declarations are recognized before profile-specific syntax and conflict with CLI selection deterministically.
-- Reference types are present in the H0 grammar (§25.2, §28) with lifetime parameters; their ownership, borrowing, lifetime and escape semantics are governed by Gate 2. The grammar review must confirm tokenization of apostrophe-prefixed lifetime identifiers and unambiguous interaction with existing generic arguments.
-- Trait references admit optional generic arguments (`trait_ref = qualified_name, generic_args?`); a generic trait declaration such as `trait Render<T>` must be instantiable in an implementation header such as `impl Render<Int> for Widget`. The grammar review must confirm unambiguous parsing of `trait_ref` adjacent to `generic_params?`, `for`, and the implementing `type`.
+- Reference types are absent from the H0 grammar and must be rejected; any future syntax requires Gate 2 approval.
 - Lexical, nesting, and source-size limits are enforceable and conformance-tested.
-
-The following programs must parse and be accepted by the grammar validation (they exercise generic trait declaration and instantiation):
-
-```rabbit
-trait Render<T> {
-    sprout render(value: T) -> Unit;
-}
-
-impl Render<Int> for Widget {
-    sprout render(value: Int) -> Unit {
-        ...
-    }
-}
-
-sprout main() -> Unit {
-    unit;
-}
-```
-
-```rabbit
-trait Mapper<A, B> {
-    sprout map(value: A) -> B;
-}
-
-impl<T> Mapper<T, T> for Identity<T> {
-    sprout map(value: T) -> T {
-        value;
-    }
-}
-```
-
-The following must be rejected by coherence/overlap checking (not by the grammar alone):
-
-- Two implementations of the same instantiated generic trait for the same type: `impl Render<Int> for Widget` and `impl Render<Int> for Widget` overlap.
-- An implementation whose trait arguments are incompatible with the declared trait's parameter list (arity or kind mismatch).
 
 This grammar is a review candidate, not a frozen parser contract. A reviewer may identify ambiguity or inconsistency; such findings must be resolved before Gate 1 is presented for final approval.
 

@@ -64,48 +64,10 @@ Core-0 type grammar is extended: `type = "Int" | "Bool" | "String"`.
 | Type | Values | Notes |
 |------|--------|-------|
 | `Int` | signed 64-bit two's complement | Checked arithmetic; overflow is a runtime error |
-| `Float` | IEEE-754 double-precision | Float literals; arithmetic and comparison with Int or Float; no implicit Int<->Float conversion |
 | `Bool` | `true`, `false` | Conditions must be `Bool`; no truthiness |
 | `String` | UTF-8 text | String literals only; concatenation not yet in Genesis 2 |
-| `Seq<T>` | homogeneous sequence | Sequence literals `[1, 2, 3]`, postfix indexing, `len` |
-| `Bytes` | byte sequence | `bytes(65, 66)`, postfix indexing, `len` |
 
-Genesis 2 as implemented also provides user-defined nominal record and tagged-union types (`record`/`union` declarations), record construction (`new`), field access (`p.x`), and pattern matching (`match` with constructor, record, literal, and wildcard patterns). See Sections 5.1-5.3.
-
-### 5.1 Records
-
-```
-record Point { x: Int; y: Int; }
-seed p: Point = new Point { x: 3, y: 4 };
-```
-
-- A record declaration registers a nominal type with named, typed fields; duplicate record names are a type error (`DuplicateBinding`).
-- `new Point { x: 3, y: 4 }` constructs a record value; all declared fields must be provided with matching types (`UnknownField`, `TypeMismatch`).
-- `p.x` accesses a field by name; its type is the field's declared type (`UnknownField` for an unknown field).
-- Records are compared and printed structurally; `echo(p)` renders `Point { x: 3, y: 4 }`.
-
-### 5.2 Tagged unions
-
-```
-union Json { JNull, JNum { value: Int }, JStr { text: String} }
-seed v: Json = JNum { value: 41 };
-```
-
-- A union declaration registers variants with optional payload fields; variant names are looked up across all declared union types (`UnknownVariant` for an unknown variant).
-- Variant construction provides payload fields by name; all fields are required (`TypeMismatch` for missing or extra fields).
-- Unit variants construct with empty braces: `JNull {}`.
-
-### 5.3 Pattern matching
-
-```
-echo(match v { JNull => 7, JNum(n) => n, _ => 42 });
-echo(match p { Point { x: a, y: b } => a + b, _ => 0 });
-```
-
-- Match arms are expressions; all arm bodies must share one type (`TypeMismatch`).
-- Constructor patterns bind payload fields by position; record patterns bind record fields by name; literal and wildcard patterns match as expected.
-- A scrutinee with no matching arm is a runtime error (`NoMatchingArm`).
-- Constructor/record patterns must match the declared arity (`TypeMismatch`).
+No user-defined types, no records, no collections in Genesis 2.
 
 ---
 
@@ -118,7 +80,7 @@ fn name(param1: T1, param2: T2, ...) : R { body }
 ```
 
 - A function declares a name, a parameter list with types, a return type, and a body block.
-- The return type may be any type (`Int`, `Float`, `Bool`, `String`, `Seq<T>`, `Bytes`, or a declared record/union type).
+- The return type must be `Int`, `Bool`, or `String`.
 - Parameter names are scoped to the function body and shadow outer bindings.
 - Duplicate parameter names in the same function are a type error (`DuplicateBinding`).
 - Functions are declared at program level (before `sprout main()`).
@@ -164,9 +126,7 @@ String literals are delimited by double quotes. Supported escape sequences: `\"`
 
 ## 8. Effects and capabilities
 
-Unchanged from core-0: `Pure`/`IO` effect system with reserved capability declarations (unused). `echo(String)` is `Pure`.
-
-The `?` postfix operator unwraps a union-encoded `Option`/`Result` value: `Some { value }` / `Ok { value }` with a single payload field yields the payload; `None` / `Err` raises the runtime error `NoValue`. The operand must have a union type (`TypeMismatch` otherwise); the payload type is checked at runtime since variant payloads are not statically tracked.
+Unchanged from core-0: `Pure`/`IO` effect system with reserved `?` postfix operator (no operational effect in Genesis 2), reserved capability declarations (unused). `echo(String)` is `Pure`.
 
 ---
 
@@ -177,17 +137,14 @@ Errors are reported in three phases, consistent with core-0:
 | Phase | Example codes (new in Genesis 2) |
 |-------|----------------------------------|
 | parse | `ParseError` (unterminated string, `return` outside function) |
-| type | `DuplicateBinding`, `UndefinedName`, `TypeMismatch`, `UnknownType`, `UnknownField`, `UnknownVariant` |
-| runtime | `DivisionByZero`, `ArithmeticOverflow`, `NoMatchingArm`, `IndexOutOfBounds` |
+| type | `DuplicateBinding` (duplicate parameter), `UndefinedName` (undeclared function), `TypeMismatch` (argument/return type mismatch, invalid operand) |
+| runtime | `DivisionByZero`, `ArithmeticOverflow` (unchanged from core-0) |
 
 New type-error conditions:
 - Function parameter type mismatch with argument
 - Function return expression type mismatch with declared return type
 - `return` outside a function body (parse error)
 - Non-`Int`/`Non-`Bool` operands where `Int`/`Bool` required
-- Unknown record or union type in an annotation or construction (`UnknownType`)
-- Unknown record field or union variant/field (`UnknownField`, `UnknownVariant`)
-- Non-homogeneous sequence elements, non-Int index, indexing a non-sequence (`TypeMismatch`)
 
 ---
 
