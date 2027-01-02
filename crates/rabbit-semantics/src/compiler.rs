@@ -8,6 +8,13 @@ pub use rabbit_syntax::SourceSpan;
 use rabbit_syntax::{parse, Expr, ParseError, Program as ParsedProgram, Statement, TypeName};
 pub use rabbit_syntax::{BinaryOp, CompareOp, LogicalOp};
 
+/// Maximum recursive depth when lowering expressions into the typed SSA graph.
+///
+/// Left-deep expression chains (e.g. `1 + 2 + 3 + ... + N`) lower through a
+/// recursive call per operator, so this bound keeps lowering stack-bounded and
+/// turns excessive nesting into a diagnostic instead of a stack overflow.
+const MAX_LOWERING_NESTING: usize = 128;
+
 use crate::cfg::{BasicBlock, ControlFlowDiagnostic, ControlFlowGraph, Terminator};
 use crate::dataflow::check_dataflow;
 use crate::dominance::{DominanceError, DominanceInfo};
@@ -479,7 +486,24 @@ impl TypedSemanticGraph {
                 return Err(ValueGraphError::InvalidUnreachablePhi(value.id));
             }
             match &value.kind {
-                TypedValueKind::Integer(_) | TypedValueKind::Boolean(_) => {}
+                TypedValueKind::Integer(_) => {
+                    if value.ty != SemanticType::Int {
+                        return Err(ValueGraphError::ValueTypeMismatch {
+                            value: value.id,
+                            expected: SemanticType::Int,
+                            actual: value.ty,
+                        });
+                    }
+                }
+                TypedValueKind::Boolean(_) => {
+                    if value.ty != SemanticType::Bool {
+                        return Err(ValueGraphError::ValueTypeMismatch {
+                            value: value.id,
+                            expected: SemanticType::Bool,
+                            actual: value.ty,
+                        });
+                    }
+                }
                 TypedValueKind::ReadBinding {
                     name,
                     binding,
@@ -503,6 +527,13 @@ impl TypedSemanticGraph {
                     }
                 }
                 TypedValueKind::Binary { left, right, .. } => {
+                    if value.ty != SemanticType::Int {
+                        return Err(ValueGraphError::ValueTypeMismatch {
+                            value: value.id,
+                            expected: SemanticType::Int,
+                            actual: value.ty,
+                        });
+                    }
                     for operand in [*left, *right] {
                         check_use(value.id, operand, value.defining_block, value.position)?;
                         if self.values[definitions[&operand]].ty != value.ty {
@@ -1053,6 +1084,11 @@ pub enum ValueGraphError {
         value: ValueId,
         operand: ValueId,
     },
+    ValueTypeMismatch {
+        value: ValueId,
+        expected: SemanticType,
+        actual: SemanticType,
+    },
     PhiNeedsMultipleInputs(ValueId),
     DuplicatePhiPredecessor {
         value: ValueId,
@@ -1128,6 +1164,7 @@ pub enum CompileError {
     BreakOutsideLoop,
     ContinueOutsideLoop,
     UnreachableStatement,
+    ExpressionNestingExceeded,
     AtSpan {
         span: SourceSpan,
         error: Box<CompileError>,
@@ -1150,6 +1187,7 @@ struct Compiler {
     next_block: u32,
     next_scope: u32,
     next_binding: u32,
+    expression_nesting_depth: usize,
     body_positions: BTreeMap<u32, u32>,
     entry_positions: BTreeMap<u32, u32>,
     current_expression_span: Option<SourceSpan>,
@@ -1389,6 +1427,16 @@ impl Compiler {
     }
 
     fn expression(&mut self, expression: &Expr) -> Result<ValueId, CompileError> {
+        if self.expression_nesting_depth >= MAX_LOWERING_NESTING {
+            return Err(CompileError::ExpressionNestingExceeded);
+        }
+        self.expression_nesting_depth += 1;
+        let result = self.lower_expression(expression);
+        self.expression_nesting_depth -= 1;
+        result
+    }
+
+    fn lower_expression(&mut self, expression: &Expr) -> Result<ValueId, CompileError> {
         if let Expr::Located { span, expression } = expression {
             let previous = self.current_expression_span;
             self.current_expression_span = Some(*span);
@@ -2375,6 +2423,7 @@ fn lower_parsed(program: &ParsedProgram, source: &str) -> Result<TypedSemanticGr
         next_block: 1,
         next_scope: 0,
         next_binding: 0,
+        expression_nesting_depth: 0,
         body_positions: BTreeMap::new(),
         entry_positions: BTreeMap::new(),
         current_expression_span: None,
@@ -4364,5 +4413,53 @@ mod tests {
             graph.validate_values(),
             Err(ValueGraphError::PhiInEntryBlock(ValueId(2)))
         );
+    }
+
+    #[test]
+    fn rejects_deeply_left_deep_expression_during_lowering() {
+        // A long left-deep chain lowers one frame per operator; it must be
+        // rejected with a depth error instead of overflowing the process stack.
+        let mut source = "genesis 1; sprout main() { seed x: Int = 1".to_owned();
+        for _ in 0..300 {
+            source.push_str(" + 1");
+        }
+        source.push_str("; echo(x); }");
+        let error = compile_and_check(&source, &Policy::default()).unwrap_err();
+        let is_depth_error = match &error {
+            CompileCheckError::Compile(CompileError::AtSpan { error, .. }) => {
+                matches!(**error, CompileError::ExpressionNestingExceeded)
+            }
+            _ => false,
+        };
+        assert!(
+            is_depth_error,
+            "expected ExpressionNestingExceeded, got {error:?}"
+        );
+    }
+
+    #[test]
+    fn accepts_shallow_expression_chain_during_lowering() {
+        let source = "genesis 1; sprout main() { seed x: Int = 1 + 2 + 3 + 4 + 5; echo(x); }";
+        assert!(compile_and_check(source, &Policy::default()).is_ok());
+    }
+
+    #[test]
+    fn rejects_integer_value_with_boolean_type() {
+        let mut graph = simple_positioned_graph();
+        graph.values[0].ty = SemanticType::Bool;
+        assert!(matches!(
+            graph.validate_values(),
+            Err(ValueGraphError::ValueTypeMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_binary_value_with_boolean_type() {
+        let mut graph = simple_positioned_graph();
+        graph.values[1].ty = SemanticType::Bool;
+        assert!(matches!(
+            graph.validate_values(),
+            Err(ValueGraphError::ValueTypeMismatch { .. })
+        ));
     }
 }

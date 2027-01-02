@@ -140,6 +140,12 @@ fn compile_error(error: CompileCheckError) -> Diagnostic {
             "UnreachableStatement",
             "statement is unreachable after break or continue",
         ),
+        CompileCheckError::Compile(CompileError::ExpressionNestingExceeded) => {
+            Diagnostic::type_error(
+                "ExpressionNestingExceeded",
+                "expression nesting depth exceeds the maximum allowed during lowering",
+            )
+        }
         CompileCheckError::ValueGraph(error) => Diagnostic::type_error(
             "InvalidTypedGraph",
             format!("typed value graph is invalid: {error:?}"),
