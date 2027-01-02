@@ -59,6 +59,8 @@ pub enum Value {
     Float(f64),
     Bool(bool),
     String(String),
+    Seq(Vec<Value>),
+    Bytes(Vec<u8>),
     Record(String, Vec<(String, Value)>),
     Union(String, Vec<(String, Value)>),
 }
@@ -68,7 +70,9 @@ impl Value {
     pub fn as_float(&self) -> Option<f64> { match self { Value::Float(f) => Some(*f), _ => None } }
     pub fn as_bool(&self) -> Option<bool> { match self { Value::Bool(b) => Some(*b), _ => None } }
     pub fn as_string(&self) -> Option<&String> { match self { Value::String(s) => Some(s), _ => None } }
-    pub fn type_name(&self) -> String { match self { Value::Int(_) => "Int".to_string(), Value::Float(_) => "Float".to_string(), Value::Bool(_) => "Bool".to_string(), Value::String(_) => "String".to_string(), Value::Record(name, _) => name.clone(), Value::Union(name, _) => name.clone() } }
+    pub fn as_seq(&self) -> Option<&[Value]> { match self { Value::Seq(v) => Some(v), _ => None } }
+    pub fn as_bytes(&self) -> Option<&[u8]> { match self { Value::Bytes(b) => Some(b), _ => None } }
+    pub fn type_name(&self) -> String { match self { Value::Int(_) => "Int".to_string(), Value::Float(_) => "Float".to_string(), Value::Bool(_) => "Bool".to_string(), Value::String(_) => "String".to_string(), Value::Seq(_) => "Seq".to_string(), Value::Bytes(_) => "Bytes".to_string(), Value::Record(name, _) => name.clone(), Value::Union(name, _) => name.clone() } }
 }
 
 impl std::fmt::Display for Value {
@@ -78,6 +82,22 @@ impl std::fmt::Display for Value {
             Value::Float(fl) => write!(f, "{fl}"),
             Value::Bool(b) => write!(f, "{}", if *b { "true" } else { "false" }),
             Value::String(s) => write!(f, "{s}"),
+            Value::Seq(elements) => {
+                write!(f, "[")?;
+                for (i, value) in elements.iter().enumerate() {
+                    if i > 0 { write!(f, ", ")?; }
+                    write!(f, "{value}")?;
+                }
+                write!(f, "]")
+            }
+            Value::Bytes(bytes) => {
+                write!(f, "Bytes([")?;
+                for (i, byte) in bytes.iter().enumerate() {
+                    if i > 0 { write!(f, ", ")?; }
+                    write!(f, "{byte}")?;
+                }
+                write!(f, "])")
+            }
             Value::Record(name, fields) => {
                 write!(f, "{} {{ ", name)?;
                 for (i, (field, value)) in fields.iter().enumerate() {
@@ -201,6 +221,8 @@ pub enum Expression {
     FieldAccess { object: Box<Expression>, field: String, span: SourceSpan },
     RecordConstruct { name: String, fields: Vec<(String, Expression)>, span: SourceSpan },
     UnionConstruct { name: String, variant: String, fields: Vec<(String, Expression)>, span: SourceSpan },
+    SeqLiteral { elements: Vec<Expression>, span: SourceSpan },
+    Index { object: Box<Expression>, index: Box<Expression>, span: SourceSpan },
     Match { scrutinee: Box<Expression>, arms: Vec<(Pattern, Expression)>, span: SourceSpan },
 }
 
@@ -238,7 +260,7 @@ enum TokenKind {
     Genesis, Fn,
     Record, Union, Match, New,
     IntType, FloatType, BoolType, StringType, True, False,
-    LeftParen, RightParen, LeftBrace, RightBrace,
+    LeftParen, RightParen, LeftBrace, RightBrace, LeftBracket, RightBracket,
     Dot, Colon, Semicolon, Comma, Equal, EqualEqual,
     Bang, BangEqual, AndAnd, OrOr,
     Less, LessEqual, Greater, GreaterEqual, DotDot,
@@ -303,6 +325,8 @@ impl Lexer {
                 b')' => { self.advance(); Token { kind: TokenKind::RightParen, offset } }
                 b'{' => { self.advance(); Token { kind: TokenKind::LeftBrace, offset } }
                 b'}' => { self.advance(); Token { kind: TokenKind::RightBrace, offset } }
+                b'[' => { self.advance(); Token { kind: TokenKind::LeftBracket, offset } }
+                b']' => { self.advance(); Token { kind: TokenKind::RightBracket, offset } }
                 b';' => { self.advance(); Token { kind: TokenKind::Semicolon, offset } }
                 b':' => { self.advance(); Token { kind: TokenKind::Colon, offset } }
                 b',' => { self.advance(); Token { kind: TokenKind::Comma, offset } }
@@ -695,6 +719,12 @@ impl Parser {
                 match name.as_str() {
                     "Unit" => Ok(Type::Unit),
                     "Bytes" => Ok(Type::Bytes),
+                    "Seq" if self.peek().kind == TokenKind::Less => {
+                        self.advance(); // consume '<'
+                        let elem = self.parse_type()?;
+                        self.expect(TokenKind::Greater, "expected '>' after sequence element type")?;
+                        Ok(Type::Seq(Box::new(elem))) // parameterized sequence type
+                    }
                     _ => Ok(Type::Record(name)), // nominal type; checker validates record vs union
                 }
             }
@@ -878,6 +908,11 @@ impl Parser {
                 let field = self.expect_identifier()?;
                 let span = self.span_of(expr.span().start_byte, self.peek().offset);
                 expr = Expression::FieldAccess { object: Box::new(expr), field, span };
+            } else if self.match_token(TokenKind::LeftBracket) {
+                let index = self.parse_expression()?;
+                self.expect(TokenKind::RightBracket, "expected ']' after index expression")?;
+                let span = self.span_of(expr.span().start_byte, self.peek().offset);
+                expr = Expression::Index { object: Box::new(expr), index: Box::new(index), span };
             } else {
                 break;
             }
@@ -910,6 +945,21 @@ impl Parser {
                 let expr = self.parse_expression()?;
                 self.expect(TokenKind::RightParen, "expected ')' after expression")?;
                 Ok(expr)
+            }
+            TokenKind::LeftBracket => {
+                self.advance();
+                let mut elements = Vec::new();
+                if !self.match_token(TokenKind::RightBracket) {
+                    loop {
+                        elements.push(self.parse_expression()?);
+                        if self.match_token(TokenKind::RightBracket) { break; }
+                        self.expect(TokenKind::Comma, "expected ',' or ']' after sequence element")?;
+                    }
+                }
+                if elements.is_empty() {
+                    return Err(Diagnostic::parse("ParseError", "sequence literal must contain at least one element", start));
+                }
+                Ok(Expression::SeqLiteral { elements, span: self.span_of(start, self.peek().offset) })
             }
             TokenKind::Ident(name) => {
                 let name = name.clone();
@@ -1014,7 +1064,8 @@ impl Expression {
             Expression::Unary { span: s, .. } | Expression::Binary { span: s, .. } |
             Expression::Call { span: s, .. } | Expression::PostfixQuestion { span: s, .. } |
             Expression::FieldAccess { span: s, .. } | Expression::RecordConstruct { span: s, .. } |
-            Expression::UnionConstruct { span: s, .. } | Expression::Match { span: s, .. } => *s,
+            Expression::UnionConstruct { span: s, .. } | Expression::SeqLiteral { span: s, .. } |
+            Expression::Index { span: s, .. } | Expression::Match { span: s, .. } => *s,
         }
     }
 }
@@ -1101,13 +1152,15 @@ impl Checker {
 
     fn check_expression(&mut self, expr: &Expression) -> Result<Type, Diagnostic> {
         match expr {
-            Expression::Literal(Value::Int(_), _) => Ok(Type::Int),
-            Expression::Literal(Value::Float(_), _) => Ok(Type::Float),
-            Expression::Literal(Value::Bool(_), _) => Ok(Type::Bool),
-            Expression::Literal(Value::String(_), _) => Ok(Type::String),
-            Expression::Literal(Value::Record(name, _), span) | Expression::Literal(Value::Union(name, _), span) => {
-                Err(Diagnostic::type_error("TypeMismatch", format!("literal of type '{name}' cannot be used in an expression"), Some(span.start_byte)))
-            }
+            Expression::Literal(v, span) => match v {
+                Value::Int(_) => Ok(Type::Int),
+                Value::Float(_) => Ok(Type::Float),
+                Value::Bool(_) => Ok(Type::Bool),
+                Value::String(_) => Ok(Type::String),
+                Value::Seq(_) | Value::Bytes(_) | Value::Record(..) | Value::Union(..) => {
+                    Err(Diagnostic::type_error("TypeMismatch", format!("literal of type '{}' cannot be used in an expression", v.type_name()), Some(span.start_byte)))
+                }
+            },
             Expression::Identifier(name, span) => {
                 self.resolve(name, *span).map(|(t, _)| t).ok_or_else(|| Diagnostic::type_error("UndefinedName", format!("name '{name}' is not defined"), Some(span.start_byte)))
             }
@@ -1161,6 +1214,23 @@ impl Checker {
                 if name == "echo" {
                     for arg in args { self.check_expression(arg)?; }
                     Ok(Type::Int)
+                } else if name == "len" {
+                    if args.len() != 1 {
+                        return Err(Diagnostic::type_error("TypeMismatch", "len takes exactly one argument", Some(span.start_byte)));
+                    }
+                    let arg_ty = self.check_expression(&args[0])?;
+                    match arg_ty {
+                        Type::Seq(_) | Type::Bytes => Ok(Type::Int),
+                        other => Err(Diagnostic::type_error("TypeMismatch", format!("len cannot be applied to type {}", other.name()), Some(span.start_byte))),
+                    }
+                } else if name == "bytes" {
+                    for arg in args {
+                        let arg_ty = self.check_expression(arg)?;
+                        if arg_ty != Type::Int {
+                            return Err(Diagnostic::type_error("TypeMismatch", "bytes arguments must be Int", Some(span.start_byte)));
+                        }
+                    }
+                    Ok(Type::Bytes)
                 } else if let Some((params, return_ty)) = self.functions.get(name).cloned() {
                     if args.len() != params.len() {
                         return Err(Diagnostic::type_error("TypeMismatch", format!("function '{name}' expects {} arguments, got {}", params.len(), args.len()), Some(span.start_byte)));
@@ -1179,6 +1249,31 @@ impl Checker {
             Expression::PostfixQuestion { inner, .. } => {
                 self.check_expression(inner)?;
                 Ok(Type::Int)
+            }
+            Expression::SeqLiteral { elements, span } => {
+                if elements.is_empty() {
+                    return Err(Diagnostic::type_error("TypeMismatch", "sequence literal must contain at least one element", Some(span.start_byte)));
+                }
+                let elem_ty = self.check_expression(&elements[0])?;
+                for expr in &elements[1..] {
+                    let element_ty = self.check_expression(expr)?;
+                    if element_ty != elem_ty {
+                        return Err(Diagnostic::type_error("TypeMismatch", "sequence elements must all have the same type", Some(span.start_byte)));
+                    }
+                }
+                Ok(Type::Seq(Box::new(elem_ty)))
+            }
+            Expression::Index { object, index, span } => {
+                let object_ty = self.check_expression(object)?;
+                let index_ty = self.check_expression(index)?;
+                if index_ty != Type::Int {
+                    return Err(Diagnostic::type_error("TypeMismatch", "sequence index must be Int", Some(span.start_byte)));
+                }
+                match object_ty {
+                    Type::Seq(elem_ty) => Ok((*elem_ty).clone()),
+                    Type::Bytes => Ok(Type::Int),
+                    other => Err(Diagnostic::type_error("TypeMismatch", format!("cannot index into type {}", other.name()), Some(span.start_byte))),
+                }
             }
             Expression::FieldAccess { object, field, span } => {
                 let object_ty = self.check_expression(object)?;
@@ -1779,6 +1874,24 @@ impl Interpreter {
                     let v = self.eval_expression(&args[0])?;
                     self.output.push(v.to_string());
                     Ok(Value::Int(0))
+                } else if name == "len" {
+                    if args.len() != 1 { return Err(Diagnostic::runtime_error("TypeMismatch", "len takes exactly one argument", Some(span.start_byte))); }
+                    let v = self.eval_expression(&args[0])?;
+                    match v {
+                        Value::Seq(elements) => Ok(Value::Int(elements.len() as i64)),
+                        Value::Bytes(bytes) => Ok(Value::Int(bytes.len() as i64)),
+                        other => Err(Diagnostic::runtime_error("TypeMismatch", format!("len cannot be applied to {}", other.type_name()), Some(span.start_byte))),
+                    }
+                } else if name == "bytes" {
+                    let mut out = Vec::with_capacity(args.len());
+                    for arg in args {
+                        let n = self.eval_expression(arg)?.as_int().ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "bytes arguments must be Int", Some(span.start_byte)))?;
+                        if n < 0 || n > 255 {
+                            return Err(Diagnostic::runtime_error("TypeMismatch", format!("byte value {n} is out of range 0..=255"), Some(span.start_byte)));
+                        }
+                        out.push(n as u8);
+                    }
+                    Ok(Value::Bytes(out))
                 } else if let Some((params, return_ty, body)) = self.functions.get(name).cloned() {
                     if args.len() != params.len() {
                         return Err(Diagnostic::runtime_error("TypeMismatch", format!("function '{name}' expects {} arguments, got {}", params.len(), args.len()), Some(span.start_byte)));
@@ -1822,6 +1935,26 @@ impl Interpreter {
                 let mut values = Vec::with_capacity(fields.len());
                 for (fname, expr) in fields { values.push((fname.clone(), self.eval_expression(expr)?)); }
                 Ok(Value::Record(name.clone(), values))
+            }
+            Expression::SeqLiteral { elements, span: _ } => {
+                let mut values = Vec::with_capacity(elements.len());
+                for expr in elements { values.push(self.eval_expression(expr)?); }
+                Ok(Value::Seq(values))
+            }
+            Expression::Index { object, index, span } => {
+                let idx = self.eval_expression(index)?.as_int().ok_or_else(|| Diagnostic::runtime_error("TypeMismatch", "sequence index must be Int", Some(span.start_byte)))?;
+                let object = self.eval_expression(object)?;
+                match object {
+                    Value::Seq(elements) => {
+                        let i = usize::try_from(idx).map_err(|_| Diagnostic::runtime_error("TypeMismatch", "sequence index must be a non-negative Int", Some(span.start_byte)))?;
+                        elements.get(i).cloned().ok_or_else(|| Diagnostic::runtime_error("IndexOutOfBounds", "sequence index out of bounds", Some(span.start_byte)))
+                    }
+                    Value::Bytes(bytes) => {
+                        let i = usize::try_from(idx).map_err(|_| Diagnostic::runtime_error("TypeMismatch", "sequence index must be a non-negative Int", Some(span.start_byte)))?;
+                        bytes.get(i).copied().map(|b| Value::Int(b as i64)).ok_or_else(|| Diagnostic::runtime_error("IndexOutOfBounds", "sequence index out of bounds", Some(span.start_byte)))
+                    }
+                    other => Err(Diagnostic::runtime_error("TypeMismatch", format!("cannot index into {}", other.type_name()), Some(span.start_byte))),
+                }
             }
             Expression::UnionConstruct { name, variant: _, fields, span: _ } => {
                 let mut values = Vec::with_capacity(fields.len());
@@ -2209,5 +2342,35 @@ mod tests {
     fn genesis_2_float_non_numeric_arithmetic() {
         let result = run("genesis 2;\nsprout main() { echo(true + false); }");
         assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "TypeMismatch", .. })));
+    }
+
+    #[test]
+    fn genesis_2_sequence_literal_and_index() {
+        let result = run("genesis 2;\nsprout main() { seed nums: Seq<Int> = [1, 2, 3]; echo(nums[0]); echo(nums[2]); echo(len(nums)); }");
+        assert_eq!(result, Ok(vec!["1".to_string(), "3".to_string(), "3".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_sequence_heterogeneous_error() {
+        let result = run("genesis 2;\nsprout main() { echo([1, true]); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Type, code: "TypeMismatch", .. })));
+    }
+
+    #[test]
+    fn genesis_2_bytes() {
+        let result = run("genesis 2;\nsprout main() { seed b: Bytes = bytes(65, 66, 67); echo(len(b)); echo(b[0]); echo(b[2]); }");
+        assert_eq!(result, Ok(vec!["3".to_string(), "65".to_string(), "67".to_string()]));
+    }
+
+    #[test]
+    fn genesis_2_index_out_of_bounds() {
+        let result = run("genesis 2;\nsprout main() { echo([1, 2][5]); }");
+        assert!(matches!(result, Err(Diagnostic { phase: Phase::Runtime, code: "IndexOutOfBounds", .. })));
+    }
+
+    #[test]
+    fn genesis_2_seq_equality() {
+        let result = run("genesis 2;\nsprout main() { echo([1, 2] == [1, 2]); echo([1, 2] == [1, 3]); }");
+        assert_eq!(result, Ok(vec!["true".to_string(), "false".to_string()]));
     }
 }
